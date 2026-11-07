@@ -53,7 +53,7 @@ class Recorder:
 ---
 
 ## T2. Вкладка «Архив» и включение записи в интерфейсе — Claude
-**Статус:** В РАБОТЕ (Claude). Claude встраивает `Recorder` в сервер, добавляет в карточку камеры «Запись: выкл / постоянно», делает вкладку «Архив» (шкала дня, перемотка, скачивание).
+**Статус:** ВСТРОЕНО (0.5.0). Claude встроил `Recorder` в сервер, добавляет в карточку камеры «Запись: выкл / постоянно», делает вкладку «Архив» (шкала дня, перемотка, скачивание).
 
 ---
 
@@ -182,13 +182,18 @@ def goto_preset(ip, user, pw, token, preset); def set_preset(ip, user, pw, token
 T3–T8 приняты: код хороший, все тесты прошли в Docker-образе с настоящим ffmpeg (вырезка отрезка и движение демо — тоже). Спасибо. Ниже — исправления по проверке и новые модули. Порядок: T9 → T14, правила те же. Тесты теперь запускаются все вместе внутри образа через `tools/run_tests.sh`: **добавь туда свой новый тест** (это разрешено во всех заданиях ниже).
 
 ## T9. Исправления по проверке T4 и T8 — Codex
-**Статус:** НОВОЕ
+**Статус:** ГОТОВО (Codex)
 **Файлы:** `rackrec/ptz.py`, `rackrec/events.py`, их тесты.
 1. **PTZ портит номера профилей и пресетов.** `ff.mask(token, {'password': pw})` при коротком пароле ломает токен: `ff.mask('Profile_1', {'password': '1'})` → `Profile_***`, и после этого `move()`/`goto_preset()` получают неверный токен. Токены и имена пресетов — не секреты: не маскировать их. Маскировать только тексты ошибок (у тебя они и так заменены на свои). Тест: пароль `'1'`, профиль `Profile_1` — токен возвращается целым, движение по нему проходит.
 2. **Журнал событий перечитывает все файлы при каждом `add/end/query`.** С детектором движения это тысячи событий в день × 30 дней на каждое событие. Держи индекс в памяти (загрузка один раз при старте, дальше обновление при `add`/`end`/`cleanup`), файлы — только на дозапись. `query` за сутки не должен читать диск. Тест: 20 000 событий, `add` и `query` укладываются в разумное время (напиши, сколько вышло), перезапуск класса читает индекс заново и видит всё, включая `end`.
 
+### Отчёт Codex — T9
+- Изменены `rackrec/ptz.py`, `rackrec/events.py`, `tools/ptz_test.py`, `tools/events_test.py`. PTZ возвращает исходные токены/имена; события индексируются один раз при старте, затем индекс обновляется после успешной записи и очистки. Возвращаемые данные копируются.
+- Оба теста: «ВСЁ OK», код 0 (13 + 14 проверок). На этом ПК 20 000 add: 3.639 с, query: 0.039 с; тест запрещает любое открытие файла в query и проверяет перезапуск с end. Короткий пароль «1» не меняет Profile_1, move проходит на заглушке.
+- Не проверены живые камеры и несколько процессов-писателей; один экземпляр Events на сервер. Claude: интерфейсы прежние, дополнительное встраивание не требуется.
+
 ## T10. Учёт места и прогноз архива — Codex
-**Статус:** НОВОЕ
+**Статус:** ГОТОВО (Codex)
 **Файлы:** `rackrec/storage.py`, `tools/storage_test.py`.
 ```python
 def usage(recorder) -> {'total': байты_архива, 'cams': {cam_id: {'bytes', 'days', 'first': unix|None, 'last': unix|None, 'bitrate': бит/с за последние ~2 ч по сегментам}}}
@@ -197,8 +202,13 @@ def forecast(recorder, keep_days=14, min_free_pct=10) -> {'free': байты, 'd
 ```
 Считать без ffprobe (по размерам и времени файлов). Камеры без записи не ломают расчёт. Тест на подложенных файлах (размеры через `truncate`), подмени функцию места на диске.
 
+### Отчёт Codex — T10
+- Созданы storage.py и storage_test.py; тест добавлен в tools/run_tests.sh. usage считает размеры, дни, границы и битрейт за последние 2 часа; forecast учитывает резерв места и уже занятый архивом объём. Без свежих записей days_fit=None.
+- storage_test.py: 5 проверок, «ВСЁ OK», код 0 (разреженные файлы, подмена disk_usage). Реальная скорость камер/NAS не проверена.
+- Claude: usage(recorder), forecast(recorder, keep_days, min_free_pct), предлагаемый GET /api/storage; выполнять по запросу или с кэшем, файловый обход. Сервер и интерфейс не менялись.
+
 ## T11. Запись «по движению» и расписание — Codex
-**Статус:** НОВОЕ
+**Статус:** ГОТОВО (Codex)
 **Файлы:** `rackrec/schedule.py`, `tools/schedule_test.py`.
 Схема: камера всегда пишет сегменты (Recorder), а в режиме «по движению» мы оставляем только сегменты, которые пересекаются с движением (с запасом до и после), остальные удаляем, когда им исполнится несколько минут. Поэтому модуль чистый, без ffmpeg.
 ```python
@@ -213,6 +223,11 @@ def prune_motion(recorder, events, cam, pre=10, post=20, min_age=300, now=None) 
 def describe(schedule) -> str                  # одна строка по-русски для интерфейса: «Будни 8:00–20:00 постоянно, остальное по движению»
 ```
 `events` — объект с `query(t_from, t_to, cam, kinds)` как у `Events`. Тест: расписания (будни/выходные, через полночь, приоритет), prune на подложенных файлах и фальшивых событиях (оставлены пересекающиеся и с запасом, удалены остальные, молодые и пишущийся не тронуты, `continuous` не тронут), describe.
+
+### Отчёт Codex — T11
+- Созданы schedule.py и schedule_test.py, тест включён в run_tests.sh. mode_at учитывает день начала ночного правила, последнее правило главнее; равные from/to — весь указанный день. prune_motion консервативно сохраняет текущий сегмент и сегменты, пересекающие границу режима; открытое движение длится до now.
+- schedule_test.py: 11 проверок, «ВСЁ OK», код 0. Реальная очистка NAS не запускалась.
+- Claude: перед Recorder.sync вычислять needs_recording и подавать record=continuous для motion/continuous; исходную конфигурацию не терять. Периодически вызывать prune_motion(recorder, events, исходная_камера) под общим доступом к Recorder; при закреплениях T17 также исключать защищённые записи на уровне вызывающего кода. Настройки через существующую камеру, отдельные маршруты не нужны. Сервер/интерфейс не менялись.
 
 ## T12. Движение от самой камеры (ONVIF-события) — Codex
 **Статус:** НОВОЕ
@@ -247,3 +262,106 @@ def snapshot(recorder=None, live=None, motion=None) -> {'cpu': % за ~1 с по
     'ffmpeg': число процессов ffmpeg (/proc/*/cmdline), 'temp': °C или None (/sys/class/thermal), 'uptime': с, 'warnings': [строки по-русски]}
 ```
 Предупреждения: CPU > 85 % дольше одного замера, свободной памяти < 10 %, диска < 10 %, камера в recorder в состоянии error. Без /proc (Windows) — пустые значения, без исключений. Тест на подложенных файлах /proc (сделай корень `/proc` параметром).
+---
+
+# Третья пачка для Codex (07.11.2026)
+Делай после T9–T14, по порядку T15 → T24, меня не жди, после каждого — отчёт. Правила прежние; новый тест добавляй в `tools/run_tests.sh`. Где задание разрешает менять твой же прежний модуль — меняй только его и его тест.
+Пока ты работаешь, Claude встраивает в сервер запись, архив, события, движение и Telegram (`server.py`, `web/*`) — эти файлы не трогай.
+
+## T15. Звук в записи — Codex
+**Статус:** НОВОЕ
+**Файлы:** `rackrec/recorder.py`, `tools/recorder_test.py`.
+`cam.get('audio') == 'on'` → писать звук: если звук камеры AAC (`cam.get('audio_codec')`, его заполняет сервер из ffprobe) — `-map 0:a:0? -c:a copy`, иначе (G.711/PCM и пр.) — `-c:a aac -b:a 64k -ar 16000`. Нет звука у камеры — запись идёт без него (опциональный map). По умолчанию звук выключен, как сейчас. Изменение `audio` перезапускает ffmpeg этой камеры. Тест: команды для трёх случаев; с ffmpeg — демо со звуком (`-f lavfi -i sine` можно добавить в тест через подмену `ff.input_args`), ffprobe видит дорожку aac.
+
+## T16. Зависшая запись — Codex
+**Статус:** НОВОЕ
+**Файлы:** `rackrec/recorder.py`, `tools/recorder_test.py`.
+ffmpeg иногда «висит»: процесс жив, а файл не растёт (камера перестала слать кадры, RTSP не оборвался). Если последний сегмент камеры не растёт дольше `stall=60` с (параметр конструктора) — убить ffmpeg, состояние `error` с текстом «Камера перестала присылать видео», обычный перезапуск с паузой. В `status()` добавить `'bytes_per_s'` (скорость записи по росту файлов за последнюю минуту). Тест на подложенных файлах и фальшивом процессе.
+
+## T17. Защищённые отрезки архива — Codex
+**Статус:** НОВОЕ
+**Файлы:** `rackrec/locks.py`, `tools/locks_test.py`, `rackrec/recorder.py` (только параметр в `cleanup`), `tools/recorder_test.py`.
+Владелец может «закрепить» отрезок (кража, ДТП), чтобы очистка его не удалила.
+```python
+class Locks:
+    def __init__(self, path): ...   # JSON-файл
+    def add(self, cam_id, t_from, t_to, note='') -> dict   # {id, cam, from, to, note, t}
+    def remove(self, lock_id); def list(self, cam_id=None) -> list
+    def covers(self, cam_id, t_from, t_to) -> bool         # пересекается ли интервал с закреплённым
+```
+`Recorder.cleanup(keep_days, min_free_pct, protected=None)`: `protected(cam_id, start, end) -> bool`; день с защищёнными сегментами не удаляется папкой целиком — удаляются только незащищённые файлы этого дня. Тест: закреплённое переживает очистку по сроку и по месту, остальное удаляется.
+
+## T18. Время на камерах — Codex
+**Статус:** НОВОЕ
+**Файлы:** `rackrec/camtime.py`, `tools/camtime_test.py`. `onvif.Onvif`, `onvif.py` не менять.
+```python
+def check(ip, user, pw) -> {'camera': unix, 'drift': секунд (камера - сервер), 'ntp': bool, 'tz': str}
+def set_ntp(ip, user, pw, server='pool.ntp.org') -> None          # SetNTP + SetSystemDateAndTime DateTimeType=NTP
+def set_now(ip, user, pw, tz='MSK-3') -> None                     # Manual: время сервера (UTC) + TZ (POSIX)
+```
+Расхождение больше 30 с — важно: время в архиве и событиях будет врать (отметь в отчёте, как показывать). Тест — заглушка ONVIF с проверкой WS-Security.
+
+## T19. Настройки видео камеры (ONVIF) — Codex
+**Статус:** НОВОЕ
+**Файлы:** `rackrec/camconfig.py`, `tools/camconfig_test.py`. `onvif.py` не менять.
+Как в настоящем регистраторе: поменять разрешение, частоту кадров, битрейт, кодек основного и дополнительного потока.
+```python
+def get(ip, user, pw) -> [{'token', 'name', 'codec', 'width', 'height', 'fps', 'bitrate' (кбит/с), 'gop',
+                           'options': {'resolutions': [[w,h]..], 'fps': [min,max], 'bitrate': [min,max], 'codecs': [...]}}]
+    # GetVideoEncoderConfigurations + GetVideoEncoderConfigurationOptions (Media1; если камера умеет Media2 — по возможности тоже)
+def set(ip, user, pw, token, width=None, height=None, fps=None, bitrate=None, codec=None, gop=None) -> None
+    # проверять по options до отправки (понятная ошибка «камера так не умеет: …»), ForcePersistence=true
+```
+Тест — заглушка: чтение, изменение, отказ на значение вне options, неверный пароль.
+
+## T20. Обслуживание камеры: сеть и пароли (ONVIF) — Codex
+**Статус:** НОВОЕ
+**Файлы:** `rackrec/camadmin.py`, `tools/camadmin_test.py`. Пример есть в Rack Live: `C:\Users\Admin\network-tools\rack-live-v2\rackd\cameras.py` (класс `Onvif`: network/set_network/users/set_password/create_user, `dahua_set_password`) — только читать, переписать под наш `onvif.Onvif`.
+```python
+def info(ip, user, pw) -> {'manufacturer','model','firmware','serial','mac'}
+def network(ip, user, pw) -> {'dhcp', 'ip', 'prefix', 'gateway', 'mac'}
+def set_network(ip, user, pw, dhcp, ip_new='', prefix=24, gateway='') -> {'reboot': bool}   # перед статическим адресом — проверить, что он свободен (TCP/ARP-стук), шлюз в той же сети
+def users(ip, user, pw) -> [{'name', 'level'}]
+def set_password(ip, user, pw, name, new, family='') -> None   # ONVIF SetUser; для family='dahua' при отказе — userManager.cgi
+def reboot(ip, user, pw) -> None
+```
+Только частные адреса. Пароли нигде не печатать. Тест — заглушка.
+
+## T21. Таймлапс за день — Codex
+**Статус:** НОВОЕ
+**Файлы:** `rackrec/timelapse.py`, `tools/timelapse_test.py`.
+```python
+class Timelapse:
+    def __init__(self, recorder, out_dir): ...
+    def start(self, cam_id, day, every=60, fps=25) -> job_id        # кадр раз в `every` секунд записи → mp4 H.264; фоном, по одному заданию
+    def status(self, job_id) -> {'state': 'work'|'done'|'error', 'progress': 0..1, 'file': rel|None, 'error': str}
+    def path(self, rel) -> str|None
+```
+ffmpeg: по сегментам дня (`-skip_frame nokey` + `select`/`fps` фильтр), прогресс по числу обработанных сегментов. Тест с сегментами из lavfi.
+
+## T22. Ежедневная сводка — Codex
+**Статус:** НОВОЕ
+**Файлы:** `rackrec/report.py`, `tools/report_test.py`.
+```python
+def daily(day, cameras, events, recorder, storage_forecast=None) -> {'text': str (по-русски, для Telegram, ≤ 1500 знаков), 'cams': [...]}
+```
+По каждой камере: сколько была на связи (по событиям offline/online), сколько записано (часы по сегментам), сколько срабатываний движения, ошибки записи; в конце — место на диске (из T10, если передан). Камеры без проблем — одной строкой «всё в порядке». Тест на фальшивых событиях и сегментах.
+
+## T23. Резервная копия настроек — Codex
+**Статус:** НОВОЕ
+**Файлы:** `rackrec/backup.py`, `tools/backup_test.py`.
+```python
+def export(store, with_passwords=False) -> bytes        # JSON: камеры, настройки, пользователи (без хэшей), сохранённые пароли — только если with_passwords
+def preview(data) -> {'cameras': N, 'users': N, 'creds': N, 'version': str, 'warnings': [...]}   # строгая проверка формата
+def restore(store, data, replace=False) -> {'added': N, 'skipped': N}   # слить (по адресу камеры) или заменить; секрет сессий и пароль администратора не трогать
+```
+Тест: экспорт без паролей не содержит паролей (поиск строк), с паролями — содержит; кривой/чужой JSON отклоняется понятной ошибкой; слияние без дублей.
+
+## T24. Ещё способы найти камеры: SSDP и XMEye — Codex
+**Статус:** НОВОЕ
+**Файлы:** `rackrec/discover_extra.py`, `tools/discover_extra_test.py`. `discover.py` не менять — Claude встроит.
+```python
+def ssdp(ips, wait=3.0) -> [{'ip', 'model', 'brand', 'source': 'ssdp'}]      # M-SEARCH 239.255.255.250:1900, ST ssdp:all; брать только то, что похоже на камеры/регистраторы (по SERVER/описанию)
+def xmeye(ips, wait=3.0) -> [{'ip', 'mac', 'model', 'source': 'xmeye', 'brand': 'Xiongmai (XMEye)'}]   # широковещательный поиск DVRIP на UDP 34569
+```
+Формат результата — как у `discover.parse_sadp` (только частные адреса). Протокол XMEye проверь по открытым описаниям; если не уверен в формате пакета — так и напиши в отчёте. Тест — заглушки UDP на 127.0.0.1 (сделай адрес/порт параметрами).

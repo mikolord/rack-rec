@@ -38,7 +38,7 @@ function CamRow({ cam, onView, onEdit, reload }) {
       <div className="cam-info">
         <b>{cam.name}</b>
         <div className="mono">{cam.demo ? 'демо' : cam.host}{cam.width ? ` · ${cam.width}×${cam.height}` : ''}{cam.codec ? ' · ' + cam.codec.toUpperCase() : ''}{cam.fps ? ` · ${cam.fps} к/с` : ''}</div>
-        <div className="cam-state"><span className={'dot ' + state[0]} />{state[1]}{cam.sub ? <span className="badge">2 потока</span> : null}</div>
+        <div className="cam-state"><span className={'dot ' + state[0]} />{state[1]}{cam.sub ? <span className="badge">2 потока</span> : null}{cam.rec && cam.rec.state === 'recording' ? <span className="badge rec">● запись</span> : cam.rec && cam.rec.state === 'error' ? <span className="badge bad" title={cam.rec.error}>запись: ошибка</span> : null}</div>
       </div>
       <div className="cam-actions">
         <button className="icon-btn" title="Смотреть" disabled={!cam.enabled} onClick={() => onView(cam.id)}><Icon n="play" /></button>

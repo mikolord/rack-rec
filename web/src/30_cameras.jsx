@@ -25,6 +25,7 @@ function Tile({ cam, onOpen }) {
           <div>{!cam.enabled ? 'Камера выключена' : bad ? (cam.error || 'Нет кадра') : 'Получаю кадр…'}</div>
         </div>}
         {cam.live && <span className="live-chip">LIVE</span>}
+        {cam.rec && cam.rec.state === 'recording' && <span className="rec-chip"><i />REC</span>}
       </div>
       <div className="bar">
         <span className={'dot ' + (state === 'on' ? 'on' : state === 'bad' ? 'off' : '')} />
@@ -39,7 +40,7 @@ function Tile({ cam, onOpen }) {
 // Add / edit a camera. Editing: leave the password blank to keep the saved one.
 function CameraForm({ cam, onClose, onSaved }) {
   const edit = !!cam;
-  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true });
+  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true, record: cam ? cam.record || 'off' : 'off' });
   const [busy, setBusy] = useState('');
   const [res, setRes] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -99,6 +100,11 @@ function CameraForm({ cam, onClose, onSaved }) {
           <select value={f.transport} onChange={set('transport')}><option value="tcp">TCP</option><option value="udp">UDP</option></select>
         </Field>
       </>}
+      <Field label="Запись в архив" hint={f.record === 'continuous' ? 'Пишет без перерыва кусками по 5 минут, без перекодирования. Старое удаляется само по сроку хранения (Настройки).' : 'Камеру можно смотреть вживую, но в архив она не пишется.'}>
+        <div className="seg wide">{[['off', 'Выключена'], ['continuous', 'Постоянно']].map(([k, l]) =>
+          <button key={k} type="button" className={f.record === k ? 'on' : ''} onClick={() => setF({ ...f, record: k })}>{l}</button>)}</div>
+      </Field>
+      {edit && cam.rec && cam.rec.state === 'error' && <div className="note bad">Запись: {cam.rec.error}{cam.rec.restarts ? ` (перезапусков: ${cam.rec.restarts})` : ''}</div>}
       {edit && <label className="field" style={{ gridAutoFlow: 'column', justifyContent: 'start', alignItems: 'center', gap: 10 }}>
         <input type="checkbox" style={{ width: 20, height: 20 }} checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} /><span>Камера включена</span>
       </label>}

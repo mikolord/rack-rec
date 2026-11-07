@@ -2,9 +2,9 @@
 import gzip, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import auth, brands, creds, discover, ff, live, store
+from . import archive, auth, brands, creds, discover, ff, live, recorder, store
 
-VERSION = '0.4.0'
+VERSION = '0.5.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -33,6 +33,17 @@ class App:
         self.started = time.time()
         threading.Thread(target=self._poll, daemon=True).start()
         threading.Thread(target=self._auto_search, daemon=True).start()
+        self.recorder = recorder.Recorder(REC, lambda: [dict(c) for c in self.cfg.cameras], log=lambda s: print(s, flush=True))
+        self.recorder.cleanup = self._cleanup          # the recorder's own thread calls cleanup(): use the owner's settings
+        self.recorder.start()
+
+    def _cleanup(self, **kw):
+        s = self.cfg.data['settings']
+        return recorder.Recorder.cleanup(self.recorder, keep_days=int(s.get('keepDays', 14)), min_free_pct=int(s.get('minFreePct', 10)), **kw)
+
+    def changed(self):
+        """cameras changed: let the recorder start/stop ffmpeg now, not in 10 s (in the background: stopping one may take seconds)"""
+        threading.Thread(target=self.recorder.sync, daemon=True).start()
 
     def search_nets(self):
         """where the automatic search looks: this machine's networks + the ones the owner added + the /24 of every added camera"""
@@ -148,6 +159,7 @@ class App:
                     self.creds.used(r['credId'])
                 elif user and d.get('remember', True):
                     self.creds.add(user, pw)
+                self.changed()
                 it.update(state='ok', text=cam['name'], camId=cam['id'])
             except Exception as e:
                 it.update(state='error', text=str(e)[:160] if isinstance(e, ValueError) else 'внутренняя ошибка')
@@ -168,6 +180,7 @@ class App:
                 'transport': c.get('transport', 'tcp'), 'enabled': c.get('enabled', True), 'demo': ff.is_demo(c),
                 'codec': c.get('codec'), 'width': c.get('width'), 'height': c.get('height'), 'fps': c.get('fps'),
                 'online': st.get('online'), 'checked': st.get('checked'), 'error': st.get('error', ''),
+                'record': c.get('record', 'off'), 'rec': self.recorder.status().get(c['id'], {}),
                 'live': self.live.running(c['id'])}
 
     def _poll(self):
@@ -312,6 +325,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.api(method, path[5:])
             if path.startswith('/live/'):
                 return self.hls(path[6:])
+            if path.startswith('/rec/') and method == 'GET':
+                return self.rec_file(path[5:])
             if method == 'GET':
                 return self.static(path)
             return self.err(404, 'Не найдено')
@@ -349,6 +364,55 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data = f.read()
         self.send(200, data, ctype, {'ETag': etag, 'Cache-Control': 'no-cache'})
 
+    # ---- archive files (Range: a browser seeks inside a 5-minute file by asking for parts of it)
+    def send_file(self, full, ctype, name=None):
+        size = os.path.getsize(full)
+        start, end, code = 0, size - 1, 200
+        m = re.fullmatch(r'bytes=(\d*)-(\d*)', (self.headers.get('Range') or '').strip())
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+            else:
+                start = max(0, size - int(m.group(2)))
+            if start >= size or start > end:
+                self.send_response(416)
+                self.send_header('Content-Range', f'bytes */{size}')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
+            code = 206
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(end - start + 1))
+        self.send_header('Accept-Ranges', 'bytes')
+        self.send_header('Cache-Control', 'no-store')
+        if code == 206:
+            self.send_header('Content-Range', f'bytes {start}-{end}/{size}')
+        if name:
+            self.send_header('Content-Disposition', f'attachment; filename="{name}"')
+        self.end_headers()
+        if self.command == 'HEAD':
+            return
+        with open(full, 'rb') as f:
+            f.seek(start)
+            left = end - start + 1
+            while left > 0:
+                chunk = f.read(min(262144, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+    def rec_file(self, rel):
+        if not self.authed():
+            return self.err(401, 'Нужен вход')
+        rel = urllib.parse.unquote(rel)
+        full = APP.recorder.path(rel) if re.fullmatch(r'[0-9a-f]{8}/\d{4}-\d{2}-\d{2}/\d{2}-\d{2}-\d{2}\.mp4', rel) else None
+        if not full or not os.path.isfile(full):
+            return self.err(404, 'Нет такой записи')
+        self.send_file(full, 'video/mp4')
+
     # ---- HLS files
     def hls(self, rest):
         if not self.authed():
@@ -377,7 +441,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 out.update({'cameras': [APP.public(c) for c in cfg.cameras],
                             'ffmpeg': {'ok': ff.available(), 'version': ff.version()}, 'disk': APP.disk(),
                             'uptime': int(time.time() - APP.started), 'templates': brands.templates(),
-                            'settings': {'searchNets': cfg.data['settings'].get('searchNets', [])}})
+                            'settings': {'searchNets': cfg.data['settings'].get('searchNets', []),
+                                         'keepDays': int(cfg.data['settings'].get('keepDays', 14)),
+                                         'minFreePct': int(cfg.data['settings'].get('minFreePct', 10))}})
             return self.send(200, out, headers={'Cache-Control': 'no-store'})
 
         if p == 'setup' and method == 'POST':
@@ -434,6 +500,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if err:
                     return self.send(200, {'ok': False, 'error': err})
                 cfg.data['settings']['searchNets'] = [str(n) for n in nets]
+            if 'keepDays' in d:
+                v = int(d['keepDays'])
+                if not 1 <= v <= 365:
+                    return self.send(200, {'ok': False, 'error': 'Срок хранения: от 1 до 365 дней'})
+                cfg.data['settings']['keepDays'] = v
+            if 'minFreePct' in d:
+                v = int(d['minFreePct'])
+                if not 3 <= v <= 50:
+                    return self.send(200, {'ok': False, 'error': 'Запас места: от 3 до 50 %'})
+                cfg.data['settings']['minFreePct'] = v
             cfg.save()
             return self.send(200, {'ok': True, 'settings': cfg.data['settings']})
         if p == 'discover/activate' and method == 'POST':
@@ -511,11 +587,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with cfg.lock:
                 cfg.cameras.append(cam)
                 cfg.save()
+            APP.changed()
             if d.get('credId'):
                 APP.creds.used(str(d['credId']))
             elif cam.get('user') and d.get('remember'):
                 APP.creds.add(cam['user'], cam.get('password', ''))
             return self.send(200, {'ok': True, 'camera': APP.public(cam)})
+
+        m = re.fullmatch(r'archive/([0-9a-f]{8})(?:/(days|clip))?', p)
+        if m and method == 'GET':
+            cid, sub = m.groups()
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            if sub == 'days':
+                return self.send(200, {'days': APP.recorder.days(cid)}, headers={'Cache-Control': 'no-store'})
+            if sub == 'clip':
+                try:
+                    t_from, t_to = float(q.get('from', [''])[0]), float(q.get('to', [''])[0])
+                except ValueError:
+                    return self.err(400, 'Неверное время отрезка')
+                tmp = os.path.join(DATA, 'tmp')
+                os.makedirs(tmp, exist_ok=True)
+                out = os.path.join(tmp, f'clip-{secrets.token_hex(6)}.mp4')
+                try:
+                    archive.export_clip(APP.recorder, cid, t_from, t_to, out)
+                    cam = cfg.camera(cid)
+                    label = re.sub(r'[^\w.-]+', '_', (cam or {}).get('name', cid), flags=re.A).strip('_') or cid
+                    return self.send_file(out, 'video/mp4', f'{label}_{time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(t_from))}.mp4')
+                except ValueError as e:
+                    return self.err(400, str(e))
+                finally:
+                    try:
+                        os.remove(out)
+                    except OSError:
+                        pass
+            day = (q.get('day') or [time.strftime('%Y-%m-%d')])[0]
+            if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
+                return self.err(400, 'Неверная дата')
+            d0 = time.mktime(time.strptime(day, '%Y-%m-%d'))
+            segs = APP.recorder.segments(cid, day)
+            return self.send(200, {'day': day, 'start': d0, 'end': d0 + 86400, 'segments': segs,
+                                   'timeline': archive.timeline(segs, d0, d0 + 86400), 'rec': APP.recorder.status().get(cid, {})},
+                             headers={'Cache-Control': 'no-store'})
 
         m = re.fullmatch(r'cameras/([0-9a-f]{8})(?:/(snapshot\.jpg|live|live/stop|reboot))?', p)
         if m:
@@ -537,12 +649,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         except OSError:
                             pass
                     cfg.save()
+                APP.changed()
                 return self.send(200, {'ok': True, 'camera': APP.public(cam)})
             if sub is None and method == 'DELETE':
                 APP.live.stop(cid)
                 with cfg.lock:
                     cfg.data['cameras'] = [c for c in cfg.cameras if c['id'] != cid]
                     cfg.save()
+                APP.changed()
                 APP.status.pop(cid, None)
                 try:
                     os.remove(os.path.join(APP.snapdir, cid + '.jpg'))
@@ -586,24 +700,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return camera_fields(d, old)
 
 
-def camera_fields(d, old):
-        """Validate camera fields from a request. old=existing camera (empty password keeps the saved one)."""
-        name = str(d.get('name') or '').strip()[:60]
-        raw_user = str(d['user']) if 'user' in d else (old or {}).get('user', '')
-        url, user, pw = ff.normalize(str(d.get('url') or (old or {}).get('url') or ''), raw_user, str(d.get('password') or ''))
-        if old and not pw and user == old.get('user', ''):
-            pw = old.get('password', '')           # password field left blank = keep the saved one
-        if not name:
-            raise ValueError('Дай камере имя')
-        transport = 'udp' if d.get('transport', (old or {}).get('transport')) == 'udp' else 'tcp'
-        sub = ''
-        raw_sub = str(d['sub']).strip() if 'sub' in d else (old or {}).get('sub', '')
-        if raw_sub:
-            sub = ff.normalize(raw_sub)[0]
-        out = {'name': name, 'url': url, 'sub': sub, 'user': user[:80], 'password': pw[:120], 'transport': transport,
-               'enabled': bool(d.get('enabled', True))}
-        return out
+RECORD_MODES = ('off', 'continuous')
 
+
+def camera_fields(d, old):
+    """Validate camera fields from a request. old=existing camera: fields missing from the request keep their value, empty password keeps the saved one."""
+    old = old or {}
+    name = str(d.get('name') or old.get('name') or '').strip()[:60]
+    raw_user = str(d['user']) if 'user' in d else old.get('user', '')
+    url, user, pw = ff.normalize(str(d.get('url') or old.get('url') or ''), raw_user, str(d.get('password') or ''))
+    if old and not pw and user == old.get('user', ''):
+        pw = old.get('password', '')               # password field left blank = keep the saved one
+    if not name:
+        raise ValueError('Дай камере имя')
+    transport = 'udp' if d.get('transport', old.get('transport')) == 'udp' else 'tcp'
+    sub = ''
+    raw_sub = str(d['sub']).strip() if 'sub' in d else old.get('sub', '')
+    if raw_sub:
+        sub = ff.normalize(raw_sub)[0]
+    record = d.get('record', old.get('record', 'off'))
+    if record not in RECORD_MODES:
+        raise ValueError('Неизвестный режим записи')
+    return {'name': name, 'url': url, 'sub': sub, 'user': user[:80], 'password': pw[:120], 'transport': transport,
+            'enabled': bool(d.get('enabled', old.get('enabled', True))), 'record': record}
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
@@ -618,6 +737,7 @@ def main():
 
     def bye(*_):
         APP.live.stop_all()
+        APP.recorder.stop_all()
         APP.cfg.save()
         threading.Thread(target=srv.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, bye)

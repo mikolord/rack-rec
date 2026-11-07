@@ -143,6 +143,41 @@ try:
     c, r = call('PUT', '/api/cameras/' + demo_id, {'name': 'Демо', 'enabled': False})
     check('камеру можно выключить, остальное не теряется', c == 200 and r['camera']['enabled'] is False and r['camera']['url'] == 'demo://test', str(r))
 
+    check('архив: срок хранения проверяется', call('PUT', '/api/settings', {'keepDays': 0})[1].get('ok') is False)
+    check('архив: срок хранения сохраняется', call('PUT', '/api/settings', {'keepDays': 7, 'minFreePct': 5})[1].get('ok')
+          and call('GET', '/api/state')[1]['settings']['keepDays'] == 7)
+    check('камера: неизвестный режим записи отклонён', call('POST', '/api/cameras', {'name': 'x', 'url': 'demo://test', 'record': 'always'})[0] == 400)
+    if ffmpeg:
+        c, r = call('POST', '/api/cameras', {'name': 'Пишущая', 'url': 'demo://test', 'record': 'continuous'})
+        rid = r['camera']['id']
+        segs, t0 = [], time.time()
+        while time.time() - t0 < 40:
+            segs = call('GET', f'/api/archive/{rid}')[1].get('segments', [])
+            if segs and segs[-1]['end'] - segs[-1]['start'] > 7:
+                break
+            time.sleep(1)
+        check('запись: появился кусок архива', bool(segs), f'{time.time() - t0:.0f} с')
+        st = call('GET', '/api/state')[1]
+        check('запись: в state камера пишет', [x for x in st['cameras'] if x['id'] == rid][0]['rec'].get('state') == 'recording')
+        if segs:
+            check('архив: день в списке', time.strftime('%Y-%m-%d') in call('GET', f'/api/archive/{rid}/days')[1]['days'])
+            check('архив: шкала дня не пустая', call('GET', f'/api/archive/{rid}')[1]['timeline'])
+            req = urllib.request.Request(BASE + '/rec/' + segs[0]['file'], headers={'Range': 'bytes=0-99'})
+            r = op.open(req, timeout=10)
+            body = r.read()
+            check('архив: файл отдаётся частями (Range, перемотка)', r.status == 206 and len(body) == 100 and r.headers['Content-Range'].startswith('bytes 0-99/'))
+            check('архив: файл без входа закрыт', call('GET', '/rec/' + segs[0]['file'], raw=True, opener=urllib.request.build_opener())[0] == 401)
+            check('архив: выход из папки закрыт', call('GET', '/rec/' + rid + '/..%2F..%2Fconfig.json', raw=True)[0] == 404)
+            s0 = segs[0]['start']
+            c, clipb = call('GET', f'/api/archive/{rid}/clip?from={s0 + 1}&to={s0 + 5}', raw=True)
+            check('архив: отрезок скачивается одним MP4', c == 200 and clipb[4:8] == b'ftyp' and len(clipb) > 1000, f'{c} {clipb[:40]!r}')
+            check('архив: пустой отрезок — понятная ошибка', call('GET', f'/api/archive/{rid}/clip?from={s0 + 5}&to={s0 + 1}')[0] == 400)
+        call('PUT', f'/api/cameras/{rid}', {'record': 'off'})
+        time.sleep(2)
+        check('запись: выключение останавливает', [x for x in call('GET', '/api/state')[1]['cameras'] if x['id'] == rid][0]['rec'].get('state') == 'off')
+    else:
+        print('SKIP запись и архив: на этой машине нет ffmpeg (проверяется внутри контейнера)')
+
     check('статика: index.html', call('GET', '/', raw=True)[0] == 200)
     check('статика: app.js', call('GET', '/app.js', raw=True)[0] == 200)
     check('статика: выход из web закрыт', call('GET', '/..%2f..%2frackrec/server.py', raw=True)[0] == 404)

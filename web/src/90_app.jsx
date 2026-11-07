@@ -25,6 +25,7 @@ function AuthScreen({ setup, onDone }) {
 
 const TABS = [
   { id: 'live', label: 'Просмотр', icon: 'grid' },
+  { id: 'archive', label: 'Архив', icon: 'film' },
   { id: 'cameras', label: 'Камеры', icon: 'camera' },
   { id: 'settings', label: 'Настройки', icon: 'gear' },
 ];
@@ -84,6 +85,7 @@ function App() {
               <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
             </div>
           : <div className="grid">{shown.map(c => <Tile key={c.id} cam={c} onOpen={() => setViewing(c.id)} />)}</div>)}
+        {tab === 'archive' && <ArchiveTab s={s} onEdit={setEditing} />}
         {tab === 'cameras' && <CamerasTab s={s} reload={load} onView={setViewing} onEdit={setEditing} onAdd={() => setAdding(true)} />}
         {tab === 'settings' && <SettingsTab s={s} mode={mode} setMode={setMode} onLogout={logout} />}
       </main>

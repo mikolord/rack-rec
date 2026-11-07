@@ -32,6 +32,27 @@ function SavedCreds() {
   );
 }
 
+function ArchiveSettings({ s }) {
+  const st = s.settings || {};
+  const [keep, setKeep] = useState(st.keepDays || 14);
+  const [free, setFree] = useState(st.minFreePct || 10);
+  const save = async () => {
+    const r = await api('PUT', 'settings', { keepDays: +keep, minFreePct: +free }).catch(e => ({ ok: false, error: e.message }));
+    r.ok ? toast('Сохранено') : toast(r.error, true);
+  };
+  return (
+    <section className="panel">
+      <h3 className="sec">Архив</h3>
+      <div className="row">
+        <Field label="Хранить записи, дней" hint="Старше — удаляются сами."><input type="number" min="1" max="365" value={keep} onChange={e => setKeep(e.target.value)} /></Field>
+        <Field label="Оставлять свободным, %" hint="Если места меньше — сначала удаляются самые старые дни."><input type="number" min="3" max="50" value={free} onChange={e => setFree(e.target.value)} /></Field>
+      </div>
+      {s.disk && <div className="kv"><span>Диск для записей</span><b>свободно {fmtBytes(s.disk.free)} из {fmtBytes(s.disk.total)}</b></div>}
+      <div className="actions"><button className="btn sm primary" onClick={save}>Сохранить</button></div>
+    </section>
+  );
+}
+
 function SettingsTab({ s, mode, setMode, onLogout }) {
   const [old, setOld] = useState('');
   const [pw, setPw] = useState('');
@@ -53,6 +74,7 @@ function SettingsTab({ s, mode, setMode, onLogout }) {
         <div className="seg">{[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, l]) =>
           <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
       </section>
+      <ArchiveSettings s={s} />
       <SavedCreds />
       <section className="panel">
         <h3 className="sec">Пароль администратора</h3>
