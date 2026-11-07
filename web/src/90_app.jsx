@@ -23,6 +23,18 @@ function AuthScreen({ setup, onDone }) {
   );
 }
 
+function Problems({ list, cams, onOpen }) {
+  const bad = (list || []).filter(p => p.level === 'bad');
+  if (!bad.length) return null;
+  const name = id => (cams.find(c => c.id === id) || {}).name;
+  return (
+    <button className="problems" onClick={onOpen}>
+      <b>Требует внимания: {bad.length}</b>
+      {bad.slice(0, 3).map((p, i) => <span key={i}>{p.cam ? name(p.cam) + ': ' : ''}{p.text}</span>)}
+    </button>
+  );
+}
+
 const TABS = [
   { id: 'live', label: 'Просмотр', icon: 'grid' },
   { id: 'archive', label: 'Архив', icon: 'film' },
@@ -79,6 +91,7 @@ function App() {
         <button className="icon-btn" onClick={toggleTheme} aria-label="Тема"><Icon n={theme === 'dark' ? 'sun' : 'moon'} /></button>
       </header>
       <main>
+        {tab === 'live' && <Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} />}
         {tab === 'live' && (shown.length === 0
           ? <div className="empty">
               <div className="lens"><i /></div>

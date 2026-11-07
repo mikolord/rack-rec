@@ -50,6 +50,7 @@ function Viewer({ cam, onClose, onSettings }) {
         <button className="icon-btn" onClick={onSettings} aria-label="Настройки камеры"><Icon n="gear" /></button>
         <button className="icon-btn" onClick={onClose} aria-label="Закрыть"><Icon n="close" /></button>
       </div>
+      {!cam.demo && <Ptz cam={cam} />}
       <video ref={video} playsInline muted autoPlay controls={false}
         onPlaying={() => setSt({ phase: 'playing', error: '' })} />
       {st.phase === 'starting' && <div className="state"><Spinner /><div className="mono" style={{ color: '#9aa1aa' }}>Подключаюсь к камере…</div></div>}
@@ -58,4 +59,40 @@ function Viewer({ cam, onClose, onSettings }) {
         <button className="btn" style={{ color: '#fff', borderColor: 'rgba(255,255,255,.35)' }} onClick={() => setTick(t => t + 1)}>Повторить</button>
       </div>}
     </div>, document.body);
+}
+
+// Pan/tilt/zoom for cameras that can turn (asked once per camera: GET .../ptz)
+function Ptz({ cam }) {
+  const [info, setInfo] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api('GET', 'cameras/' + cam.id + '/ptz').then(setInfo).catch(() => setInfo({ ptz: false })); }, [cam.id]);
+  if (!info || !info.ptz) return null;
+  const go = async body => {
+    if (busy) return;
+    setBusy(true);
+    const r = await api('POST', 'cameras/' + cam.id + '/ptz', body).catch(e => ({ ok: false, error: e.message }));
+    if (!r.ok) toast(r.error, true);
+    setBusy(false);
+  };
+  const mv = (x, y, zoom = 0) => go({ op: 'move', x, y, zoom, seconds: 0.4 });
+  const save = () => { const n = prompt('Название позиции', 'Позиция ' + ((info.presets || []).length + 1)); if (n) go({ op: 'save', name: n }).then(() => api('GET', 'cameras/' + cam.id + '/ptz').then(setInfo)); };
+  return (
+    <div className={'ptz' + (busy ? ' busy' : '')}>
+      <div className="ptz-pad">
+        <span />
+        <button onClick={() => mv(0, 0.5)} aria-label="Вверх">▲</button>
+        <span />
+        <button onClick={() => mv(-0.5, 0)} aria-label="Влево">◀</button>
+        <span className="ptz-c" />
+        <button onClick={() => mv(0.5, 0)} aria-label="Вправо">▶</button>
+        <span />
+        <button onClick={() => mv(0, -0.5)} aria-label="Вниз">▼</button>
+        <span />
+      </div>
+      <div className="ptz-zoom"><button onClick={() => mv(0, 0, 0.5)} aria-label="Приблизить">+</button><button onClick={() => mv(0, 0, -0.5)} aria-label="Отдалить">−</button></div>
+      {(info.presets || []).length > 0 && <select className="ptz-presets" value="" onChange={e => e.target.value && go({ op: 'goto', preset: e.target.value })}>
+        <option value="">Позиции…</option>{info.presets.map(p => <option key={p.token} value={p.token}>{p.name || p.token}</option>)}</select>}
+      <button className="ptz-save" onClick={save}>Запомнить позицию</button>
+    </div>
+  );
 }

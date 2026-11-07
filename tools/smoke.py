@@ -171,6 +171,22 @@ try:
             s0 = segs[0]['start']
             c, clipb = call('GET', f'/api/archive/{rid}/clip?from={s0 + 1}&to={s0 + 5}', raw=True)
             check('архив: отрезок скачивается одним MP4', c == 200 and clipb[4:8] == b'ftyp' and len(clipb) > 1000, f'{c} {clipb[:40]!r}')
+            c, r = call('POST', '/api/shares', {'cam': rid, 'from': s0 + 1, 'to': s0 + 5, 'hours': 1})
+            anon = urllib.request.build_opener()
+            check('ссылка: создана', c == 200 and r.get('url', '').startswith('/s/'), str(r))
+            if r.get('url'):
+                c, page = call('GET', r['url'], raw=True, opener=anon)
+                check('ссылка: страница открывается без входа', c == 200 and b'<video' in page)
+                c, vid = call('GET', r['url'] + '/clip.mp4', raw=True, opener=anon)
+                check('ссылка: ролик отдаётся без входа', c == 200 and vid[4:8] == b'ftyp', f'{c}')
+                check('ссылка: поддельная — 404', call('GET', r['url'][:-4] + '0000', raw=True, opener=anon)[0] == 404)
+                sid = r['url'][3:15]
+                call('DELETE', '/api/shares/' + sid)
+                check('ссылка: после отзыва не открывается', call('GET', r['url'], raw=True, opener=anon)[0] == 404)
+            c, r = call('POST', '/api/locks', {'cam': rid, 'from': s0, 'to': s0 + 3, 'note': 'тест'})
+            check('закрепление: создано и видно', c == 200 and any(x['id'] == r['lock']['id'] for x in call('GET', f'/api/locks?cam={rid}')[1]['locks']))
+            call('DELETE', '/api/locks/' + r['lock']['id'])
+            check('закрепление: снято', call('GET', f'/api/locks?cam={rid}')[1]['locks'] == [])
             check('архив: пустой отрезок — понятная ошибка', call('GET', f'/api/archive/{rid}/clip?from={s0 + 5}&to={s0 + 1}')[0] == 400)
         call('PUT', f'/api/cameras/{rid}', {'record': 'off'})
         time.sleep(2)
@@ -190,6 +206,14 @@ try:
     check('telegram: пустой токен при сохранении не стирает сохранённый', call('GET', '/api/state')[1]['settings']['telegram']['hasToken'])
     check('камера: неизвестный детектор отклонён', call('POST', '/api/cameras', {'name': 'x', 'url': 'demo://test', 'motion': {'source': 'magic'}})[0] == 400)
     check('события: список отдаётся', call('GET', '/api/events')[0] == 200)
+    c, sy = call('GET', '/api/system')
+    check('состояние регистратора отдаётся', c == 200 and 'usage' in sy and isinstance(sy.get('problems'), list))
+    check('проблемы приходят в state', isinstance(call('GET', '/api/state')[1].get('problems'), list))
+    demo_any = [x for x in call('GET', '/api/state')[1]['cameras'] if x['demo']]
+    if demo_any:
+        check('PTZ: у демо-камеры нет поворота', call('GET', f"/api/cameras/{demo_any[0]['id']}/ptz")[1].get('ptz') is False)
+    check('ссылки: без входа список закрыт', call('GET', '/api/shares', opener=urllib.request.build_opener())[0] == 401)
+    check('ссылка: мусорный адрес — 404', call('GET', '/s/abc', raw=True, opener=urllib.request.build_opener())[0] == 404)
     check('события: без входа закрыты', call('GET', '/api/events', opener=urllib.request.build_opener())[0] == 401)
     check('события: чужой снимок — 404', call('GET', '/api/events/0123456789ab/snap.jpg', raw=True)[0] == 404)
     if ffmpeg:

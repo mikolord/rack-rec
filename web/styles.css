@@ -247,3 +247,21 @@ a.btn.off { opacity: .4; pointer-events: none; }
 select.plain { height: 40px; padding: 0 10px; border: 1px solid var(--line2); background: var(--bg2); border-radius: 10px; font-size: 15px; }
 .player { max-height: 62vh; aspect-ratio: auto; height: min(62vh, calc((100vw - 32px) * 9 / 16)); }
 @media (min-width: 1132px) { .player { height: min(62vh, 618px); } }
+
+/* problems, system, ptz, locks, shares */
+.problems { display: grid; gap: 4px; width: 100%; text-align: left; margin-bottom: 14px; padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--red) 55%, var(--line2)); background: color-mix(in srgb, var(--red) 10%, var(--card)); color: var(--text); }
+.problems b { color: var(--red); font-family: var(--mono); font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; }
+.problems span { font-size: 14px; }
+.ptz { position: absolute; right: 14px; bottom: calc(18px + var(--sab)); z-index: 3; display: grid; gap: 8px; justify-items: center; }
+.ptz.busy { opacity: .6; }
+.ptz button, .ptz select { border: 1px solid rgba(255,255,255,.3); background: rgba(0,0,0,.45); color: #fff; border-radius: 10px; }
+.ptz-pad { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); gap: 4px; }
+.ptz-pad button { font-size: 15px; }
+.ptz-c { border-radius: 50%; border: 1px solid rgba(255,255,255,.2); }
+.ptz-zoom { display: flex; gap: 6px; }
+.ptz-zoom button { width: 66px; height: 38px; font-size: 20px; }
+.ptz-presets { height: 36px; max-width: 150px; padding: 0 8px; }
+.ptz-save { height: 32px; padding: 0 10px; font-size: 12px; }
+.tl-lock { position: absolute; top: 0; height: 5px; background: var(--green); border-radius: 2px; }
+.share-link { flex-basis: 100%; display: grid; gap: 4px; }
+.locks { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }

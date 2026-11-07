@@ -32,6 +32,34 @@ function SavedCreds() {
   );
 }
 
+function SystemPanel({ s }) {
+  const [d, setD] = useState(null);
+  const load = useCallback(() => api('GET', 'system').then(setD).catch(() => {}), []);
+  useEffect(() => { load(); const t = setInterval(() => { if (!document.hidden) load(); }, 30000); return () => clearInterval(t); }, [load]);
+  const h = (d && d.health) || {}, fc = (d && d.forecast) || {}, use = (d && d.usage) || {};
+  const name = id => ((s.cameras || []).find(c => c.id === id) || {}).name || id;
+  const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+  return (
+    <section className="panel">
+      <h3 className="sec">Состояние регистратора</h3>
+      {d && d.problems && d.problems.length > 0 && <div className="list" style={{ marginBottom: 12 }}>{d.problems.map((p, i) =>
+        <div key={i} className={'note ' + (p.level === 'bad' ? 'bad' : '')}><b>{p.cam ? name(p.cam) + ': ' : ''}{p.text}</b><div style={{ marginTop: 4 }}>{p.fix}</div></div>)}</div>}
+      {d && (!d.problems || !d.problems.length) && <div className="note good" style={{ marginBottom: 12 }}>Всё в порядке.</div>}
+      {fc.text && <div className="kv"><span>Архив</span><b style={{ textAlign: 'right' }}>{fc.text}</b></div>}
+      {h.cpu != null && <div className="kv"><span>Процессор</span><b>{Math.round(h.cpu)} %{h.load ? ` · нагрузка ${h.load.map(x => x.toFixed(1)).join(' / ')}` : ''}</b></div>}
+      {h.mem && h.mem.total ? <div className="kv"><span>Память</span><b>занято {pct(h.mem.total - h.mem.avail, h.mem.total)} % из {fmtBytes(h.mem.total)}</b></div> : null}
+      {h.disk && h.disk.total ? <div className="kv"><span>Диск записей</span><b>свободно {fmtBytes(h.disk.free)} из {fmtBytes(h.disk.total)}</b></div> : null}
+      {h.temp != null && <div className="kv"><span>Температура</span><b>{Math.round(h.temp)} °C</b></div>}
+      {h.ffmpeg != null && <div className="kv"><span>Процессов ffmpeg</span><b>{h.ffmpeg}</b></div>}
+      {use.cams && Object.keys(use.cams).length > 0 && <>
+        <div className="mono" style={{ margin: '12px 0 4px' }}>Архив по камерам · всего {fmtBytes(use.total)}</div>
+        {Object.entries(use.cams).map(([id, c]) => <div key={id} className="kv"><span>{name(id)}</span><b>{fmtBytes(c.bytes)} · {c.days} дн{c.bitrate ? ` · ${(c.bitrate / 1e6).toFixed(1)} Мбит/с` : ''}</b></div>)}
+      </>}
+      {(h.warnings || []).map((w, i) => <div key={i} className="note">{w}</div>)}
+    </section>
+  );
+}
+
 function TelegramSettings({ s }) {
   const st = s.settings || {};
   const tg = st.telegram || {}, nt = st.notify || {};
@@ -120,6 +148,7 @@ function SettingsTab({ s, mode, setMode, onLogout }) {
         <div className="seg">{[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, l]) =>
           <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
       </section>
+      <SystemPanel s={s} />
       <TelegramSettings s={s} />
       <ArchiveSettings s={s} />
       <SavedCreds />

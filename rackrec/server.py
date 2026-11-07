@@ -1,10 +1,10 @@
 """Rack Rec — HTTP server (Python standard library only; ffmpeg is the one external binary)."""
-import gzip, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
+import gzip, html, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import alarms, archive, auth, brands, creds, discover, ff, live, notify, recorder, store
+from . import alarms, archive, auth, brands, creds, discover, ff, health, live, locks, notify, problems, ptz, recorder, share, storage, store
 
-VERSION = '0.6.0'
+VERSION = '0.7.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -37,11 +37,44 @@ class App:
         self.recorder = recorder.Recorder(REC, lambda: self.alarms.recorder_cams(), log=log)
         self.alarms = alarms.Alarms(self, os.path.join(DATA, 'events'), log=log)
         self.recorder.cleanup = self._cleanup          # the recorder's own thread calls cleanup(): use the owner's settings
+        self.locks = locks.Locks(os.path.join(DATA, 'locks.json'))
+        self.shares = share.Shares(os.path.join(DATA, 'shares.json'), self.cfg.data['secret'] + ':share')
+        self.share_lock = threading.Lock()
+        self.ptz_cache = {}
+        self.sys = {}
         self.recorder.start()
+        threading.Thread(target=self._sys_loop, daemon=True).start()
+
+    def _sys_loop(self):
+        """health and the disk forecast take a second or more to measure: refresh them in the background"""
+        while True:
+            s = self.cfg.data['settings']
+            try:
+                self.sys = {'health': health.snapshot(self.recorder, self.live, self.alarms.motion),
+                            'forecast': storage.forecast(self.recorder, int(s.get('keepDays', 14)), int(s.get('minFreePct', 10))),
+                            't': int(time.time())}
+            except Exception:
+                traceback.print_exc()
+            try:
+                self.shares.cleanup()
+                alive = {r['id'] for r in self.shares.list()}
+                tmp = os.path.join(DATA, 'tmp')
+                for n in os.listdir(tmp) if os.path.isdir(tmp) else []:
+                    m = re.fullmatch(r'share-([0-9a-f]{12})\.mp4', n)
+                    if m and m.group(1) not in alive:
+                        os.remove(os.path.join(tmp, n))
+            except Exception:
+                pass
+            time.sleep(30)
+
+    def problems(self):
+        rec = self.recorder.status()
+        return problems.collect(list(self.cfg.cameras), self.status, rec, self.sys.get('health'), self.sys.get('forecast'))
 
     def _cleanup(self, **kw):
         s = self.cfg.data['settings']
-        return recorder.Recorder.cleanup(self.recorder, keep_days=int(s.get('keepDays', 14)), min_free_pct=int(s.get('minFreePct', 10)), **kw)
+        return recorder.Recorder.cleanup(self.recorder, keep_days=int(s.get('keepDays', 14)), min_free_pct=int(s.get('minFreePct', 10)),
+                                         protected=lambda cid, a, b: self.locks.covers(cid, a, b))
 
     def changed(self):
         """cameras changed: let the recorder start/stop ffmpeg now, not in 10 s (in the background: stopping one may take seconds)"""
@@ -193,7 +226,9 @@ class App:
 
             def one(c):
                 ok, err = ff.tcp_check(c)
-                self.status[c['id']] = {'online': ok, 'checked': int(time.time()), 'error': err}
+                prev = self.status.get(c['id']) or {}
+                since = None if ok else (prev.get('offline_since') if prev.get('online') is False and prev.get('offline_since') else int(time.time()))
+                self.status[c['id']] = {'online': ok, 'checked': int(time.time()), 'error': err, 'offline_since': since}
                 if getattr(self, 'alarms', None):
                     self.alarms.camera_state(c, ok, err)
             list(pool.map(one, [c for c in cams if c.get('enabled', True)]))
@@ -332,6 +367,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.hls(path[6:])
             if path.startswith('/rec/') and method == 'GET':
                 return self.rec_file(path[5:])
+            if path.startswith('/s/') and method == 'GET':
+                return self.shared(path[3:])
             if method == 'GET':
                 return self.static(path)
             return self.err(404, 'Не найдено')
@@ -418,6 +455,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.err(404, 'Нет такой записи')
         self.send_file(full, 'video/mp4')
 
+    # ---- a clip shared by a signed link: no login, only that piece of that camera, until it expires
+    def shared(self, rest):
+        m = re.fullmatch(r'([0-9a-f]{12}\.[0-9a-f]{64})(/clip\.mp4)?', rest)
+        row = APP.shares.check(m.group(1)) if m else None
+        if not row:
+            return self.send(404, '<!doctype html><meta charset="utf-8"><title>Rack Rec</title><body style="font:16px sans-serif;background:#111;color:#ddd;padding:40px">Ссылка не найдена или её срок истёк.</body>',
+                             'text/html; charset=utf-8')
+        if m.group(2):
+            out = os.path.join(DATA, 'tmp', f'share-{row["id"]}.mp4')
+            with APP.share_lock:
+                if not os.path.exists(out):
+                    os.makedirs(os.path.dirname(out), exist_ok=True)
+                    try:
+                        archive.export_clip(APP.recorder, row['cam'], row['from'], row['to'], out)
+                    except ValueError as e:
+                        return self.err(410, str(e))
+            name = time.strftime('%Y-%m-%d_%H-%M-%S', time.localtime(row['from']))
+            return self.send_file(out, 'video/mp4', f'clip_{name}.mp4' if 'download' in self.path else None)
+        cam = APP.cfg.camera(row['cam']) or {}
+        title = html.escape(cam.get('name', 'Камера'))
+        when = time.strftime('%d.%m.%Y %H:%M:%S', time.localtime(row['from']))
+        till = time.strftime('%d.%m.%Y %H:%M', time.localtime(row['expires']))
+        page = f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title} — запись</title><style>body{{margin:0;background:#090a0b;color:#eceef1;font:15px -apple-system,Segoe UI,Roboto,sans-serif}}
+main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#000;border-radius:12px}}a{{color:#3d8bff}}
+.m{{font:12px ui-monospace,Menlo,monospace;color:#9aa1aa;letter-spacing:.06em;text-transform:uppercase}}</style></head>
+<body><main><div class="m">Rack Rec · запись</div><h2 style="margin:6px 0 4px">{title}</h2><div class="m">{when} · {int(row["to"] - row["from"])} с</div>
+<p><video src="{m.group(1)}/clip.mp4" controls playsinline preload="metadata"></video></p>
+<p><a href="{m.group(1)}/clip.mp4?download=1">Скачать MP4</a></p><p class="m">Ссылка действует до {till}</p></main></body></html>'''
+        self.send(200, page, 'text/html; charset=utf-8', {'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; style-src 'unsafe-inline'; media-src 'self'",
+                                                        'Referrer-Policy': 'no-referrer'})
+
     # ---- HLS files
     def hls(self, rest):
         if not self.authed():
@@ -445,7 +514,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if out['authed']:
                 out.update({'cameras': [APP.public(c) for c in cfg.cameras],
                             'ffmpeg': {'ok': ff.available(), 'version': ff.version()}, 'disk': APP.disk(),
-                            'uptime': int(time.time() - APP.started), 'templates': brands.templates(),
+                            'uptime': int(time.time() - APP.started), 'templates': brands.templates(), 'problems': APP.problems(),
                             'settings': {'searchNets': cfg.data['settings'].get('searchNets', []),
                                          'keepDays': int(cfg.data['settings'].get('keepDays', 14)),
                                          'minFreePct': int(cfg.data['settings'].get('minFreePct', 10)),
@@ -595,6 +664,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.err(404, 'Нет снимка')
             with open(sp, 'rb') as fh:
                 return self.send(200, fh.read(), 'image/jpeg', {'Cache-Control': 'private, max-age=86400'})
+        if p == 'system' and method == 'GET':
+            return self.send(200, {'health': APP.sys.get('health'), 'forecast': APP.sys.get('forecast'), 'measured': APP.sys.get('t'),
+                                   'usage': storage.usage(APP.recorder), 'problems': APP.problems()}, headers={'Cache-Control': 'no-store'})
+        if p == 'locks' and method == 'GET':
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            return self.send(200, {'locks': APP.locks.list((q.get('cam') or [None])[0])}, headers={'Cache-Control': 'no-store'})
+        if p == 'locks' and method == 'POST':
+            d = self.body()
+            if not cfg.camera(str(d.get('cam') or '')):
+                return self.err(404, 'Камера не найдена')
+            lk = APP.locks.add(str(d['cam']), float(d.get('from') or 0), float(d.get('to') or 0), str(d.get('note') or '')[:200])
+            return self.send(200, {'ok': True, 'lock': lk})
+        m = re.fullmatch(r'(locks|shares)/([0-9a-f]+)', p)
+        if m and method == 'DELETE':
+            (APP.locks.remove if m.group(1) == 'locks' else APP.shares.revoke)(m.group(2))
+            return self.send(200, {'ok': True})
+        if p == 'shares' and method == 'GET':
+            return self.send(200, {'shares': [dict(r, url='/s/' + r['id'] + '.' + APP.shares._sign(r)) for r in APP.shares.list()]}, headers={'Cache-Control': 'no-store'})
+        if p == 'shares' and method == 'POST':
+            d = self.body()
+            if not cfg.camera(str(d.get('cam') or '')):
+                return self.err(404, 'Камера не найдена')
+            r = APP.shares.create(str(d['cam']), d.get('from'), d.get('to'), d.get('hours', 24), str(d.get('note') or ''))
+            return self.send(200, {'ok': True, 'url': '/s/' + r['token'], 'expires': r['expires']})
         if p == 'creds' and method == 'GET':
             return self.send(200, {'creds': APP.creds.public()})
         if p == 'creds' and method == 'POST':
@@ -682,6 +775,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, {'day': day, 'start': d0, 'end': d0 + 86400, 'segments': segs, 'events': evs,
                                    'timeline': archive.timeline(segs, d0, d0 + 86400), 'rec': APP.recorder.status().get(cid, {})},
                              headers={'Cache-Control': 'no-store'})
+
+        m = re.fullmatch(r'cameras/([0-9a-f]{8})/ptz', p)
+        if m:
+            cam = cfg.camera(m.group(1))
+            if not cam or ff.is_demo(cam):
+                return self.send(200, {'ptz': False})
+            host, user, pw = APP.host(cam), cam.get('user', ''), cam.get('password', '')
+            try:
+                if method == 'GET':
+                    c = APP.ptz_cache.get(cam['id'])
+                    if not c or time.time() - c[0] > 600:
+                        c = (time.time(), ptz.ptz_info(host, user, pw))
+                        APP.ptz_cache[cam['id']] = c
+                    return self.send(200, c[1])
+                d = self.body()
+                info = (APP.ptz_cache.get(cam['id']) or (0, {}))[1]
+                if not info.get('ptz'):
+                    return self.send(200, {'ok': False, 'error': 'Камера не поворотная'})
+                if d.get('op') == 'move':
+                    ptz.move(host, user, pw, info['token'], d.get('x', 0), d.get('y', 0), d.get('zoom', 0), d.get('seconds', .4))
+                elif d.get('op') == 'goto':
+                    ptz.goto_preset(host, user, pw, info['token'], str(d.get('preset') or ''))
+                elif d.get('op') == 'save':
+                    ptz.set_preset(host, user, pw, info['token'], str(d.get('name') or ''))
+                    APP.ptz_cache.pop(cam['id'], None)
+                else:
+                    return self.err(400, 'Неизвестная команда')
+                return self.send(200, {'ok': True})
+            except (ptz.PTZError, onvif_error()) as e:
+                return self.send(200, {'ok': False, 'ptz': False, 'error': str(e)})
 
         m = re.fullmatch(r'cameras/([0-9a-f]{8})(?:/(snapshot\.jpg|live|live/stop|reboot))?', p)
         if m:
@@ -788,6 +911,11 @@ def camera_fields(d, old):
         raise ValueError('Неизвестный детектор движения')
     return {'name': name, 'url': url, 'sub': sub, 'user': user[:80], 'password': pw[:120], 'transport': transport,
             'enabled': bool(d.get('enabled', old.get('enabled', True))), 'record': record, 'motion': mo}
+
+
+def onvif_error():
+    from .onvif import OnvifError
+    return OnvifError
 
 
 def telegram_public(tg):
