@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, recorder, share, storage, store, users
 
-VERSION = '0.8.0'
+VERSION = '0.9.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -522,11 +522,11 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
     def hls(self, rest):
         if not self.authed():
             return self.err(401, 'Нужен вход')
-        m = re.fullmatch(r'([0-9a-f]{8})/(index\.m3u8|seg\d{5}\.ts)', rest)
+        m = re.fullmatch(r'([0-9a-f]{8}(?:-s)?)/(index\.m3u8|seg\d{5}\.ts)', rest)
         if not m:
             return self.err(404, 'Не найдено')
         cid, name = m.groups()
-        if not self.may(cid):
+        if not self.may(cid[:8]):
             return self.err(403, 'Нет доступа к этой камере')
         full = os.path.join(APP.live.folder(cid), name)
         try:
@@ -924,18 +924,24 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                     return self.err(502, str(e))
                 return self.send(200, jpg, 'image/jpeg', {'Cache-Control': 'no-store'})
             if sub == 'live' and method == 'POST':
+                # quality 'sub' = the camera's light stream (the multi-view grid): its own HLS session «<id>-s»
+                light = self.body().get('quality') == 'sub' and cam.get('sub') and not ff.is_demo(cam)
+                key, src = (cid + '-s', dict(cam, id=cid + '-s', url=cam['sub'])) if light else (cid, cam)
                 try:
-                    codec = cam.get('codec')
+                    codec = cam.get('sub_codec' if light else 'codec')
                     if not codec and not ff.is_demo(cam):
-                        info = ff.probe(cam)
+                        info = ff.probe(src)
                         with cfg.lock:
-                            cam.update(info)
+                            if light:
+                                cam['sub_codec'] = info['codec']
+                            else:
+                                cam.update(info)
                             cfg.save()
                         codec = info['codec']
-                    APP.live.start(cam, codec or 'h264')
+                    APP.live.start(src, codec or 'h264')
                 except ff.FFError as e:
                     return self.err(502, str(e))
-                return self.send(200, {'ok': True, 'url': f'/live/{cid}/index.m3u8'})
+                return self.send(200, {'ok': True, 'url': f'/live/{key}/index.m3u8', 'quality': 'sub' if light else 'main'})
             if sub == 'reboot' and method == 'POST':
                 if ff.is_demo(cam):
                     return self.send(200, {'ok': False, 'error': 'Демо-камеру перезагружать незачем'})

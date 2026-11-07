@@ -104,7 +104,7 @@ function App() {
               <p>{cams.length ? 'Включи их во вкладке «Камеры».' : 'Rack Rec уже ищет камеры в сети. Открой вкладку «Камеры», чтобы подключить найденные.'}</p>
               <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
             </div>
-          : <div className="grid">{shown.map(c => <Tile key={c.id} cam={c} onOpen={() => setViewing(c.id)} />)}</div>)}
+          : <LiveView cams={shown} onOpen={setViewing} />)}
         {tab === 'archive' && <ArchiveTab s={s} onEdit={admin ? setEditing : null} seek={seek} admin={admin} />}
         {tab === 'events' && <EventsTab s={s} onArchive={(cid, t) => { setSeek({ cid, t, n: Date.now() }); setTab('archive'); }} />}
         {tab === 'cameras' && admin && <CamerasTab s={s} reload={load} onView={setViewing} onEdit={setEditing} onAdd={() => setAdding(true)} />}

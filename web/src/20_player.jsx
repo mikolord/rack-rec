@@ -1,23 +1,17 @@
-// Full-screen live view: asks the server to start ffmpeg -> HLS, then plays it (native HLS on Safari/iOS, hls.js elsewhere).
-function Viewer({ cam, onClose, onSettings }) {
-  const video = useRef(null);
-  const [st, setSt] = useState({ phase: 'starting', error: '' });
-  const [tick, setTick] = useState(0);
-
+// Starts the camera's HLS session on the server and plays it in <video>. quality: 'main' | 'sub' (light stream for the grid).
+// hls.js first (Chrome claims native HLS but chokes on it); native HLS is for iPhone Safari.
+function useHls(video, camId, quality, tick, setSt) {
   useEffect(() => {
     let hls = null, dead = false;
     setSt({ phase: 'starting', error: '' });
     (async () => {
       try {
-        const r = await api('POST', 'cameras/' + cam.id + '/live');
+        const r = await api('POST', 'cameras/' + camId + '/live', { quality });
         if (dead) return;
         const v = video.current;
-        // hls.js first (Chrome now claims native HLS but chokes on it); native HLS is for iPhone Safari
         if (window.Hls && Hls.isSupported()) {
-          hls = new Hls({ lowLatencyMode: false, liveSyncDurationCount: 2, maxLiveSyncPlaybackRate: 1.5 });
-          hls.on(Hls.Events.ERROR, (_, d) => {
-            if (d.fatal && !dead) setSt({ phase: 'error', error: 'Поток прервался' });
-          });
+          hls = new Hls({ lowLatencyMode: false, liveSyncDurationCount: 2, maxLiveSyncPlaybackRate: 1.5, maxBufferLength: 8 });
+          hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && !dead) setSt({ phase: 'error', error: 'Поток прервался' }); });
           hls.loadSource(r.url); hls.attachMedia(v);
         } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
           v.src = r.url;
@@ -28,7 +22,15 @@ function Viewer({ cam, onClose, onSettings }) {
       } catch (e) { if (!dead) setSt({ phase: 'error', error: e.message }); }
     })();
     return () => { dead = true; if (hls) hls.destroy(); const v = video.current; if (v) { v.removeAttribute('src'); v.load(); } };
-  }, [cam.id, tick]);
+  }, [camId, quality, tick]);
+}
+// Full-screen live view: asks the server to start ffmpeg -> HLS, then plays it (native HLS on Safari/iOS, hls.js elsewhere).
+function Viewer({ cam, onClose, onSettings }) {
+  const video = useRef(null);
+  const [st, setSt] = useState({ phase: 'starting', error: '' });
+  const [tick, setTick] = useState(0);
+
+  useHls(video, cam.id, 'main', tick, setSt);
 
   useEffect(() => {
     const k = e => { if (e.key === 'Escape') onClose(); };
