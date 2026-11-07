@@ -218,10 +218,84 @@ def integration(root):
               any(s.get('codec_name') == 'h264' for s in json.loads(result.stdout or b'{}').get('streams', [])))
 
 
+def audio_test(root):
+    cam = dict(id='audio', url='demo://test', record='continuous')
+    rec = Recorder(root, lambda: [cam], segment_time=5)
+    check('audio: по умолчанию выключен', '-an' in rec._command(cam))
+    cam.update(audio='on', audio_codec='aac')
+    command = rec._command(cam)
+    check('audio: AAC копируется, map опционален', '0:a:0?' in command and
+          command[command.index('-c:a')+1] == 'copy' and '-an' not in command)
+    cam['audio_codec'] = 'pcm_alaw'
+    command = rec._command(cam)
+    check('audio: G.711 кодируется в AAC', command[command.index('-c:a')+1] == 'aac'
+          and '64k' in command and '16000' in command)
+    with patch.object(ff, 'FFMPEG', 'ffmpeg'), patch('rackrec.recorder.subprocess.Popen', side_effect=lambda *a, **kw: Process()):
+        rec.sync()
+        old = rec._entries['audio']['proc']
+        cam['audio'] = 'off'
+        rec.sync()
+        check('audio: смена настройки перезапускает процесс', old.poll() is not None and old is not rec._entries['audio']['proc'])
+        rec.stop_all()
+    if not ff.available():
+        print('SKIP ffmpeg/ffprobe: запись AAC')
+        return
+    cam['audio'] = 'on'
+    rec = Recorder(root, lambda: [cam], segment_time=5)
+    inputs = ['-re', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=15[out0];sine=frequency=440:sample_rate=16000[out1]']
+    try:
+        with patch.object(ff, 'input_args', return_value=inputs):
+            rec.sync()
+        time.sleep(7)
+    finally:
+        rec.stop_all()
+    files = [s for d in rec.days('audio') for s in rec.segments('audio', d)]
+    found = False
+    for s in files:
+        result = subprocess.run([ff.FFPROBE, '-v', 'error', '-show_streams', '-of', 'json', rec.path(s['file'])],
+                                capture_output=True, timeout=10)
+        found |= any(x.get('codec_type') == 'audio' and x.get('codec_name') == 'aac'
+                     for x in json.loads(result.stdout or b'{}').get('streams', []))
+    check('ffprobe: звуковая дорожка AAC', found)
+
+
+def stall_test(root):
+    cam = dict(id='stall', url='demo://test', record='continuous')
+    clock = [0.0]
+    rec = Recorder(root, lambda: [cam], stall=60)
+    with patch.object(ff, 'FFMPEG', 'ffmpeg'), \
+            patch('rackrec.recorder.time.monotonic', side_effect=lambda: clock[0]), \
+            patch('rackrec.recorder.subprocess.Popen', side_effect=lambda *a, **kw: Process()):
+        rec.sync()
+        proc = rec._entries['stall']['proc']
+        fixture(root, 'stall', datetime.now().strftime('%Y-%m-%d'))
+        clock[0] = 10
+        rec.sync()
+        check('stall: рост и скорость', abs(rec.status()['stall']['bytes_per_s']-204.8)<.01)
+        clock[0] = 69
+        rec.sync()
+        check('stall: не раньше порога', proc.poll() is None)
+        clock[0] = 71
+        rec.sync()
+        check('stall: процесс остановлен, понятная ошибка', proc.poll() is not None and
+              rec.status()['stall']['error'] == 'Камера перестала присылать видео')
+        clock[0] = 75
+        rec.sync()
+        check('stall: пауза перед перезапуском', rec.status()['stall']['state']=='error')
+        clock[0] = 76
+        rec.sync()
+        check('stall: перезапуск', rec.status()['stall']['state']=='recording' and rec.status()['stall']['restarts']==1)
+        rec.stop_all()
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='recorder-test-') as root:
         unit_tests(root)
     with tempfile.TemporaryDirectory(prefix='recorder-demo-') as root:
         integration(root)
+    with tempfile.TemporaryDirectory(prefix='recorder-audio-') as root:
+        audio_test(root)
+    with tempfile.TemporaryDirectory(prefix='recorder-stall-') as root:
+        stall_test(root)
     print('\nВСЁ OK' if not fails else '\nПРОВАЛЕНО: ' + '; '.join(fails))
     sys.exit(bool(fails))

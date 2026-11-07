@@ -95,9 +95,9 @@ def ptz_info(ip, user, pw):
         for preset in response.iter():
             if onvif.tag(preset) == 'Preset' and preset.get('token'):
                 name = next((e.text or '' for e in preset.iter() if onvif.tag(e) == 'Name'), '')
-                presets.append(dict(token=ff.mask(preset.get('token'), {'password': pw}),
-                                    name=ff.mask(name, {'password': pw})))
-        return dict(ptz=True, token=ff.mask(token, {'password': pw}), presets=presets)
+                presets.append(dict(token=preset.get('token'),
+                                    name=name))
+        return dict(ptz=True, token=token, presets=presets)
 
 
 def move(ip, user, pw, token, x, y, zoom=0, seconds=.5):
@@ -139,4 +139,4 @@ def set_preset(ip, user, pw, token, name):
         result = next((e.text for e in response.iter() if onvif.tag(e) == 'PresetToken' and e.text), None)
         if not result:
             raise PTZError('Камера не вернула номер пресета')
-        return ff.mask(result, {'password': pw})
+        return result

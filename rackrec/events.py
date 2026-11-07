@@ -1,5 +1,6 @@
 """Thread-safe daily JSONL event journal; repeated ids update an event."""
 from datetime import datetime, timedelta
+import copy
 import json
 import math
 import os
@@ -35,6 +36,7 @@ class Events:
             raise ValueError('Неверная папка снимков')
         self.keep_days = max(0, int(keep_days))
         self.lock = threading.RLock()
+        self._index = self._read()
 
     def _files(self):
         return sorted(p for p in self.folder.glob('????-??-??.jsonl')
@@ -86,7 +88,7 @@ class Events:
             raise ValueError('Снимок должен быть JPEG в байтах')
         with self.lock:
             now = time.time()
-            existing = self._read()
+            existing = self._index
             eid = secrets.token_hex(6)
             while eid in existing or (self.snaps / (eid + '.jpg')).exists():
                 eid = secrets.token_hex(6)
@@ -106,29 +108,32 @@ class Events:
                 if snapshot is not None:
                     snap.unlink(missing_ok=True)
                 raise
-            return json.loads(json.dumps(ev))
+            self._index[eid] = (copy.deepcopy(ev), path)
+            return copy.deepcopy(ev)
 
     def end(self, event_id, t=None):
         if not isinstance(event_id, str) or not _ID.fullmatch(event_id):
             raise ValueError('Неверный номер события')
         with self.lock:
-            row = self._read().get(event_id)
+            row = self._index.get(event_id)
             if row is None:
                 return
-            ev, path = row
+            original, path = row
+            ev = copy.deepcopy(original)
             end = float(time.time() if t is None else t)
             if not math.isfinite(end) or end < ev['t']:
                 raise ValueError('Неверное время окончания')
             ev['end'] = end
             self._append(ev, path)
+            self._index[event_id] = (ev, path)
 
     def query(self, t_from=None, t_to=None, cam=None, kinds=None, limit=200):
         kinds = {kinds} if isinstance(kinds, str) else set(kinds) if kinds is not None else None
         with self.lock:
-            rows = [ev for ev, _ in self._read().values()
+            rows = [ev for ev, _ in self._index.values()
                     if (t_from is None or ev['t'] >= t_from) and (t_to is None or ev['t'] <= t_to)
                     and (cam is None or ev.get('cam') == cam) and (kinds is None or ev['kind'] in kinds)]
-            return sorted(rows, key=lambda ev: (ev['t'], ev['id']), reverse=True)[:max(0, int(limit))]
+            return copy.deepcopy(sorted(rows, key=lambda ev: (ev['t'], ev['id']), reverse=True)[:max(0, int(limit))])
 
     def snapshot_path(self, event_id):
         if not isinstance(event_id, str) or not _ID.fullmatch(event_id):
@@ -140,11 +145,12 @@ class Events:
     def cleanup(self):
         with self.lock:
             cutoff = (datetime.now().date() - timedelta(days=self.keep_days)).isoformat()
-            expired = {eid for eid, (_, path) in self._read().items() if path.stem < cutoff}
+            expired = {eid for eid, (_, path) in self._index.items() if path.stem < cutoff}
             for path in self._files():
                 if path.stem < cutoff:
                     path.unlink(missing_ok=True)
-            retained = set(self._read())
+            self._index = {eid: row for eid, row in self._index.items() if eid not in expired}
+            retained = set(self._index)
             for path in self.snaps.glob('*.jpg'):
                 if (not path.is_symlink() and _ID.fullmatch(path.stem) and path.stem not in retained
                         and (path.stem in expired or

@@ -3,6 +3,7 @@ from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path, PureWindowsPath
 import re
+import math
 import shutil
 import subprocess
 import threading
@@ -12,12 +13,15 @@ from . import ff
 
 
 class Recorder:
-    def __init__(self, root, get_cameras, log=print, segment_time=300):
+    def __init__(self, root, get_cameras, log=print, segment_time=300, stall=60):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.get_cameras = get_cameras
         self.log = log
         self.segment_time = int(segment_time)
+        self.stall = float(stall)
+        if not math.isfinite(self.stall) or self.stall <= 0:
+            raise ValueError('Время ожидания видео должно быть больше нуля')
         if self.segment_time < 1:
             raise ValueError('Длина сегмента должна быть больше нуля')
         self.lock = threading.RLock()
@@ -67,9 +71,13 @@ class Recorder:
         if ff.is_demo(cam):
             video = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
                      '-g', str(min(30, 15 * self.segment_time)), '-sc_threshold', '0']
+        audio = ['-an']
+        if cam.get('audio') == 'on':
+            audio = ['-map', '0:a:0?'] + (['-c:a', 'copy'] if cam.get('audio_codec') == 'aac' else
+                    ['-c:a', 'aac', '-b:a', '64k', '-ar', '16000'])
         # Use a relative pattern and cwd: percent signs in root/id stay literal.
         return [ff.FFMPEG, '-hide_banner', '-loglevel', 'warning', '-nostdin', '-y'] + ff.input_args(cam) + [
-            '-map', '0:v:0', '-an'] + video + [
+            '-map', '0:v:0'] + audio + video + [
             '-f', 'segment', '-segment_time', str(self.segment_time), '-segment_atclocktime', '1',
             '-reset_timestamps', '1', '-strftime', '1', '-segment_format', 'mp4',
             '-segment_format_options', 'movflags=+frag_keyframe+empty_moov+default_base_moof',
@@ -91,7 +99,7 @@ class Recorder:
 
     def _error(self, entry, text):
         error = ff.friendly(text, entry['cam'])
-        entry.update(state='error', since=time.time(), error=error)
+        entry.update(state='error', since=time.time(), error=error, bytes_per_s=0.0)
         entry['retry'] = time.monotonic() + entry['delay']
         entry['delay'] = min(60, entry['delay'] * 2)
         try:
@@ -111,7 +119,10 @@ class Recorder:
                                     start_new_session=True)
             reader = threading.Thread(target=self._read_errors, args=(proc.stderr, tail, tail_lock), daemon=True)
             entry.update(proc=proc, tail=tail, tail_lock=tail_lock, reader=reader,
-                         state='recording', since=time.time(), error='')
+                         state='recording', since=time.time(), error='', bytes_per_s=0.0)
+            now = time.monotonic()
+            entry.update(growth_file=self._file_size(entry['cam']['id']), growth_at=now,
+                         growth_total=0, samples=deque([(now, 0)]))
             reader.start()
         except (OSError, ValueError) as exc:
             self._error(entry, str(exc))
@@ -142,7 +153,7 @@ class Recorder:
                 if cid not in cameras:
                     self._terminate(self._entries.pop(cid))
             for cid, cam in cameras.items():
-                key = (ff.full_url(cam), cam.get('transport', 'tcp'))
+                key = (ff.full_url(cam), cam.get('transport', 'tcp'), cam.get('audio'), cam.get('audio_codec'))
                 wanted = cam.get('enabled', True) and cam.get('record', 'off') == 'continuous'
                 entry = self._entries.get(cid)
                 if entry is None or entry['key'] != key or not wanted:
@@ -150,7 +161,7 @@ class Recorder:
                         self._terminate(entry)
                     if entry is None or entry['key'] != key or entry['state'] != 'off':
                         entry = dict(cam=cam, key=key, proc=None, state='off', since=time.time(),
-                                     error='', restarts=0, retry=0, delay=5)
+                                     error='', restarts=0, retry=0, delay=5, bytes_per_s=0.0)
                         self._entries[cid] = entry
                 if not wanted:
                     continue
@@ -168,13 +179,14 @@ class Recorder:
                 elif entry.get('proc') is not None:
                     try:
                         self._prepare(cid)
+                        self._measure(entry)
                     except OSError as exc:
                         self._terminate(entry)
                         self._error(entry, str(exc))
 
     def status(self):
         with self.lock:
-            return {cid: {k: entry[k] for k in ('state', 'since', 'error', 'restarts')}
+            return {cid: {k: entry[k] for k in ('state', 'since', 'error', 'restarts', 'bytes_per_s')}
                     for cid, entry in self._entries.items()}
 
     def start(self):
@@ -209,7 +221,7 @@ class Recorder:
         with self.lock:
             for entry in self._entries.values():
                 self._terminate(entry)
-                entry.update(state='off', since=time.time(), error='')
+                entry.update(state='off', since=time.time(), error='', bytes_per_s=0.0)
             thread = self._thread
         if thread and thread is not threading.current_thread():
             thread.join(timeout=10)
@@ -259,24 +271,50 @@ class Recorder:
         files = [p for p in Path(folder).glob('*/*.mp4') if not p.is_symlink()]
         return max(files, key=lambda p: (p.parent.name, p.name), default=None)
 
+    def _file_size(self, cid):
+        latest = self._latest(cid)
+        try:
+            return (str(latest), latest.stat().st_size) if latest else (None, 0)
+        except OSError:
+            return None, 0
+
+    def _measure(self, entry):
+        now = time.monotonic()
+        current = self._file_size(entry['cam']['id'])
+        previous = entry['growth_file']
+        delta = max(0, current[1]-previous[1]) if current[0] == previous[0] else current[1]
+        if delta:
+            entry['growth_at'] = now
+            entry['growth_total'] += delta
+        entry['growth_file'] = current
+        samples = entry['samples']
+        samples.append((now, entry['growth_total']))
+        while len(samples)>1 and samples[1][0] <= now-60:
+            samples.popleft()
+        elapsed = now-samples[0][0]
+        entry['bytes_per_s'] = (entry['growth_total']-samples[0][1])/elapsed if elapsed>0 else 0.0
+        if now-entry['growth_at'] >= self.stall:
+            self._terminate(entry)
+            self._error(entry, 'Камера перестала присылать видео')
+
     def _free_pct(self):
         usage = shutil.disk_usage(self.root)
         return usage.free * 100 / usage.total if usage.total else 100
 
-    def cleanup(self, keep_days=14, min_free_pct=10):
+    def cleanup(self, keep_days=14, min_free_pct=10, protected=None):
         with self.lock:
-            protected = set()
+            active_days = set()
             today = datetime.now().date()
             for cid, entry in self._entries.items():
                 if entry.get('proc') and entry['proc'].poll() is None:
                     latest = self._latest(cid)
                     if latest:
-                        protected.add(latest.parent)
+                        active_days.add(latest.parent)
                     # Protect whole days to avoid racing a segment rollover.
                     for offset in (0, 1):
                         folder = self._folder(cid, (today + timedelta(days=offset)).isoformat())
                         if folder:
-                            protected.add(Path(folder))
+                            active_days.add(Path(folder))
             candidates = []
             for cam in self.root.iterdir():
                 if cam.is_symlink() or not cam.is_dir() or not self._valid_id(cam.name):
@@ -284,9 +322,26 @@ class Recorder:
                 for day in cam.iterdir():
                     if day.is_symlink() or not day.is_dir() or not self._valid_day(day.name):
                         continue
-                    if day not in protected:
+                    if day not in active_days:
                         candidates.append(day)
             cutoff = (today - timedelta(days=max(0, keep_days))).isoformat()
             for day in sorted(candidates, key=lambda p: (p.name, p.parent.name)):
                 if day.name < cutoff or self._free_pct() < min_free_pct:
-                    shutil.rmtree(day)
+                    if protected is None:
+                        shutil.rmtree(day)
+                        continue
+                    # When a protection callback is present, never remove a day blindly.
+                    for p in sorted(day.iterdir()):
+                        if p.is_symlink() or not p.is_file() or not re.fullmatch(r'\d{2}-\d{2}-\d{2}\.mp4', p.name):
+                            continue
+                        try:
+                            start = datetime.strptime(day.name+' '+p.stem, '%Y-%m-%d %H-%M-%S').timestamp()
+                            end = max(start, p.stat().st_mtime)
+                        except (OSError, ValueError):
+                            continue
+                        if not protected(day.parent.name, start, end):
+                            p.unlink(missing_ok=True)
+                    try:
+                        day.rmdir()
+                    except OSError:
+                        pass

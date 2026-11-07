@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -65,5 +66,19 @@ def main(root):
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='events-test-') as root:
         main(root)
+    with tempfile.TemporaryDirectory(prefix='events-bench-') as root:
+        journal = Events(root)
+        start = time.perf_counter()
+        for i in range(20000):
+            ev = journal.add('motion', 'cam1')
+        journal.end(ev['id'])
+        elapsed = time.perf_counter()-start
+        start = time.perf_counter()
+        with patch.object(Path, 'open', side_effect=AssertionError('query read disk')):
+            rows = journal.query(limit=30000)
+        query_time = time.perf_counter()-start
+        print(f'20000 add: {elapsed:.3f} s; query: {query_time:.3f} s')
+        check('20000: индекс, скорость, восстановление end', elapsed < 30 and query_time < 3 and len(rows) == 20000
+              and 'end' in Events(root).query(limit=1)[0])
     print('\nВСЁ OK' if not fails else '\nПРОВАЛЕНО: ' + '; '.join(fails))
     sys.exit(bool(fails))

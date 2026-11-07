@@ -79,7 +79,7 @@ class Camera(http.server.BaseHTTPRequestHandler):
         if operation == 'GetNodes':
             return self.out('<tptz:GetNodesResponse><tptz:PTZNode token="node"/></tptz:GetNodesResponse>')
         if operation == 'GetProfiles':
-            return self.out('<trt:GetProfilesResponse><trt:Profiles token="main"><tt:Name>Main</tt:Name>'
+            return self.out('<trt:GetProfilesResponse><trt:Profiles token="Profile_1"><tt:Name>Main</tt:Name>'
                             '<tt:VideoEncoderConfiguration><tt:Encoding>H264</tt:Encoding>'
                             '</tt:VideoEncoderConfiguration></trt:Profiles></trt:GetProfilesResponse>')
         if operation == 'GetPresets':
@@ -98,7 +98,7 @@ def main():
     check('камера без PTZ', ptz.ptz_info(ip, user, password) == dict(ptz=False, token='', presets=[]))
     state['ptz'] = True
     info = ptz.ptz_info(ip, user, password)
-    check('PTZ: профиль и пресеты', info == dict(ptz=True, token='main', presets=[dict(token='one', name='Дверь')]))
+    check('PTZ: профиль и пресеты', info == dict(ptz=True, token='Profile_1', presets=[dict(token='one', name='Дверь')]))
     check('XAddr: используется доступный IP, путь PTZ сохранён', any(path == '/onvif/ptz_service' for _, path, _ in requests))
     before = len(requests)
     with patch('rackrec.ptz.time.sleep') as sleep:
@@ -133,6 +133,12 @@ def main():
         error = str(exc)
     check('пароль скрыт в SOAP Fault', bool(error) and password not in error)
     check('пароля нет в результате info', password not in json.dumps(info))
+    state['fault'] = False
+    with patch(__name__ + '.password', '1'), patch('rackrec.ptz.time.sleep'):
+        short = ptz.ptz_info(ip, user, '1')
+        ptz.move(ip, user, '1', short['token'], .1, 0)
+        check('короткий пароль не меняет Profile_1', short['token'] == 'Profile_1'
+              and local(requests[-1][2], 'ProfileToken').text == 'Profile_1')
 
 
 if __name__ == '__main__':
