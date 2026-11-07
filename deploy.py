@@ -7,7 +7,7 @@ SRC = os.path.dirname(os.path.abspath(__file__))
 DST = '/volume1/docker/rackrec'
 PORT = 9996
 PW = re.search(r"^PW = '([^']+)'", open(r'C:\Users\Admin\network-tools\racklive_deploy.py', encoding='utf-8').read(), re.M).group(1)
-FILES = ['rackrec', 'tools/smoke.py', 'tools/discover_test.py', 'tools/creds_test.py', 'tools/recorder_test.py', 'Dockerfile', 'web/index.html', 'web/styles.css', 'web/app.js', 'web/manifest.json', 'web/icon.svg',
+FILES = ['rackrec', 'tools/run_tests.sh', 'tools/smoke.py', 'tools/discover_test.py', 'tools/creds_test.py', 'tools/recorder_test.py', 'tools/archive_test.py', 'tools/events_test.py', 'tools/motion_test.py', 'tools/notify_test.py', 'tools/users_test.py', 'tools/ptz_test.py', 'Dockerfile', 'web/index.html', 'web/styles.css', 'web/app.js', 'web/manifest.json', 'web/icon.svg',
          'web/icon-192.png', 'web/icon-512.png', 'web/apple-touch-icon.png', 'web/vendor']
 RUN = (f'docker run -d --name rackrec --restart unless-stopped --network host -e RR_PORT={PORT} -e TZ=Europe/Moscow '
        f'-v {DST}/data:/data -v {DST}/recordings:/recordings rackrec:1')
@@ -31,7 +31,7 @@ tar xzf /tmp/rr.tgz
 docker tag rackrec:1 rackrec:1-prev 2>/dev/null || true      # rollback point
 docker build -q -t rackrec:1 .
 echo "--- smoke inside the image"
-docker run --rm rackrec:1 sh -c "python tools/smoke.py && python tools/discover_test.py && python tools/creds_test.py && python tools/recorder_test.py"
+docker run --rm rackrec:1 sh tools/run_tests.sh
 echo "--- recreate"
 docker stop -t 20 rackrec >/dev/null 2>&1 || true
 docker rm -f rackrec >/dev/null 2>&1 || true
