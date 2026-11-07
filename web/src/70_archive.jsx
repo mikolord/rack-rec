@@ -55,7 +55,7 @@ function Timeline({ data, cur, zoom, onSeek, locks }) {
   );
 }
 
-function ArchiveTab({ s, onEdit, seek }) {
+function ArchiveTab({ s, onEdit, seek, admin }) {
   const cams = s.cameras || [];
   const [cid, setCid] = useState(() => lsGet('rr_arch_cam', '') || (cams.find(c => c.record !== 'off') || cams[0] || {}).id || '');
   const [days, setDays] = useState(null);
@@ -70,7 +70,7 @@ function ArchiveTab({ s, onEdit, seek }) {
   const [clip, setClip] = useState(null);
   const [locks, setLocks] = useState([]);
   const [link, setLink] = useState('');
-  const loadLocks = useCallback(() => { if (cid) api('GET', 'locks?cam=' + cid).then(r => setLocks(r.locks)).catch(() => {}); }, [cid]);
+  const loadLocks = useCallback(() => { if (cid && admin) api('GET', 'locks?cam=' + cid).then(r => setLocks(r.locks)).catch(() => {}); }, [cid]);
   useEffect(() => { loadLocks(); setLink(''); }, [loadLocks]);
   const video = useRef(null);
   const pending = useRef(0);
@@ -137,7 +137,7 @@ function ArchiveTab({ s, onEdit, seek }) {
       <div className="page-head"><h2>Архив</h2></div>
       <div className="chips">{cams.map(c => <button key={c.id} className={'chip' + (c.id === cid ? ' on' : '')} onClick={() => setCid(c.id)}>
         {c.rec && c.rec.state === 'recording' && <span className="rec-dot" />}{c.name}</button>)}</div>
-      {cam && cam.record === 'off' && <div className="note">Запись этой камеры выключена: архив пополняться не будет. <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => onEdit(cam.id)}>Включить</button></div>}
+      {cam && cam.record === 'off' && <div className="note">Запись этой камеры выключена: архив пополняться не будет.{onEdit && <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => onEdit(cam.id)}>Включить</button>}</div>}
       {days && days.length > 0 && <div className="chips days">{days.slice(-14).reverse().map(d => <button key={d} className={'chip' + (d === day ? ' on' : '')} onClick={() => { setDay(d); setSeg(null); setCur(null); }}>{dayLabel(d)}</button>)}</div>}
       <div className="player">
         <video ref={video} playsInline muted controls={false} onLoadedMetadata={onMeta} onTimeUpdate={onTime} onEnded={onEnded} onError={onErr}
@@ -168,11 +168,11 @@ function ArchiveTab({ s, onEdit, seek }) {
           <Field label="По"><input type="time" step="1" value={hms(clip[1])} onChange={e => setClip([clip[0], toT(data.start, e.target.value)])} /></Field>
           <div className="clip-act">
             <span className="mono">{clip[1] > clip[0] ? Math.round((clip[1] - clip[0]) / 60 * 10) / 10 + ' мин' : 'неверный отрезок'}</span>
-            <button className="btn sm" disabled={!(clip[1] > clip[0])} onClick={async () => {
+            {admin && <button className="btn sm" disabled={!(clip[1] > clip[0])} onClick={async () => {
               const note = '';
               const r = await api('POST', 'locks', { cam: cid, from: clip[0], to: clip[1], note }).catch(e => ({ ok: false, error: e.message }));
               r.ok ? (toast('Отрезок закреплён: очистка его не удалит'), loadLocks()) : toast(r.error, true);
-            }}>Закрепить</button>
+            }}>Закрепить</button>}
             <button className="btn sm" disabled={!(clip[1] > clip[0] && clip[1] - clip[0] <= 3600)} onClick={async () => {
               const r = await api('POST', 'shares', { cam: cid, from: clip[0], to: clip[1], hours: 72 }).catch(e => ({ ok: false, error: e.message }));
               if (!r.ok) { toast(r.error, true); return; }
@@ -183,6 +183,7 @@ function ArchiveTab({ s, onEdit, seek }) {
           </div>
           {link && <div className="share-link"><input className="plain" readOnly value={link} onFocus={e => e.target.select()} /><span className="hint-line">Кто откроет ссылку, увидит только этот отрезок, без пароля. Действует 3 дня.</span></div>}
         </div>}
+        <ExtList list={EXT.archive} s={s} cam={cam} cid={cid} day={day} data={data} cur={cur} clip={clip} play={play} />
         {locks.length > 0 && <div className="locks">
           <div className="mono">Закреплённые отрезки этой камеры</div>
           {locks.slice().reverse().map(l => <div key={l.id} className="kv"><span>{new Date(l.from * 1000).toLocaleDateString('ru-RU')} {hms(l.from)} — {hms(l.to)}{l.note ? ' · ' + l.note : ''}</span>

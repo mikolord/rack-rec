@@ -2,9 +2,9 @@
 import gzip, html, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import alarms, archive, auth, brands, creds, discover, ff, health, live, locks, notify, problems, ptz, recorder, share, storage, store
+from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, recorder, share, storage, store, users
 
-VERSION = '0.7.0'
+VERSION = '0.8.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -20,6 +20,11 @@ mimetypes.add_type('text/javascript', '.js')
 class App:
     def __init__(self):
         self.cfg = store.Store(DATA)
+        self.users = users.Users(self.cfg)
+        if not self.cfg.data['users'] and self.cfg.data.get('auth'):
+            # before 0.8 there was one password: it becomes the administrator «admin»
+            self.cfg.data['users'].append({'name': 'admin', 'role': 'admin', 'auth': self.cfg.data['auth'], 'cams': None, 'epoch': 1})
+            self.cfg.save()
         os.makedirs(REC, exist_ok=True)
         self.snapdir = os.path.join(DATA, 'snaps')
         os.makedirs(self.snapdir, exist_ok=True)
@@ -66,6 +71,10 @@ class App:
             except Exception:
                 pass
             time.sleep(30)
+
+    def user_rec(self, name):
+        name = str(name or '').casefold()
+        return next((u for u in self.cfg.data['users'] if u['name'].casefold() == name), None)
 
     def problems(self):
         rec = self.recorder.status()
@@ -332,11 +341,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return v
         return ''
 
-    def authed(self):
-        return auth.valid_token(APP.cfg, self.cookie())
+    def current_user(self):
+        """{name, role, cams} of this request's session, or None. Computed per request: a keep-alive connection reuses the handler."""
+        if self._u is False:
+            self._u = None
+            t = auth.token_user(APP.cfg, self.cookie())
+            rec = APP.user_rec(t[0]) if t else None
+            if rec and int(rec.get('epoch', 1)) == t[1] and rec.get('auth'):
+                self._u = {'name': rec['name'], 'role': rec['role'], 'cams': rec.get('cams')}
+        return self._u
 
-    def session_headers(self):
-        return {'Set-Cookie': f'{COOKIE}={auth.make_token(APP.cfg)}; Path=/; HttpOnly; SameSite=Lax; Max-Age={auth.SESSION_DAYS * 86400}'}
+    def authed(self):
+        return self.current_user() is not None
+
+    def admin(self):
+        u = self.current_user()
+        return bool(u) and u['role'] == 'admin'
+
+    def may(self, cid):
+        """may this session see camera cid (live, archive, events)"""
+        u = self.current_user()
+        return bool(u) and APP.users.can(u, 'view', cid)
+
+    def session_headers(self, rec):
+        return {'Set-Cookie': f'{COOKIE}={auth.make_token(APP.cfg, rec)}; Path=/; HttpOnly; SameSite=Lax; Max-Age={auth.SESSION_DAYS * 86400}'}
 
     # ---- dispatch
     def do_HEAD(self):
@@ -355,6 +383,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.route('DELETE')
 
     def route(self, method):
+        self._u = False
         try:
             path = urllib.parse.urlsplit(self.path).path
             if method != 'GET':
@@ -450,6 +479,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.authed():
             return self.err(401, 'Нужен вход')
         rel = urllib.parse.unquote(rel)
+        if not self.may(rel[:8]):
+            return self.err(403, 'Нет доступа к этой камере')
         full = APP.recorder.path(rel) if re.fullmatch(r'[0-9a-f]{8}/\d{4}-\d{2}-\d{2}/\d{2}-\d{2}-\d{2}\.mp4', rel) else None
         if not full or not os.path.isfile(full):
             return self.err(404, 'Нет такой записи')
@@ -495,6 +526,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
         if not m:
             return self.err(404, 'Не найдено')
         cid, name = m.groups()
+        if not self.may(cid):
+            return self.err(403, 'Нет доступа к этой камере')
         full = os.path.join(APP.live.folder(cid), name)
         try:
             with open(full, 'rb') as f:
@@ -510,11 +543,14 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
         cfg = APP.cfg
         ip = self.ip()
         if p == 'state' and method == 'GET':
-            out = {'version': VERSION, 'setupNeeded': cfg.data['auth'] is None, 'authed': self.authed()}
+            out = {'version': VERSION, 'setupNeeded': not cfg.data['users'], 'authed': self.authed()}
             if out['authed']:
-                out.update({'cameras': [APP.public(c) for c in cfg.cameras],
+                u = self.current_user()
+                mine = [c for c in cfg.cameras if self.may(c['id'])]
+                out.update({'user': {'name': u['name'], 'role': u['role']}, 'cameras': [APP.public(c) for c in mine],
                             'ffmpeg': {'ok': ff.available(), 'version': ff.version()}, 'disk': APP.disk(),
-                            'uptime': int(time.time() - APP.started), 'templates': brands.templates(), 'problems': APP.problems(),
+                            'uptime': int(time.time() - APP.started), 'templates': brands.templates(),
+                            'problems': [x for x in APP.problems() if (x['cam'] and self.may(x['cam'])) or (not x['cam'] and self.admin())],
                             'settings': {'searchNets': cfg.data['settings'].get('searchNets', []),
                                          'keepDays': int(cfg.data['settings'].get('keepDays', 14)),
                                          'minFreePct': int(cfg.data['settings'].get('minFreePct', 10)),
@@ -524,43 +560,81 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             return self.send(200, out, headers={'Cache-Control': 'no-store'})
 
         if p == 'setup' and method == 'POST':
-            if cfg.data['auth'] is not None:
+            if cfg.data['users']:
                 return self.err(409, 'Пароль уже задан')
             if not is_private(ip):
                 return self.err(403, 'Первый пароль можно задать только из домашней сети')
             pw = str(self.body().get('password') or '')
             if len(pw) < 8:
                 return self.err(400, 'Пароль не короче 8 знаков')
-            cfg.data['auth'] = auth.hash_password(pw)
-            cfg.save()
-            return self.send(200, {'ok': True}, headers=self.session_headers())
+            APP.users.add('admin', pw, 'admin')
+            return self.send(200, {'ok': True}, headers=self.session_headers(APP.user_rec('admin')))
 
         if p == 'login' and method == 'POST':
             if APP.throttle(ip):
                 return self.err(429, 'Слишком много попыток, подожди несколько минут')
-            pw = str(self.body().get('password') or '')
-            if not auth.check_password(pw, cfg.data['auth']):
+            d = self.body()
+            name, pw = str(d.get('name') or 'admin').strip(), str(d.get('password') or '')
+            rec = APP.user_rec(name)
+            if not rec or not rec.get('auth') or not auth.check_password(pw, rec['auth']):
                 APP.fails.setdefault(ip, []).append(time.time())
-                return self.err(401, 'Неверный пароль')
-            return self.send(200, {'ok': True}, headers=self.session_headers())
+                return self.err(401, 'Неверное имя или пароль')
+            return self.send(200, {'ok': True}, headers=self.session_headers(rec))
 
         if p == 'logout' and method == 'POST':
             return self.send(200, {'ok': True}, headers={'Set-Cookie': f'{COOKIE}=; Path=/; HttpOnly; Max-Age=0'})
 
+        fn, m, _ = ext.find(method, p, True)              # public extension routes
+        if fn:
+            return fn(self, APP, m)
+
         if not self.authed():
             return self.err(401, 'Нужен вход')
+        if not self.admin() and not self.viewer_may(method, p):
+            return self.err(403, 'Это может только администратор')
+
+        if p == 'ext' and method == 'GET':
+            return self.send(200, {'loaded': ext.LOADED, 'failed': ext.FAILED, 'routes': [f'{a} /api/{b.pattern} ({r})' for a, b, _, _, r in ext.ROUTES]})
 
         if p == 'password' and method == 'POST':
             d = self.body()
-            if not auth.check_password(str(d.get('old') or ''), cfg.data['auth']):
+            rec = APP.user_rec(self.current_user()['name'])
+            if not auth.check_password(str(d.get('old') or ''), rec.get('auth')):
                 return self.err(403, 'Старый пароль неверный')
-            new = str(d.get('password') or '')
-            if len(new) < 8:
-                return self.err(400, 'Пароль не короче 8 знаков')
-            cfg.data['auth'] = auth.hash_password(new)
-            cfg.data['epoch'] += 1
-            cfg.save()
-            return self.send(200, {'ok': True}, headers=self.session_headers())
+            APP.users.set_password(rec['name'], str(d.get('password') or ''))
+            with cfg.lock:
+                rec['epoch'] = int(rec.get('epoch', 1)) + 1           # other sessions of this user end
+                cfg.save()
+            return self.send(200, {'ok': True}, headers=self.session_headers(rec))
+
+        if p == 'users' and method == 'GET':
+            return self.send(200, {'users': APP.users.list()})
+        if p == 'users' and method == 'POST':
+            d = self.body()
+            u = APP.users.add(str(d.get('name') or '').strip(), str(d.get('password') or ''), str(d.get('role') or 'viewer'), self.cams_of(d))
+            return self.send(200, {'ok': True, 'user': u})
+        m = re.fullmatch(r'users/([^/]{2,32})', p)
+        if m and method in ('PUT', 'DELETE'):
+            name = urllib.parse.unquote(m.group(1))
+            rec = APP.user_rec(name)
+            if not rec:
+                return self.err(404, 'Пользователь не найден')
+            if method == 'DELETE':
+                if rec['name'] == self.current_user()['name']:
+                    return self.err(400, 'Себя удалить нельзя')
+                APP.users.remove(rec['name'])
+                return self.send(200, {'ok': True})
+            d = self.body()
+            if 'role' in d:
+                APP.users.set_role(rec['name'], str(d['role']))
+            if 'cams' in d:
+                APP.users.set_cams(rec['name'], self.cams_of(d))
+            if d.get('password'):
+                APP.users.set_password(rec['name'], str(d['password']))
+                with cfg.lock:
+                    rec['epoch'] = int(rec.get('epoch', 1)) + 1
+                    cfg.save()
+            return self.send(200, {'ok': True, 'users': APP.users.list()})
 
         if p == 'discover' and method == 'GET':
             st = APP.discover.status()
@@ -655,7 +729,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             num = lambda k: float(q[k][0]) if q.get(k) and re.fullmatch(r'\d+(\.\d+)?', q[k][0]) else None
             kinds = [k for k in (q.get('kinds', [''])[0]).split(',') if k] or None
-            evs = APP.alarms.events.query(num('from'), num('to'), (q.get('cam') or [None])[0], kinds, min(int(num('limit') or 200), 1000))
+            evs = [e for e in APP.alarms.events.query(num('from'), num('to'), (q.get('cam') or [None])[0], kinds, min(int(num('limit') or 200), 1000))
+                   if self.admin() or (e.get('cam') and self.may(e['cam']))]
             return self.send(200, {'events': evs}, headers={'Cache-Control': 'no-store'})
         m = re.fullmatch(r'events/([0-9a-f]{12})/snap\.jpg', p)
         if m and method == 'GET':
@@ -686,6 +761,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             d = self.body()
             if not cfg.camera(str(d.get('cam') or '')):
                 return self.err(404, 'Камера не найдена')
+            if not self.may(str(d['cam'])):
+                return self.err(403, 'Нет доступа к этой камере')
             r = APP.shares.create(str(d['cam']), d.get('from'), d.get('to'), d.get('hours', 24), str(d.get('note') or ''))
             return self.send(200, {'ok': True, 'url': '/s/' + r['token'], 'expires': r['expires']})
         if p == 'creds' and method == 'GET':
@@ -871,7 +948,42 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             if sub == 'live/stop' and method == 'POST':
                 APP.live.stop(cid)
                 return self.send(200, {'ok': True})
+        fn, m, role = ext.find(method, p, False)          # extension routes (rackrec/api_*.py)
+        if fn:
+            if role == 'admin' and not self.admin():
+                return self.err(403, 'Это может только администратор')
+            return fn(self, APP, m)
         return self.err(404, 'Не найдено')
+
+    VIEWER_ROUTES = [
+        ('GET', r'events'), ('GET', r'events/([0-9a-f]{12})/snap\.jpg'), ('POST', r'password'),
+        ('GET', r'archive/([0-9a-f]{8})(?:/(?:days|clip))?'), ('POST', r'shares'),
+        ('GET', r'cameras/([0-9a-f]{8})/snapshot\.jpg'), ('POST', r'cameras/([0-9a-f]{8})/live(?:/stop)?'), ('GET', r'cameras/([0-9a-f]{8})/ptz'),
+        ('POST', r'cameras/([0-9a-f]{8})/ptz'),
+    ]
+
+    def viewer_may(self, method, p):
+        """a viewer: own password, and only seeing (live, archive, events, sharing a piece) of the cameras given to him"""
+        if ext.find(method, p, False)[2] == 'viewer':
+            return True
+        for meth, rx in self.VIEWER_ROUTES:
+            m = re.fullmatch(rx, p) if meth == method else None
+            if m:
+                if m.groups() and m.group(1) and len(m.group(1)) == 8:
+                    return self.may(m.group(1))
+                if p.startswith('events/'):
+                    ev = next((e for e in APP.alarms.events.query(limit=100000) if e['id'] == m.group(1)), None)
+                    return bool(ev) and self.may(ev.get('cam'))
+                return True
+        return False
+
+    def cams_of(self, d):
+        cams = d.get('cams')
+        if cams is None:
+            return None
+        if not isinstance(cams, list):
+            raise ValueError('Камеры передаются списком')
+        return [c for c in cams if isinstance(c, str) and APP.cfg.camera(c)]
 
     def cam_from(self, d, old):
         return camera_fields(d, old)
@@ -946,6 +1058,9 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 def main():
     global APP
     APP = App()
+    ext.load(APP)
+    if ext.FAILED:
+        print('extensions failed:', ', '.join(ext.FAILED), flush=True)
     srv = Server(('0.0.0.0', PORT), Handler)
 
     def bye(*_):

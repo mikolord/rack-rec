@@ -47,10 +47,11 @@ function Viewer({ cam, onClose, onSettings }) {
         <b>{cam.name}</b>
         {st.phase === 'playing' && <span className="live-chip">LIVE</span>}
         <button className="icon-btn" onClick={full} aria-label="На весь экран"><Icon n="full" /></button>
-        <button className="icon-btn" onClick={onSettings} aria-label="Настройки камеры"><Icon n="gear" /></button>
+        {onSettings && <button className="icon-btn" onClick={onSettings} aria-label="Настройки камеры"><Icon n="gear" /></button>}
         <button className="icon-btn" onClick={onClose} aria-label="Закрыть"><Icon n="close" /></button>
       </div>
       {!cam.demo && <Ptz cam={cam} />}
+      <div className="viewer-ext"><ExtList list={EXT.viewer} cam={cam} /></div>
       <video ref={video} playsInline muted autoPlay controls={false}
         onPlaying={() => setSt({ phase: 'playing', error: '' })} />
       {st.phase === 'starting' && <div className="state"><Spinner /><div className="mono" style={{ color: '#9aa1aa' }}>Подключаюсь к камере…</div></div>}

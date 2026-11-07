@@ -74,3 +74,24 @@ function fmtBytes(n) {
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return (n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)) + ' ' + u[i];
 }
+
+// ---- extension points: files web/src/85_*.jsx push components here, the core renders them (each inside a guard)
+// EXT.tabs:     { id, label, icon, Comp }  — Comp({ s, reload })                  a tab before «Настройки»
+// EXT.settings: Comp({ s, reload })                                                a panel in Settings
+// EXT.camera:   Comp({ cam, reload })                                              a section in the camera window (existing camera)
+// EXT.viewer:   Comp({ cam })                                                      something over the live view (buttons in the top bar area)
+// EXT.archive:  Comp({ s, cam, cid, day, data, cur, clip, play })                  below the archive player
+const EXT = { tabs: [], settings: [], camera: [], viewer: [], archive: [] };
+window.RR_EXT = EXT;
+
+class ExtGuard extends React.Component {
+  constructor(p) { super(p); this.state = { err: null }; }
+  static getDerivedStateFromError(err) { return { err }; }
+  componentDidCatch(err) { console.error('extension failed', err); }
+  render() { return this.state.err ? <div className="note bad">Эта часть сломалась: {String(this.state.err.message || this.state.err).slice(0, 120)}</div> : this.props.children; }
+}
+function ExtList({ list, ...props }) {
+  return <>{list.map((C, i) => <ExtGuard key={i}><C {...props} /></ExtGuard>)}</>;
+}
+// extension styles: extCss('timelapse', '.tl-x { … }') — added once, so 85_*.jsx files never need to touch styles.css
+function extCss(id, css) { if (document.getElementById('x-css-' + id)) return; const el = document.createElement('style'); el.id = 'x-css-' + id; el.textContent = css; document.head.appendChild(el); }

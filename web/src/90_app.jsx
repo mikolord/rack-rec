@@ -1,4 +1,5 @@
 function AuthScreen({ setup, onDone }) {
+  const [name, setName] = useState(lsGet('rr_last_name', 'admin'));
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const [err, setErr] = useState('');
@@ -7,7 +8,7 @@ function AuthScreen({ setup, onDone }) {
     e.preventDefault(); setErr('');
     if (setup && pw !== pw2) { setErr('Пароли не совпадают'); return; }
     setBusy(true);
-    try { await api('POST', setup ? 'setup' : 'login', { password: pw }); onDone(); }
+    try { await api('POST', setup ? 'setup' : 'login', setup ? { password: pw } : { name, password: pw }); lsSet('rr_last_name', name); onDone(); }
     catch (x) { setErr(x.message); setBusy(false); }
   };
   return (
@@ -15,6 +16,7 @@ function AuthScreen({ setup, onDone }) {
       <img src="/icon.svg" alt="" />
       <h1>{setup ? 'Первый запуск' : 'Rack Rec'}</h1>
       <p>{setup ? 'Придумай пароль администратора. Он нужен, чтобы никто чужой не смотрел камеры.' : 'Введи пароль, чтобы смотреть камеры.'}</p>
+      {!setup && <Field label="Имя"><input value={name} onChange={e => setName(e.target.value)} autoCapitalize="off" autoCorrect="off" autoComplete="username" /></Field>}
       <Field label="Пароль"><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoFocus autoComplete={setup ? 'new-password' : 'current-password'} /></Field>
       {setup && <Field label="Ещё раз" hint="Не короче 8 знаков"><input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" /></Field>}
       {err && <div className="note bad">{err}</div>}
@@ -46,7 +48,8 @@ const TABS = [
 function App() {
   const [s, setS] = useState(null);
   const [theme, toggleTheme, mode, setMode] = useTheme();
-  const [tab, setTabState] = useState(() => { const h = location.hash.slice(1); return TABS.some(t => t.id === h) ? h : 'live'; });
+
+  const [tab, setTabState] = useState(() => { const h = location.hash.slice(1); return [...TABS, ...EXT.tabs].some(t => t.id === h) ? h : 'live'; });
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(null);
   const [viewing, setViewing] = useState(null);
@@ -57,7 +60,7 @@ function App() {
     try { setS(await api('GET', 'state')); } catch (e) { /* offline: keep the last state */ }
   }, []);
   useEffect(() => {
-    const h = () => { const t = location.hash.slice(1); if (TABS.some(x => x.id === t)) setTabState(t); };
+    const h = () => { const t = location.hash.slice(1); if ([...TABS, ...EXT.tabs].some(x => x.id === t)) setTabState(t); };
     addEventListener('hashchange', h); return () => removeEventListener('hashchange', h);
   }, []);
   useEffect(() => {
@@ -70,6 +73,8 @@ function App() {
   if (!s.authed) return <><AuthScreen setup={s.setupNeeded} onDone={load} /><Toasts /></>;
 
   window.RR_TEMPLATES = s.templates || [];
+  const admin = !s.user || s.user.role === 'admin';
+  const tabs = admin ? [...TABS.slice(0, -1), ...EXT.tabs, TABS[TABS.length - 1]] : TABS.filter(t => t.id !== 'cameras');
   const cams = s.cameras || [];
   const shown = cams.filter(c => c.enabled);
   const online = shown.filter(c => c.online).length;
@@ -87,7 +92,7 @@ function App() {
             <div className="sub">{cams.length ? `${online} из ${shown.length} в сети` : 'нет камер'}</div>
           </div>
         </div>
-        <nav className="tabs">{TABS.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}><Icon n={t.icon} />{t.label}</button>)}</nav>
+        <nav className="tabs">{tabs.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}><Icon n={t.icon} />{t.label}</button>)}</nav>
         <button className="icon-btn" onClick={toggleTheme} aria-label="Тема"><Icon n={theme === 'dark' ? 'sun' : 'moon'} /></button>
       </header>
       <main>
@@ -100,15 +105,16 @@ function App() {
               <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
             </div>
           : <div className="grid">{shown.map(c => <Tile key={c.id} cam={c} onOpen={() => setViewing(c.id)} />)}</div>)}
-        {tab === 'archive' && <ArchiveTab s={s} onEdit={setEditing} seek={seek} />}
+        {tab === 'archive' && <ArchiveTab s={s} onEdit={admin ? setEditing : null} seek={seek} admin={admin} />}
         {tab === 'events' && <EventsTab s={s} onArchive={(cid, t) => { setSeek({ cid, t, n: Date.now() }); setTab('archive'); }} />}
-        {tab === 'cameras' && <CamerasTab s={s} reload={load} onView={setViewing} onEdit={setEditing} onAdd={() => setAdding(true)} />}
-        {tab === 'settings' && <SettingsTab s={s} mode={mode} setMode={setMode} onLogout={logout} />}
+        {tab === 'cameras' && admin && <CamerasTab s={s} reload={load} onView={setViewing} onEdit={setEditing} onAdd={() => setAdding(true)} />}
+        {admin && EXT.tabs.filter(t => t.id === tab).map(t => <ExtGuard key={t.id}><t.Comp s={s} reload={load} /></ExtGuard>)}
+        {tab === 'settings' && <SettingsTab s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} />}
       </main>
-      <nav className="dock">{TABS.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}><Icon n={t.icon} /><span>{t.label}</span></button>)}</nav>
+      <nav className="dock">{tabs.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}><Icon n={t.icon} /><span>{t.label}</span></button>)}</nav>
       {adding && <CameraForm onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
       {editCam && <CameraForm cam={editCam} onClose={() => setEditing(null)} onSaved={c => { setEditing(null); if (!c) setViewing(null); load(); }} />}
-      {viewCam && <Viewer cam={viewCam} onClose={() => { api('POST', 'cameras/' + viewCam.id + '/live/stop').catch(() => {}); setViewing(null); }} onSettings={() => setEditing(viewCam.id)} />}
+      {viewCam && <Viewer cam={viewCam} onClose={() => { api('POST', 'cameras/' + viewCam.id + '/live/stop').catch(() => {}); setViewing(null); }} onSettings={admin ? () => setEditing(viewCam.id) : null} />}
       <Toasts />
     </>
   );

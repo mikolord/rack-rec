@@ -32,6 +32,72 @@ function SavedCreds() {
   );
 }
 
+function UsersPanel({ s }) {
+  const [list, setList] = useState(null);
+  const [f, setF] = useState({ name: '', password: '', role: 'viewer', all: true, cams: [] });
+  const [edit, setEdit] = useState(null);
+  const cams = s.cameras || [];
+  const load = () => api('GET', 'users').then(r => setList(r.users)).catch(() => setList([]));
+  useEffect(() => { load(); }, []);
+  const add = async () => {
+    const r = await api('POST', 'users', { name: f.name, password: f.password, role: f.role, cams: f.all ? null : f.cams }).catch(e => ({ ok: false, error: e.message }));
+    if (!r.ok) { toast(r.error, true); return; }
+    toast('Пользователь добавлен'); setF({ name: '', password: '', role: 'viewer', all: true, cams: [] }); load();
+  };
+  const put = async (name, body) => {
+    const r = await api('PUT', 'users/' + encodeURIComponent(name), body).catch(e => ({ ok: false, error: e.message }));
+    r.ok ? (toast('Сохранено'), load()) : toast(r.error, true);
+  };
+  const del = async name => {
+    if (edit !== 'del:' + name) { setEdit('del:' + name); setTimeout(() => setEdit(null), 4000); return; }
+    const r = await api('DELETE', 'users/' + encodeURIComponent(name)).catch(e => ({ ok: false, error: e.message }));
+    r.ok ? load() : toast(r.error, true);
+  };
+  const camPick = (sel, set) => <div className="chips">{cams.map(c => <button key={c.id} type="button" className={'chip' + (sel.includes(c.id) ? ' on' : '')}
+    onClick={() => set(sel.includes(c.id) ? sel.filter(x => x !== c.id) : [...sel, c.id])}>{c.name}</button>)}</div>;
+  return (
+    <section className="panel">
+      <h3 className="sec">Пользователи <span>{list ? list.length : ''}</span></h3>
+      <div className="hint-line" style={{ paddingTop: 0 }}>Администратор управляет всем. Зритель только смотрит назначенные камеры: живое видео, архив, события, ссылки на отрезки.</div>
+      {list && list.map(u => <div key={u.name} className="user-row">
+        <div className="cam-info"><b>{u.name}{s.user && s.user.name === u.name ? ' (это ты)' : ''}</b>
+          <div className="mono">{u.role === 'admin' ? 'администратор' : 'зритель · ' + (u.cams == null ? 'все камеры' : u.cams.map(id => (cams.find(c => c.id === id) || {}).name).filter(Boolean).join(', ') || 'нет камер')}</div></div>
+        <div className="row" style={{ flex: 'none', gap: 6 }}>
+          <button className="btn sm" onClick={() => setEdit(edit === u.name ? null : u.name)}>Изменить</button>
+          {!(s.user && s.user.name === u.name) && <button className={'btn sm' + (edit === 'del:' + u.name ? ' danger' : '')} onClick={() => del(u.name)}>{edit === 'del:' + u.name ? 'Точно удалить' : 'Удалить'}</button>}
+        </div>
+        {edit === u.name && <UserEdit u={u} cams={cams} camPick={camPick} onSave={b => { put(u.name, b); setEdit(null); }} />}
+      </div>)}
+      <div className="mono" style={{ margin: '14px 0 8px' }}>Новый пользователь</div>
+      <div className="row">
+        <Field label="Имя"><input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} autoCapitalize="off" autoComplete="off" placeholder="mama" /></Field>
+        <Field label="Пароль" hint="Не короче 8 знаков"><input type="password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} autoComplete="new-password" /></Field>
+      </div>
+      <div className="seg" style={{ marginBottom: 10 }}>{[['viewer', 'Зритель'], ['admin', 'Администратор']].map(([k, l]) => <button key={k} className={f.role === k ? 'on' : ''} onClick={() => setF({ ...f, role: k })}>{l}</button>)}</div>
+      {f.role === 'viewer' && <>
+        <label className="check"><input type="checkbox" checked={f.all} onChange={e => setF({ ...f, all: e.target.checked })} /> Все камеры, в том числе будущие</label>
+        {!f.all && camPick(f.cams, v => setF({ ...f, cams: v }))}
+      </>}
+      <div className="actions"><button className="btn sm primary" disabled={!f.name || !f.password} onClick={add}>Добавить</button></div>
+    </section>
+  );
+}
+
+function UserEdit({ u, cams, camPick, onSave }) {
+  const [role, setRole] = useState(u.role);
+  const [all, setAll] = useState(u.cams == null);
+  const [sel, setSel] = useState(u.cams || []);
+  const [pw, setPw] = useState('');
+  return (
+    <div className="user-edit">
+      <div className="seg" style={{ marginBottom: 10 }}>{[['viewer', 'Зритель'], ['admin', 'Администратор']].map(([k, l]) => <button key={k} className={role === k ? 'on' : ''} onClick={() => setRole(k)}>{l}</button>)}</div>
+      {role === 'viewer' && <><label className="check"><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} /> Все камеры</label>{!all && camPick(sel, setSel)}</>}
+      <Field label="Новый пароль" hint="Пусто — не менять. После смены пользователь выйдет на всех устройствах."><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" /></Field>
+      <div className="actions"><button className="btn sm primary" onClick={() => onSave({ role, cams: role === 'admin' || all ? null : sel, ...(pw ? { password: pw } : {}) })}>Сохранить</button></div>
+    </div>
+  );
+}
+
 function SystemPanel({ s }) {
   const [d, setD] = useState(null);
   const load = useCallback(() => api('GET', 'system').then(setD).catch(() => {}), []);
@@ -127,7 +193,7 @@ function ArchiveSettings({ s }) {
   );
 }
 
-function SettingsTab({ s, mode, setMode, onLogout }) {
+function SettingsTab({ s, mode, setMode, onLogout, admin }) {
   const [old, setOld] = useState('');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
@@ -148,12 +214,16 @@ function SettingsTab({ s, mode, setMode, onLogout }) {
         <div className="seg">{[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, l]) =>
           <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
       </section>
-      <SystemPanel s={s} />
-      <TelegramSettings s={s} />
-      <ArchiveSettings s={s} />
-      <SavedCreds />
+      {admin && <>
+        <SystemPanel s={s} />
+        <UsersPanel s={s} />
+        <ExtList list={EXT.settings} s={s} />
+        <TelegramSettings s={s} />
+        <ArchiveSettings s={s} />
+        <SavedCreds />
+      </>}
       <section className="panel">
-        <h3 className="sec">Пароль администратора</h3>
+        <h3 className="sec">Мой пароль{s.user ? ' · ' + s.user.name : ''}</h3>
         <Field label="Текущий пароль"><input type="password" value={old} onChange={e => setOld(e.target.value)} autoComplete="current-password" /></Field>
         <div className="row">
           <Field label="Новый пароль" hint="Не короче 8 знаков"><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" /></Field>

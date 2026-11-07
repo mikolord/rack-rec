@@ -112,6 +112,7 @@ function CameraForm({ cam, onClose, onSaved }) {
       {f.motion.source === 'video' && <Field label={`Чувствительность: ${f.motion.sens}`} hint="Больше — замечает мелочи (и ветки на ветру), меньше — только крупное.">
         <input type="range" min="1" max="10" value={f.motion.sens} onChange={e => setF({ ...f, motion: { ...f.motion, sens: +e.target.value } })} />
       </Field>}
+      {edit && <ExtList list={EXT.camera} cam={cam} />}
       {edit && cam.rec && cam.rec.state === 'error' && <div className="note bad">Запись: {cam.rec.error}{cam.rec.restarts ? ` (перезапусков: ${cam.rec.restarts})` : ''}</div>}
       {edit && <label className="field" style={{ gridAutoFlow: 'column', justifyContent: 'start', alignItems: 'center', gap: 10 }}>
         <input type="checkbox" style={{ width: 20, height: 20 }} checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} /><span>Камера включена</span>

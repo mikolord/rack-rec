@@ -265,3 +265,8 @@ select.plain { height: 40px; padding: 0 10px; border: 1px solid var(--line2); ba
 .tl-lock { position: absolute; top: 0; height: 5px; background: var(--green); border-radius: 2px; }
 .share-link { flex-basis: 100%; display: grid; gap: 4px; }
 .locks { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+
+.viewer-ext { position: absolute; left: 14px; bottom: calc(18px + var(--sab)); z-index: 3; display: flex; gap: 8px; flex-wrap: wrap; }
+
+.user-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.user-edit { flex-basis: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); }
