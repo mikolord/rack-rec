@@ -1,3 +1,37 @@
+// Saved camera logins: shown by name only (the password never comes to the browser); added here or remembered when a camera is connected.
+function SavedCreds() {
+  const [list, setList] = useState(null);
+  const [f, setF] = useState({ user: 'admin', password: '', label: '' });
+  const [sure, setSure] = useState('');
+  useEffect(() => { api('GET', 'creds').then(r => setList(r.creds)).catch(() => setList([])); }, []);
+  const add = async () => {
+    try { const r = await api('POST', 'creds', f); setList(r.creds); setF({ user: 'admin', password: '', label: '' }); toast('Пароль сохранён'); }
+    catch (e) { toast(e.message, true); }
+  };
+  const del = async id => {
+    if (sure !== id) { setSure(id); setTimeout(() => setSure(''), 4000); return; }
+    const r = await api('DELETE', 'creds/' + id).catch(e => { toast(e.message, true); return null; });
+    if (r) setList(r.creds);
+  };
+  return (
+    <section className="panel">
+      <h3 className="sec">Пароли камер <span>{list ? list.length : ''}</span></h3>
+      <div className="hint-line" style={{ paddingTop: 0 }}>Rack Rec подставляет их сам при подключении камер: сначала тот, что подошёл к большему числу камер. Пароли хранятся только на сервере и сюда не показываются.</div>
+      {list && list.map(c => (
+        <div key={c.id} className="kv">
+          <span><b style={{ color: 'var(--text)' }}>{c.user}</b>{c.label ? ' · ' + c.label : ''}{c.used ? ` · камер: ${c.used}` : ''}</span>
+          <button className={'btn sm' + (sure === c.id ? ' danger' : '')} onClick={() => del(c.id)}>{sure === c.id ? 'Точно удалить' : 'Удалить'}</button>
+        </div>))}
+      <div className="row" style={{ marginTop: 12 }}>
+        <Field label="Логин"><input value={f.user} onChange={e => setF({ ...f, user: e.target.value })} autoCapitalize="off" autoComplete="off" /></Field>
+        <Field label="Пароль"><input type="password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} autoComplete="new-password" /></Field>
+        <Field label="Подпись (необязательно)"><input value={f.label} onChange={e => setF({ ...f, label: e.target.value })} placeholder="двор, улица…" /></Field>
+      </div>
+      <div className="actions"><button className="btn sm primary" disabled={!f.user} onClick={add}>Сохранить пароль</button></div>
+    </section>
+  );
+}
+
 function SettingsTab({ s, mode, setMode, onLogout }) {
   const [old, setOld] = useState('');
   const [pw, setPw] = useState('');
@@ -19,6 +53,7 @@ function SettingsTab({ s, mode, setMode, onLogout }) {
         <div className="seg">{[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, l]) =>
           <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
       </section>
+      <SavedCreds />
       <section className="panel">
         <h3 className="sec">Пароль администратора</h3>
         <Field label="Текущий пароль"><input type="password" value={old} onChange={e => setOld(e.target.value)} autoComplete="current-password" /></Field>

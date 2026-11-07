@@ -585,14 +585,15 @@ def identify(ip, user, pw, hint=None):
         return {'ok': False, 'error': 'Нужен адрес из домашней сети (192.168.x.x, 10.x.x.x, 172.16–31.x.x)'}
     hint = hint or {}
     res = {'ok': False, 'error': '', 'device': {}, 'streams': [], 'via': ''}
-    open_ports = [p for p in IDENT_PORTS if _open(ip, p, .6)]
+    extra = int(hint.get('port') or 0) if 0 < int(hint.get('port') or 0) < 65536 else 0       # an ONVIF port typed by the owner
+    open_ports = [p for p in IDENT_PORTS + ((extra,) if extra and extra not in IDENT_PORTS else ()) if _open(ip, p, .6)]
     if not open_ports:
         res['error'] = 'Камера не отвечает: проверь адрес и что она включена и в той же сети'
         return res
     rport = next((p for p in RTSP_PORTS if p in open_ports), 554)
 
     # 1. ONVIF — the camera tells its own streams
-    op = onvif.find_port(ip, [p for p in onvif.PORTS if p in open_ports])
+    op = onvif.find_port(ip, ([extra] if extra in open_ports else []) + [p for p in onvif.PORTS if p in open_ports and p != extra])
     if op and user:
         cam = onvif.Onvif(ip, op, user, pw)
         try:

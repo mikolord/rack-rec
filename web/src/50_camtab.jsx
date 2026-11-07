@@ -50,9 +50,10 @@ function CamRow({ cam, onView, onEdit, reload }) {
   );
 }
 
-function FoundRow({ it, action, onClick }) {
+function FoundRow({ it, action, onClick, checked, onCheck }) {
   return (
-    <div className="cam-row found">
+    <div className={'cam-row found' + (checked ? ' picked' : '')}>
+      {onCheck && <label className="pick"><input type="checkbox" checked={!!checked} onChange={e => onCheck(e.target.checked)} /></label>}
       <div className="thumb none"><Icon n={it.kind === 'recorder' ? 'grid' : 'camera'} /></div>
       <div className="cam-info">
         <b>{it.brand || 'Видеоустройство'}{it.model ? ' · ' + it.model : ''}</b>
@@ -95,6 +96,8 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
   const [activate, setActivate] = useState(null);
   const [netsOpen, setNetsOpen] = useState(false);
   const [ip, setIp] = useState('');
+  const [picked, setPicked] = useState({});
+  const [bulk, setBulk] = useState(null);
   const started = useRef(false);
 
   const load = useCallback(async () => { try { const x = await api('GET', 'discover'); setD(x); return x; } catch (e) { return null; } }, []);
@@ -111,6 +114,7 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
   const items = (d && d.items) || [];
   const toActivate = items.filter(x => x.activated === false);
   const toAdd = items.filter(x => x.activated !== false && !hosts.has(x.ip));
+  const pickedList = toAdd.filter(x => picked[x.ip]);
   const byIp = () => {
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip.trim())) { toast('Введи адрес камеры цифрами, например 192.168.1.50', true); return; }
     setConnect(items.find(x => x.ip === ip.trim()) || { ip: ip.trim(), brand: '', family: '', model: '' });
@@ -122,7 +126,7 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
       <div className="page-head">
         <h2>Камеры</h2>
         <div className="row" style={{ flex: 'none' }}>
-          <button className="btn sm" onClick={onAdd}><Icon n="plus" /> По ссылке</button>
+          <button className="btn sm primary" onClick={onAdd}><Icon n="plus" /> Добавить</button>
         </div>
       </div>
 
@@ -148,7 +152,12 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
 
       <section>
         <h3 className="sec">Можно подключить <span>{toAdd.length}</span></h3>
-        {toAdd.length ? <div className="list">{toAdd.map(it => <FoundRow key={it.ip} it={it} action="Подключить" onClick={() => setConnect(it)} />)}</div>
+        {toAdd.length > 1 && <div className="pick-bar">
+          <label className="check"><input type="checkbox" checked={toAdd.every(x => picked[x.ip])} onChange={e => setPicked(e.target.checked ? Object.fromEntries(toAdd.map(x => [x.ip, true])) : {})} /> Выбрать все</label>
+          {pickedList.length > 0 && <button className="btn sm primary" onClick={() => setBulk(pickedList)}>Подключить выбранные: {pickedList.length}</button>}
+        </div>}
+        {toAdd.length ? <div className="list">{toAdd.map(it => <FoundRow key={it.ip} it={it} action="Подключить" onClick={() => setConnect(it)}
+          checked={picked[it.ip]} onCheck={toAdd.length > 1 ? v => setPicked(p => ({ ...p, [it.ip]: v })) : null} />)}</div>
           : <div className="hint-line">{d && d.running ? 'Ищу…' : 'Новых камер в сети не видно. Если камеры в отдельной сети, добавь её в «Сети».'}</div>}
         <div className="row by-ip">
           <input className="plain" value={ip} onChange={e => setIp(e.target.value)} placeholder="Подключить по IP: 192.168.1.50" inputMode="decimal" onKeyDown={e => { if (e.key === 'Enter') byIp(); }} />
@@ -157,6 +166,7 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
       </section>
 
       {connect && <Connect item={connect} onClose={() => setConnect(null)} onAdded={() => { setConnect(null); setIp(''); reload(); load(); }} />}
+      {bulk && <BulkConnect items={bulk} onClose={() => { setBulk(null); setPicked({}); reload(); load(); }} onDone={() => { reload(); load(); }} />}
       {activate && <Activate item={activate} onClose={() => setActivate(null)} onDone={() => { const it = activate; setActivate(null); load(); setConnect(it); }} />}
     </div>
   );

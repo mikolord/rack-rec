@@ -43,6 +43,7 @@ function CameraForm({ cam, onClose, onSaved }) {
   const [busy, setBusy] = useState('');
   const [res, setRes] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
+  const [mode, setMode] = useState('onvif');      // a new camera: ONVIF (the usual NVR way) | RTSP link | demo
   const set = k => e => { setF({ ...f, [k]: e.target.value }); setRes(null); };
 
   const check = async () => {
@@ -67,10 +68,10 @@ function CameraForm({ cam, onClose, onSaved }) {
   };
 
   return (
-    <Sheet title={edit ? 'Камера' : 'Новая камера'} onClose={onClose}>
-      {!edit && <div className="chips">
-        <button className="chip" onClick={() => setF({ ...f, name: f.name || 'Демо', url: 'demo://test' })}>Демо без камеры</button>
-      </div>}
+    <Sheet title={edit ? 'Камера' : 'Добавить камеру'} onClose={onClose}>
+      {!edit && <div className="seg wide" style={{ marginBottom: 14 }}>{[['onvif', 'ONVIF'], ['rtsp', 'RTSP-ссылка'], ['demo', 'Демо']].map(([k, l]) =>
+        <button key={k} className={mode === k ? 'on' : ''} onClick={() => { setMode(k); setRes(null); setF({ ...f, url: k === 'demo' ? 'demo://test' : (f.url === 'demo://test' ? '' : f.url), name: k === 'demo' ? (f.name || 'Демо') : f.name }); }}>{l}</button>)}</div>}
+      {!edit && mode === 'onvif' ? <ConnectBody manual onAdded={() => onSaved(null)} /> : <>
       {!edit && f.url !== 'demo://test' && <Field label="Шаблон адреса по марке" hint="Подставит типичный путь потока. Адрес камеры впиши вместо IP-КАМЕРЫ.">
         <select value="" onChange={e => {
           const t = e.target.value; if (!t) return;
@@ -83,9 +84,9 @@ function CameraForm({ cam, onClose, onSaved }) {
         </select>
       </Field>}
       <Field label="Название"><input value={f.name} onChange={set('name')} placeholder="Двор" autoFocus={!edit} /></Field>
-      <Field label="Адрес потока" hint="Например rtsp://192.168.1.50:554/stream1. Путь потока у каждой марки свой, он есть в инструкции камеры.">
+      {f.url !== 'demo://test' && <Field label="Адрес потока" hint="Например rtsp://192.168.1.50:554/stream1. Путь потока у каждой марки свой, он есть в инструкции камеры.">
         <input value={f.url} onChange={set('url')} placeholder="rtsp://192.168.1.50:554/stream1" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck="false" />
-      </Field>
+      </Field>}
       {f.url !== 'demo://test' && <>
         <Field label="Лёгкий поток для превью (необязательно)" hint="Дополнительный поток камеры с маленьким разрешением: плитки будут обновляться из него.">
           <input value={f.sub} onChange={set('sub')} placeholder="rtsp://192.168.1.50:554/stream2" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck="false" />
@@ -113,6 +114,7 @@ function CameraForm({ cam, onClose, onSaved }) {
           ? <button className="btn primary" disabled={!!busy} onClick={() => save(true)}>Добавить всё равно</button>
           : <button className="btn primary" disabled={!!busy || !f.name || !f.url} onClick={() => save(false)}>{busy === 'save' ? 'Сохраняю…' : edit ? 'Сохранить' : 'Добавить'}</button>}
       </div>
+      </>}
     </Sheet>
   );
 }

@@ -2,9 +2,9 @@
 import gzip, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import auth, brands, discover, ff, live, store
+from . import auth, brands, creds, discover, ff, live, store
 
-VERSION = '0.3.0'
+VERSION = '0.4.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -25,6 +25,8 @@ class App:
         os.makedirs(self.snapdir, exist_ok=True)
         self.live = live.Live(LIVE_ROOT)
         self.discover = discover.Discover(self)
+        self.creds = creds.Creds(self.cfg)
+        self.bulk = {'running': False, 'items': []}
         self.status = {}               # camera id -> {online, checked, error}
         self.snap_locks = {}
         self.fails = {}                # ip -> [times of failed logins]
@@ -54,6 +56,107 @@ class App:
             if os.environ.get('RR_AUTOSEARCH', '1') == '1':
                 self.discover.start(self.search_nets())
             time.sleep(6 * 3600)
+
+    # ---- connecting cameras
+    def identify(self, ip, d):
+        """identify with: a saved login (credId), a typed one, or — nothing typed — the saved ones in turn (max 3: cameras lock out)"""
+        hint = {'brand': str(d.get('brand') or ''), 'family': str(d.get('family') or ''), 'port': int(d.get('port') or 0)}
+        cid = str(d.get('credId') or '')
+        user, pw = str(d.get('user') or '')[:80], str(d.get('password') or '')[:120]
+        if cid:
+            c = self.creds.get(cid)
+            if not c:
+                return {'ok': False, 'error': 'Сохранённый пароль не найден'}
+            r = discover.identify(ip, c['user'], c['password'], hint)
+            if r.get('ok'):
+                r.update(credId=cid, user=c['user'])
+            return r
+        if user or pw or not self.creds.items:
+            return discover.identify(ip, user, pw, hint)
+        tried = 0
+        for c in self.creds.ordered()[:3]:
+            r = discover.identify(ip, c['user'], c['password'], hint)
+            tried += 1
+            if r.get('ok'):
+                r.update(credId=c['id'], user=c['user'])
+                return r
+            if not r.get('loginWrong'):
+                return r                                   # not a password problem (no answer...): trying more will not help
+        return {'ok': False, 'loginWrong': True, 'needLogin': True,
+                'error': f'Сохранённые пароли не подошли (проверил {tried}). Введи логин и пароль этой камеры.'}
+
+    def login_of(self, d):
+        """-> (user, password) from a request: credId wins over typed fields"""
+        c = self.creds.get(str(d.get('credId') or ''))
+        if c:
+            return c['user'], c['password']
+        return str(d.get('user') or '')[:80], str(d.get('password') or '')[:120]
+
+    def unique_name(self, name):
+        names = {c['name'] for c in self.cfg.cameras}
+        base, n = name[:56], 2
+        while name in names:
+            name = f'{base} {n}'
+            n += 1
+        return name
+
+    def bulk_start(self, d):
+        if self.bulk.get('running'):
+            return 'Уже подключаю камеры, подожди'
+        items = []
+        for x in (d.get('items') or [])[:64]:
+            ip = str((x or {}).get('ip') or '').strip()
+            if re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', ip) and discover.private_ip(ip) and ip not in [i['ip'] for i in items]:
+                items.append({'ip': ip, 'brand': str(x.get('brand') or '')[:40], 'family': str(x.get('family') or '')[:20],
+                              'model': str(x.get('model') or '')[:60], 'state': 'wait', 'text': ''})
+        if not items:
+            return 'Выбери камеры'
+        self.bulk = {'running': True, 'items': items, 'started': int(time.time())}
+        threading.Thread(target=self._bulk_run, args=(d,), daemon=True).start()
+        return None
+
+    def _bulk_run(self, d):
+        login = {k: d.get(k) for k in ('credId', 'user', 'password')}
+
+        def one(it):
+            it['state'] = 'work'
+            try:
+                if it['ip'] in {self.host(c) for c in self.cfg.cameras}:
+                    it.update(state='skip', text='уже подключена')
+                    return
+                r = self.identify(it['ip'], dict(login, brand=it['brand'], family=it['family']))
+                if not r.get('ok'):
+                    it.update(state='error', text=r.get('error') or 'не получилось')
+                    return
+                streams = r['streams']
+                main = streams[0]
+                rest = [s for s in streams[1:] if s['url'] != main['url']]
+                sub = min(rest, key=lambda s: (s['width'] * s['height']) or 1e12) if rest else None
+                user, pw = self.login_of(dict(login, credId=r.get('credId') or login.get('credId')))
+                dev = r.get('device') or {}
+                title = ' '.join(x for x in [it['brand'] or dev.get('manufacturer', ''), dev.get('model') or it['model']] if x) or 'Камера'
+                with self.cfg.lock:
+                    cam = camera_fields({'name': self.unique_name(f'{title} ({it["ip"]})'), 'url': main['url'],
+                                         'sub': sub['url'] if sub else '', 'user': user, 'password': pw}, None)
+                    cam.update(id=secrets.token_hex(4), created=int(time.time()),
+                               **{k: main[k] for k in ('codec', 'width', 'height', 'fps') if main.get(k)})
+                    if len(self.cfg.cameras) >= 64:
+                        raise ValueError('Слишком много камер')
+                    self.cfg.cameras.append(cam)
+                    self.cfg.save()
+                if r.get('credId'):
+                    self.creds.used(r['credId'])
+                elif user and d.get('remember', True):
+                    self.creds.add(user, pw)
+                it.update(state='ok', text=cam['name'], camId=cam['id'])
+            except Exception as e:
+                it.update(state='error', text=str(e)[:160] if isinstance(e, ValueError) else 'внутренняя ошибка')
+        try:
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                list(ex.map(one, self.bulk['items']))
+        finally:
+            self.bulk['running'] = False
+            self.bulk['finished'] = int(time.time())
 
     # ---- camera helpers
     def host(self, c):
@@ -362,8 +465,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ip = str(d.get('ip') or '').strip()
             if not re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', ip):
                 return self.send(200, {'ok': False, 'error': 'Введи адрес камеры цифрами, например 192.168.1.50'})
-            return self.send(200, discover.identify(ip, str(d.get('user') or '')[:80], str(d.get('password') or '')[:120],
-                                                    {'brand': str(d.get('brand') or ''), 'family': str(d.get('family') or '')}))
+            return self.send(200, APP.identify(ip, d))
+        if p == 'creds' and method == 'GET':
+            return self.send(200, {'creds': APP.creds.public()})
+        if p == 'creds' and method == 'POST':
+            d = self.body()
+            c = APP.creds.add(d.get('user'), d.get('password'), d.get('label'))
+            return self.send(200, {'ok': True, 'id': c['id'], 'creds': APP.creds.public()})
+        m = re.fullmatch(r'creds/([0-9a-f]{8})', p)
+        if m and method == 'DELETE':
+            APP.creds.remove(m.group(1))
+            return self.send(200, {'ok': True, 'creds': APP.creds.public()})
+        if p == 'cameras/bulk' and method == 'POST':
+            err = APP.bulk_start(self.body())
+            return self.send(200, {'ok': not err, 'error': err or ''})
+        if p == 'cameras/bulk' and method == 'GET':
+            return self.send(200, APP.bulk, headers={'Cache-Control': 'no-store'})
 
         if p == 'cameras/test' and method == 'POST':
             d = self.body()
@@ -377,6 +494,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if p == 'cameras' and method == 'POST':
             d = self.body()
+            if d.get('credId'):
+                if not APP.creds.get(str(d['credId'])):
+                    return self.send(200, {'ok': False, 'error': 'Сохранённый пароль не найден'})
+                d['user'], d['password'] = APP.login_of(d)
             cam = self.cam_from(d, None)
             cam['id'] = secrets.token_hex(4)
             cam['created'] = int(time.time())
@@ -390,6 +511,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with cfg.lock:
                 cfg.cameras.append(cam)
                 cfg.save()
+            if d.get('credId'):
+                APP.creds.used(str(d['credId']))
+            elif cam.get('user') and d.get('remember'):
+                APP.creds.add(cam['user'], cam.get('password', ''))
             return self.send(200, {'ok': True, 'camera': APP.public(cam)})
 
         m = re.fullmatch(r'cameras/([0-9a-f]{8})(?:/(snapshot\.jpg|live|live/stop|reboot))?', p)
@@ -458,6 +583,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.err(404, 'Не найдено')
 
     def cam_from(self, d, old):
+        return camera_fields(d, old)
+
+
+def camera_fields(d, old):
         """Validate camera fields from a request. old=existing camera (empty password keeps the saved one)."""
         name = str(d.get('name') or '').strip()[:60]
         raw_user = str(d['user']) if 'user' in d else (old or {}).get('user', '')
