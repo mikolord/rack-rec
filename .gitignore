@@ -1,0 +1,8 @@
+data/
+recordings/
+web/node_modules/
+web/.bundle.jsx
+__pycache__/
+*.pyc
+start.log
+start_session.ps1

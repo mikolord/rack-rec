@@ -1,0 +1,8 @@
+web/node_modules
+web/src
+web/.bundle.jsx
+web/package-lock.json
+data
+recordings
+**/__pycache__
+*.log

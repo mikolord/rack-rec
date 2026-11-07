@@ -1,0 +1,163 @@
+"""Smoke test: starts a server on temporary data and a free port, walks the API.
+Parts that need ffmpeg (snapshot, live HLS) run only if ffmpeg exists (inside the Docker image it does); otherwise they print SKIP.
+    python tools/smoke.py            # exit code 0 = OK
+"""
+import http.cookiejar, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+fails = []
+
+
+def check(name, ok, extra=''):
+    print(('ok   ' if ok else 'FAIL ') + name + (f'  [{extra}]' if extra and not ok else ''))
+    if not ok:
+        fails.append(name)
+
+
+def free_port():
+    s = socket.socket(); s.bind(('127.0.0.1', 0)); p = s.getsockname()[1]; s.close(); return p
+
+
+tmp = tempfile.mkdtemp(prefix='rr-smoke-')
+port = free_port()
+env = dict(os.environ, RR_DATA=os.path.join(tmp, 'data'), RR_REC=os.path.join(tmp, 'rec'), RR_LIVE=os.path.join(tmp, 'live'),
+           RR_PORT=str(port), RR_AUTOSEARCH='0', RR_WEB=os.path.join(ROOT, 'web'), PYTHONUNBUFFERED='1')
+proc = subprocess.Popen([sys.executable, '-m', 'rackrec'], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+BASE = f'http://127.0.0.1:{port}'
+jar = http.cookiejar.CookieJar()
+op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+
+def call(method, path, body=None, raw=False, opener=None):
+    req = urllib.request.Request(BASE + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={'Content-Type': 'application/json'} if body is not None else {})
+    try:
+        r = (opener or op).open(req, timeout=60)
+        data = r.read()
+        return r.status, (data if raw else json.loads(data.decode() or '{}'))
+    except urllib.error.HTTPError as e:
+        data = e.read()
+        try:
+            return e.code, json.loads(data.decode())
+        except ValueError:
+            return e.code, {}
+
+
+try:
+    for _ in range(50):
+        try:
+            urllib.request.urlopen(BASE + '/api/state', timeout=1); break
+        except Exception:
+            time.sleep(0.2)
+    c, s = call('GET', '/api/state')
+    check('state: версия и первый запуск', c == 200 and s.get('setupNeeded') is True and s.get('authed') is False and 'cameras' not in s)
+    ffmpeg = bool(shutil.which('ffmpeg'))
+
+    check('до входа камеры закрыты', call('GET', '/api/cameras/test')[0] in (401, 404) and call('POST', '/api/cameras', {})[0] == 401)
+    check('короткий пароль отклонён', call('POST', '/api/setup', {'password': 'abc'})[0] == 400)
+    c, _ = call('POST', '/api/setup', {'password': 'correct horse'})
+    check('пароль задан, сессия выдана', c == 200 and any(x.name == 'rr_session' for x in jar))
+    check('повторный setup запрещён', call('POST', '/api/setup', {'password': 'another one!'})[0] == 409)
+
+    anon = urllib.request.build_opener()
+    check('вход с неверным паролем', call('POST', '/api/login', {'password': 'nope nope'}, opener=anon)[0] == 401)
+    check('вход с верным паролем', call('POST', '/api/login', {'password': 'correct horse'}, opener=anon)[0] == 200)
+    # CSRF: чужой Origin
+    req = urllib.request.Request(BASE + '/api/logout', method='POST', data=b'{}', headers={'Origin': 'http://evil.example', 'Content-Type': 'application/json'})
+    try:
+        urllib.request.urlopen(req, timeout=5); csrf = 200
+    except urllib.error.HTTPError as e:
+        csrf = e.code
+    check('запрос с чужого сайта отклонён', csrf == 403)
+
+    c, s = call('GET', '/api/state')
+    check('state после входа', c == 200 and s['authed'] and s['cameras'] == [] and 'ffmpeg' in s and s['disk'])
+
+    # validation
+    check('адрес file:// отклонён', call('POST', '/api/cameras', {'name': 'x', 'url': 'file:///etc/passwd'})[0] == 400)
+    check('адрес http:// отклонён', call('POST', '/api/cameras', {'name': 'x', 'url': 'http://192.0.2.1/'})[0] == 400)
+    check('пустое имя отклонено', call('POST', '/api/cameras', {'name': '', 'url': 'rtsp://192.0.2.1/s'})[0] == 400)
+
+    # camera that does not exist: probe fails -> canForce; force adds it; password never leaves the server
+    c, r = call('POST', '/api/cameras', {'name': 'Тест', 'url': 'rtsp://admin:S3cret!@192.0.2.55:554/live', 'transport': 'tcp'})
+    if ffmpeg:
+        check('недоступная камера: ошибка + canForce', c == 200 and r.get('ok') is False and r.get('canForce'), str(r))
+        check('в ошибке нет пароля', 'S3cret' not in json.dumps(r))
+    c, r = call('POST', '/api/cameras', {'name': 'Тест', 'url': 'rtsp://admin:S3cret!@192.0.2.55:554/live', 'force': True})
+    cam = r.get('camera', {})
+    check('камера добавлена (force)', c == 200 and cam.get('id') and cam['url'] == 'rtsp://192.0.2.55:554/live' and cam['user'] == 'admin' and cam['hasPassword'])
+    c, s = call('GET', '/api/state')
+    check('пароль не уходит в браузер', 'S3cret' not in json.dumps(s))
+    c, r = call('PUT', '/api/cameras/' + cam['id'], {'name': 'Двор', 'url': 'rtsp://192.0.2.55:554/live', 'user': 'admin', 'password': ''})
+    check('переименование с пустым паролем сохраняет пароль', c == 200 and r['camera']['hasPassword'] and r['camera']['name'] == 'Двор')
+    cfg = json.load(open(os.path.join(tmp, 'data', 'config.json'), encoding='utf-8'))
+    check('пароль камеры лежит в config.json', cfg['cameras'][0]['password'] == 'S3cret!')
+    c, _ = call('DELETE', '/api/cameras/' + cam['id'])
+    check('камера удалена', c == 200 and call('GET', '/api/state')[1]['cameras'] == [])
+
+    # demo camera: full path through ffmpeg
+    c, r = call('POST', '/api/cameras', {'name': 'Демо', 'url': 'demo://test'})
+    demo = r.get('camera', {})
+    check('демо-камера добавлена', c == 200 and demo.get('demo') and demo.get('codec') == 'h264')
+    if ffmpeg:
+        c, jpg = call('GET', f'/api/cameras/{demo["id"]}/snapshot.jpg', raw=True)
+        check('снимок: JPEG', c == 200 and jpg[:3] == b'\xff\xd8\xff' and len(jpg) > 2000, str(len(jpg)))
+        t0 = time.time()
+        c, r = call('POST', f'/api/cameras/{demo["id"]}/live')
+        check('живой просмотр стартует', c == 200 and r.get('url'), f'{c} {r}')
+        if c == 200:
+            c, pl = call('GET', r['url'], raw=True)
+            seg = [l for l in pl.decode().splitlines() if l.endswith('.ts')]
+            check('HLS-плейлист со сегментами', c == 200 and b'#EXTM3U' in pl and seg)
+            if seg:
+                c, data = call('GET', '/live/' + demo['id'] + '/' + seg[0], raw=True)
+                check('HLS-сегмент: MPEG-TS', c == 200 and data[:1] == b'\x47' and len(data) > 1000, f'{c} {len(data)}')
+            check('HLS без входа закрыт', call('GET', r['url'], raw=True, opener=urllib.request.build_opener())[0] == 401)
+            print(f'     (запуск потока занял {time.time() - t0:.1f} с)')
+            c, s = call('GET', '/api/state')
+            check('в state видно, что поток идёт', s['cameras'][0]['live'] is True)
+            call('POST', f'/api/cameras/{demo["id"]}/live/stop')
+            time.sleep(0.5)
+            check('поток остановлен', call('GET', '/api/state')[1]['cameras'][0]['live'] is False)
+    else:
+        print('SKIP снимок и живой просмотр: на этой машине нет ffmpeg (проверяется внутри контейнера)')
+
+    c, d = call('GET', '/api/discover')
+    check('поиск: состояние, сети и шаблоны марок', c == 200 and d['running'] is False and isinstance(d['items'], list) and any('Dahua' in t['name'] for t in d['templates']))
+    check('поиск: чужая публичная сеть отклонена', call('POST', '/api/discover/start', {'cidrs': ['8.8.8.0/24']})[1].get('ok') is False)
+    check('опознание: нужен IP цифрами', call('POST', '/api/discover/identify', {'ip': 'cam.local'})[1].get('ok') is False)
+    check('опознание: публичный адрес запрещён', call('POST', '/api/discover/identify', {'ip': '8.8.8.8'})[1].get('ok') is False)
+    check('поиск закрыт без входа', call('GET', '/api/discover', opener=urllib.request.build_opener())[0] == 401)
+    c, r = call('POST', '/api/cameras', {'name': 'С превью', 'url': 'demo://test', 'sub': 'rtsp://192.0.2.9:554/s2', 'force': True})
+    check('камера с лёгким потоком сохраняет sub', c == 200 and r['camera']['sub'] == 'rtsp://192.0.2.9:554/s2', str(r))
+
+    c, r = call('PUT', '/api/settings', {'searchNets': ['198.51.100.0/24']})
+    check('настройки: частная сеть поиска сохранена', r.get('ok') and r['settings']['searchNets'] == ['198.51.100.0/24'], str(r))
+    check('настройки: публичная сеть отклонена', call('PUT', '/api/settings', {'searchNets': ['8.8.8.0/24']})[1].get('ok') is False)
+    c, d = call('GET', '/api/discover')
+    check('автопоиск: в сетях есть сохранённая', '198.51.100.0/24' in d['auto'], str(d.get('auto')))
+    check('state: настройки отдаются', call('GET', '/api/state')[1]['settings']['searchNets'] == ['198.51.100.0/24'])
+    check('активация неизвестного адреса отклонена', call('POST', '/api/discover/activate', {'ip': '198.51.100.5', 'password': 'Abcdefgh1'})[1].get('ok') is False)
+    demo_id = [c for c in call('GET', '/api/state')[1]['cameras'] if c['demo']][0]['id']
+    check('демо-камеру не перезагружаем', call('POST', '/api/cameras/' + demo_id + '/reboot')[1].get('ok') is False)
+    c, r = call('PUT', '/api/cameras/' + demo_id, {'name': 'Демо', 'enabled': False})
+    check('камеру можно выключить, остальное не теряется', c == 200 and r['camera']['enabled'] is False and r['camera']['url'] == 'demo://test', str(r))
+
+    check('статика: index.html', call('GET', '/', raw=True)[0] == 200)
+    check('статика: app.js', call('GET', '/app.js', raw=True)[0] == 200)
+    check('статика: выход из web закрыт', call('GET', '/..%2f..%2frackrec/server.py', raw=True)[0] == 404)
+    check('статика: manifest', call('GET', '/manifest.json', raw=True)[0] == 200)
+finally:
+    proc.terminate()
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    out = proc.stdout.read().decode(errors='replace') if proc.stdout else ''
+    if 'Traceback' in out:
+        fails.append('Traceback в логе сервера')
+        print(out[-2500:])
+    shutil.rmtree(tmp, ignore_errors=True)
+
+print('\nВСЁ OK' if not fails else f'\nПРОВАЛЕНО: {len(fails)}: ' + '; '.join(fails))
+sys.exit(1 if fails else 0)

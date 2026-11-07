@@ -1,0 +1,14 @@
+services:
+  rackrec:
+    build: .
+    image: rackrec:1
+    container_name: rackrec
+    restart: unless-stopped
+    # host network: cameras are on the local network and need no port mapping. Open http://<server>:9996
+    network_mode: host
+    volumes:
+      - ./data:/data               # settings, cameras, passwords — back this folder up
+      - ./recordings:/recordings   # video archive (will fill the disk — put it on a big one)
+    environment:
+      - RR_PORT=9996               # change if 9996 is taken
+      - TZ=Europe/Moscow

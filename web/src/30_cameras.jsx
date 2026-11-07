@@ -1,0 +1,118 @@
+function Tile({ cam, onOpen }) {
+  const [src, setSrc] = useState(null);
+  const [bad, setBad] = useState(false);
+  useEffect(() => {
+    let dead = false, timer = null;
+    const load = () => {
+      if (document.hidden || !cam.enabled) { timer = setTimeout(load, 5000); return; }
+      const url = '/api/cameras/' + cam.id + '/snapshot.jpg?t=' + Date.now();
+      const im = new Image();
+      im.onload = () => { if (!dead) { setSrc(url); setBad(false); timer = setTimeout(load, 20000); } };
+      im.onerror = () => { if (!dead) { setBad(true); timer = setTimeout(load, 30000); } };
+      im.src = url;
+    };
+    load();
+    return () => { dead = true; clearTimeout(timer); };
+  }, [cam.id, cam.enabled, cam.url, cam.user]);
+
+  const state = !cam.enabled ? 'off' : cam.online === false ? 'bad' : cam.online ? 'on' : '';
+  return (
+    <div className="tile" onClick={onOpen} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onOpen(); }}>
+      <div className="shot">
+        {src && !bad && <img className="frame" src={src} alt={cam.name} />}
+        {(!src || bad) && <div className="none">
+          <Icon n={bad || cam.online === false ? 'off' : 'camera'} />
+          <div>{!cam.enabled ? 'Камера выключена' : bad ? (cam.error || 'Нет кадра') : 'Получаю кадр…'}</div>
+        </div>}
+        {cam.live && <span className="live-chip">LIVE</span>}
+      </div>
+      <div className="bar">
+        <span className={'dot ' + (state === 'on' ? 'on' : state === 'bad' ? 'off' : '')} />
+        <b>{cam.name}</b>
+        {cam.demo && <span className="badge">демо</span>}
+        {cam.width ? <span className="mono">{cam.height}p{cam.fps ? ' · ' + cam.fps : ''}</span> : null}
+      </div>
+    </div>
+  );
+}
+
+// Add / edit a camera. Editing: leave the password blank to keep the saved one.
+function CameraForm({ cam, onClose, onSaved }) {
+  const edit = !!cam;
+  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true });
+  const [busy, setBusy] = useState('');
+  const [res, setRes] = useState(null);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const set = k => e => { setF({ ...f, [k]: e.target.value }); setRes(null); };
+
+  const check = async () => {
+    setBusy('check'); setRes(null);
+    try { setRes(await api('POST', 'cameras/test', { ...f, id: cam && cam.id })); }
+    catch (e) { setRes({ ok: false, error: e.message }); }
+    setBusy('');
+  };
+  const save = async (force) => {
+    setBusy('save');
+    try {
+      const r = edit ? await api('PUT', 'cameras/' + cam.id, f) : await api('POST', 'cameras', { ...f, force: !!force });
+      if (r.ok === false) { setRes({ ok: false, error: r.error, canForce: r.canForce }); setBusy(''); return; }
+      toast(edit ? 'Сохранено' : 'Камера добавлена'); onSaved(r.camera);
+    } catch (e) { setRes({ ok: false, error: e.message }); }
+    setBusy('');
+  };
+  const del = async () => {
+    setBusy('del');
+    try { await api('DELETE', 'cameras/' + cam.id); toast('Камера удалена'); onSaved(null); }
+    catch (e) { toast(e.message, true); setBusy(''); }
+  };
+
+  return (
+    <Sheet title={edit ? 'Камера' : 'Новая камера'} onClose={onClose}>
+      {!edit && <div className="chips">
+        <button className="chip" onClick={() => setF({ ...f, name: f.name || 'Демо', url: 'demo://test' })}>Демо без камеры</button>
+      </div>}
+      {!edit && f.url !== 'demo://test' && <Field label="Шаблон адреса по марке" hint="Подставит типичный путь потока. Адрес камеры впиши вместо IP-КАМЕРЫ.">
+        <select value="" onChange={e => {
+          const t = e.target.value; if (!t) return;
+          const m = f.url.match(/^(?:rtsp:\/\/)?(?:[^@/]*@)?([^/:]+)(?::(\d+))?/);
+          const host = m && m[1] ? m[1] : 'IP-КАМЕРЫ';
+          setF({ ...f, url: 'rtsp://' + host + ':' + (m && m[2] ? m[2] : '554') + t }); setRes(null);
+        }}>
+          <option value="">— выбрать марку —</option>
+          {(window.RR_TEMPLATES || []).map(t => <option key={t.name} value={t.path}>{t.name}</option>)}
+        </select>
+      </Field>}
+      <Field label="Название"><input value={f.name} onChange={set('name')} placeholder="Двор" autoFocus={!edit} /></Field>
+      <Field label="Адрес потока" hint="Например rtsp://192.168.1.50:554/stream1. Путь потока у каждой марки свой, он есть в инструкции камеры.">
+        <input value={f.url} onChange={set('url')} placeholder="rtsp://192.168.1.50:554/stream1" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck="false" />
+      </Field>
+      {f.url !== 'demo://test' && <>
+        <Field label="Лёгкий поток для превью (необязательно)" hint="Дополнительный поток камеры с маленьким разрешением: плитки будут обновляться из него.">
+          <input value={f.sub} onChange={set('sub')} placeholder="rtsp://192.168.1.50:554/stream2" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck="false" />
+        </Field>
+        <div className="row">
+          <Field label="Логин"><input value={f.user} onChange={set('user')} autoCapitalize="off" autoCorrect="off" autoComplete="off" /></Field>
+          <Field label="Пароль"><input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder={edit && cam.hasPassword ? 'не менять' : ''} /></Field>
+        </div>
+        <Field label="Транспорт" hint="TCP надёжнее. UDP — только если камера с TCP не дружит.">
+          <select value={f.transport} onChange={set('transport')}><option value="tcp">TCP</option><option value="udp">UDP</option></select>
+        </Field>
+      </>}
+      {edit && <label className="field" style={{ gridAutoFlow: 'column', justifyContent: 'start', alignItems: 'center', gap: 10 }}>
+        <input type="checkbox" style={{ width: 20, height: 20 }} checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} /><span>Камера включена</span>
+      </label>}
+      {res && res.ok && <div className="note good">Камера отвечает: {res.codec ? res.codec.toUpperCase() : '?'}, {res.width}×{res.height}{res.fps ? ', ' + res.fps + ' к/с' : ''}{res.audio ? ', есть звук' : ''}.{res.codec && res.codec !== 'h264' ? ' Для просмотра в браузере поток будет перекодироваться (нагрузка на процессор).' : ''}</div>}
+      {res && res.ok === false && <div className="note bad">{res.error}</div>}
+      <div className="actions">
+        {edit && (confirmDel
+          ? <button className="btn danger" disabled={!!busy} onClick={del}>Точно удалить</button>
+          : <button className="btn danger" onClick={() => setConfirmDel(true)}>Удалить</button>)}
+        <span style={{ flex: 1 }} />
+        <button className="btn" disabled={!!busy || !f.url} onClick={check}>{busy === 'check' ? 'Проверяю…' : 'Проверить'}</button>
+        {res && res.canForce
+          ? <button className="btn primary" disabled={!!busy} onClick={() => save(true)}>Добавить всё равно</button>
+          : <button className="btn primary" disabled={!!busy || !f.name || !f.url} onClick={() => save(false)}>{busy === 'save' ? 'Сохраняю…' : edit ? 'Сохранить' : 'Добавить'}</button>}
+      </div>
+    </Sheet>
+  );
+}
