@@ -38,7 +38,9 @@ function EventsTab({ s, onArchive }) {
               <div className="mono">{hms(e.t)}{e.end ? ' — ' + hms(e.end) + ` (${Math.max(1, Math.round(e.end - e.t))} с)` : e.kind === 'motion' ? ' — идёт' : ''}</div>
               {e.text && e.kind !== 'motion' && <div className="ev-text">{e.text}</div>}
             </div>
-            {e.cam && cams.some(c => c.id === e.cam) && <button className="btn sm" onClick={() => onArchive(e.cam, Math.max(0, e.t - 3))}><Icon n="film" /> В архив</button>}
+            {e.cam && cams.some(c => c.id === e.cam) && <div className="row" style={{ flex: 'none', gap: 6 }}>
+              {e.kind === 'motion' && e.end && <a className="btn sm" href={`/api/archive/${e.cam}/clip?from=${Math.floor(e.t - 5)}&to=${Math.ceil(Math.min(e.end, e.t + 3540) + 5)}`} download title="Видео события с запасом 5 с"><Icon n="download" /> Клип</a>}
+              <button className="btn sm" onClick={() => onArchive(e.cam, Math.max(0, e.t - 3))}><Icon n="film" /> В архив</button></div>}
           </div>
         </React.Fragment>;
       })}</div>

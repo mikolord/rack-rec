@@ -294,3 +294,10 @@ select.plain { height: 40px; padding: 0 10px; border: 1px solid var(--line2); ba
 .lv-grid.fixed { max-width: calc((100dvh - 190px) * 16 / 9); margin: 0 auto; }
 .lv-grid.fixed:fullscreen { max-width: calc(100dvh * 16 / 9); }
 @media (max-width: 760px) { .lv-grid.fixed { max-width: none; } }
+
+/* motion mask editor */
+.mask-box { position: relative; border-radius: 10px; overflow: hidden; background: #000; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; aspect-ratio: 16/9; }
+.mask-box img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.mask-r { position: absolute; background: rgba(229, 52, 42, .35); border: 1.5px solid var(--red); }
+.mask-r.draft { background: rgba(255, 255, 255, .2); border-style: dashed; border-color: #fff; }
+.mask-r button { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 15px; line-height: 1; padding: 0; }

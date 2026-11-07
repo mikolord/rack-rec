@@ -112,6 +112,9 @@ function CameraForm({ cam, onClose, onSaved }) {
       {f.motion.source === 'video' && <Field label={`Чувствительность: ${f.motion.sens}`} hint="Больше — замечает мелочи (и ветки на ветру), меньше — только крупное.">
         <input type="range" min="1" max="10" value={f.motion.sens} onChange={e => setF({ ...f, motion: { ...f.motion, sens: +e.target.value } })} />
       </Field>}
+      {edit && f.motion.source === 'video' && <Field label={`Маска движения${(f.motion.mask || []).length ? ': ' + f.motion.mask.length : ''}`}>
+        <MaskEditor camId={cam.id} mask={f.motion.mask || []} onChange={m => setF({ ...f, motion: { ...f.motion, mask: m } })} />
+      </Field>}
       {edit && <ExtList list={EXT.camera} cam={cam} />}
       {edit && cam.rec && cam.rec.state === 'error' && <div className="note bad">Запись: {cam.rec.error}{cam.rec.restarts ? ` (перезапусков: ${cam.rec.restarts})` : ''}</div>}
       {edit && <label className="field" style={{ gridAutoFlow: 'column', justifyContent: 'start', alignItems: 'center', gap: 10 }}>
@@ -131,5 +134,37 @@ function CameraForm({ cam, onClose, onSaved }) {
       </div>
       </>}
     </Sheet>
+  );
+}
+
+// Draw rectangles on a snapshot where motion must not count (trees, a road, a flag) — Frigate / Dahua «motion mask».
+function MaskEditor({ camId, mask, onChange }) {
+  const box = useRef(null);
+  const [draft, setDraft] = useState(null);
+  const at = e => { const r = box.current.getBoundingClientRect(); return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))]; };
+  const down = e => { e.preventDefault(); box.current.setPointerCapture(e.pointerId); const p = at(e); setDraft([p, p]); };
+  const move = e => { if (draft) setDraft([draft[0], at(e)]); };
+  const up = () => {
+    if (!draft) return;
+    const [[x1, y1], [x2, y2]] = draft;
+    const r = [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)];
+    setDraft(null);
+    if (r[2] > 0.02 && r[3] > 0.02 && mask.length < 8) onChange([...mask, r.map(v => Math.round(v * 1e4) / 1e4)]);
+  };
+  const pct = v => (v * 100) + '%';
+  const d = draft && [Math.min(draft[0][0], draft[1][0]), Math.min(draft[0][1], draft[1][1]), Math.abs(draft[1][0] - draft[0][0]), Math.abs(draft[1][1] - draft[0][1])];
+  return (
+    <div className="mask-ed">
+      <div ref={box} className="mask-box" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => setDraft(null)}>
+        <img src={`/api/cameras/${camId}/snapshot.jpg`} alt="" draggable="false" />
+        {mask.map((r, i) => <div key={i} className="mask-r" style={{ left: pct(r[0]), top: pct(r[1]), width: pct(r[2]), height: pct(r[3]) }}>
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={() => onChange(mask.filter((_, j) => j !== i))} aria-label="Убрать">×</button></div>)}
+        {d && <div className="mask-r draft" style={{ left: pct(d[0]), top: pct(d[1]), width: pct(d[2]), height: pct(d[3]) }} />}
+      </div>
+      <div className="row" style={{ alignItems: 'center', marginTop: 6 }}>
+        <span className="hint-line" style={{ padding: 0 }}>Проведи по кадру, чтобы закрыть область (до 8). Там движение не считается.</span>
+        {mask.length > 0 && <button type="button" className="btn sm" style={{ flex: 'none' }} onClick={() => onChange([])}>Очистить</button>}
+      </div>
+    </div>
   );
 }
