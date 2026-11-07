@@ -28,7 +28,9 @@ set -e
 mkdir -p {DST}/data {DST}/recordings
 cd {DST}
 tar xzf /tmp/rr.tgz
-docker tag rackrec:1 rackrec:1-prev 2>/dev/null || true      # rollback point
+# rollback point = the image the RUNNING container uses (not rackrec:1: a failed earlier deploy may have retagged it)
+IMG=$(docker inspect -f '{{{{.Image}}}}' rackrec 2>/dev/null || true)
+[ -n "$IMG" ] && docker tag "$IMG" rackrec:1-prev || true
 docker build -q -t rackrec:1 .
 echo "--- smoke inside the image"
 docker run --rm rackrec:1 sh tools/run_tests.sh
