@@ -12,8 +12,11 @@ function Sheet({ title, onClose, children }) {
     </div>, document.body);
 }
 
-function Field({ label, hint, children }) {
-  return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+// group: a field holding buttons (a segmented choice, a drawing area) must not be a <label>: the browser forwards any
+// click inside a label to its first button — a tap on the hint would press «Выкл», the end of a drag would press «×».
+function Field({ label, hint, children, group }) {
+  const Tag = group ? 'div' : 'label';
+  return <Tag className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</Tag>;
 }
 
 function Spinner() { return <div className="spinner" />; }

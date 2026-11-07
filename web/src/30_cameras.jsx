@@ -41,7 +41,7 @@ function Tile({ cam, onOpen }) {
 // Add / edit a camera. Editing: leave the password blank to keep the saved one.
 function CameraForm({ cam, onClose, onSaved }) {
   const edit = !!cam;
-  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true, record: cam ? cam.record || 'off' : 'off', motion: cam && cam.motion ? cam.motion : { source: 'off', sens: 5 } });
+  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true, record: cam ? cam.record || 'off' : 'off', schedule: cam ? cam.schedule : null, motion: cam && cam.motion ? cam.motion : { source: 'off', sens: 5 } });
   const [busy, setBusy] = useState('');
   const [res, setRes] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -101,18 +101,19 @@ function CameraForm({ cam, onClose, onSaved }) {
           <select value={f.transport} onChange={set('transport')}><option value="tcp">TCP</option><option value="udp">UDP</option></select>
         </Field>
       </>}
-      <Field label="Запись в архив" hint={f.record === 'continuous' ? 'Пишет без перерыва кусками по 5 минут, без перекодирования. Старое удаляется само по сроку хранения (Настройки).' : f.record === 'motion' ? 'В архиве остаются только куски с движением (с запасом до и после), тихие удаляются через несколько минут.' : 'Камеру можно смотреть вживую, но в архив она не пишется.'}>
-        <div className="seg wide">{[['off', 'Выключена'], ['continuous', 'Постоянно'], ['motion', 'По движению']].map(([k, l]) =>
-          <button key={k} type="button" className={f.record === k ? 'on' : ''} onClick={() => setF({ ...f, record: k })}>{l}</button>)}</div>
+      <Field group label="Запись в архив" hint={f.record === 'continuous' ? 'Пишет без перерыва кусками по 5 минут, без перекодирования. Старое удаляется само по сроку хранения (Настройки).' : f.record === 'motion' ? 'В архиве остаются только куски с движением (с запасом до и после), тихие удаляются через несколько минут.' : 'Камеру можно смотреть вживую, но в архив она не пишется.'}>
+        <div className="seg wide">{[['off', 'Выкл'], ['continuous', 'Постоянно'], ['motion', 'Движение'], ['schedule', 'Расписание']].map(([k, l]) =>
+          <button key={k} type="button" className={f.record === k ? 'on' : ''} onClick={() => setF({ ...f, record: k, schedule: f.schedule || { default: 'motion', rules: [{ days: [0, 1, 2, 3, 4], from: '08:00', to: '20:00', mode: 'continuous' }] } })}>{l}</button>)}</div>
       </Field>
-      <Field label="Детектор движения" hint={f.motion.source === 'camera' ? 'Движение сообщает сама камера (ONVIF): почти не нагружает сервер. Не все камеры это умеют.' : f.motion.source === 'video' ? 'Rack Rec смотрит лёгкий поток камеры и ищет изменения.' + (f.record === 'motion' ? '' : '') : f.record === 'motion' ? 'Для записи по движению включится детектор Rack Rec.' : 'События движения не записываются.'}>
+      {f.record === 'schedule' && <ScheduleEditor v={f.schedule} onChange={v => setF({ ...f, schedule: v })} />}
+      <Field group label="Детектор движения" hint={f.motion.source === 'camera' ? 'Движение сообщает сама камера (ONVIF): почти не нагружает сервер. Не все камеры это умеют.' : f.motion.source === 'video' ? 'Rack Rec смотрит лёгкий поток камеры и ищет изменения.' + (f.record === 'motion' ? '' : '') : f.record === 'motion' ? 'Для записи по движению включится детектор Rack Rec.' : 'События движения не записываются.'}>
         <div className="seg wide">{[['off', 'Выключен'], ['video', 'Rack Rec'], ['camera', 'Камеры']].map(([k, l]) =>
           <button key={k} type="button" className={f.motion.source === k ? 'on' : ''} onClick={() => setF({ ...f, motion: { ...f.motion, source: k } })}>{l}</button>)}</div>
       </Field>
       {f.motion.source === 'video' && <Field label={`Чувствительность: ${f.motion.sens}`} hint="Больше — замечает мелочи (и ветки на ветру), меньше — только крупное.">
         <input type="range" min="1" max="10" value={f.motion.sens} onChange={e => setF({ ...f, motion: { ...f.motion, sens: +e.target.value } })} />
       </Field>}
-      {edit && f.motion.source === 'video' && <Field label={`Маска движения${(f.motion.mask || []).length ? ': ' + f.motion.mask.length : ''}`}>
+      {edit && f.motion.source === 'video' && <Field group label={`Маска движения${(f.motion.mask || []).length ? ': ' + f.motion.mask.length : ''}`}>
         <MaskEditor camId={cam.id} mask={f.motion.mask || []} onChange={m => setF({ ...f, motion: { ...f.motion, mask: m } })} />
       </Field>}
       {edit && <ExtList list={EXT.camera} cam={cam} />}
@@ -165,6 +166,33 @@ function MaskEditor({ camId, mask, onChange }) {
         <span className="hint-line" style={{ padding: 0 }}>Проведи по кадру, чтобы закрыть область (до 8). Там движение не считается.</span>
         {mask.length > 0 && <button type="button" className="btn sm" style={{ flex: 'none' }} onClick={() => onChange([])}>Очистить</button>}
       </div>
+    </div>
+  );
+}
+
+// Weekly recording plan (Dahua «расписание записи»): a default mode + rules «these days, from–to, this mode»; the last matching rule wins.
+const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+const MODE_OPTS = [['continuous', 'постоянно'], ['motion', 'по движению'], ['off', 'не писать']];
+function ScheduleEditor({ v, onChange }) {
+  const s = v || { default: 'motion', rules: [] };
+  const set = (i, patch) => onChange({ ...s, rules: s.rules.map((r, j) => j === i ? { ...r, ...patch } : r) });
+  return (
+    <div className="sched">
+      <Field label="Всё остальное время">
+        <select value={s.default} onChange={e => onChange({ ...s, default: e.target.value })}>{MODE_OPTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      </Field>
+      {s.rules.map((r, i) => <div key={i} className="sched-rule">
+        <div className="chips">{DAYS.map((d, n) => <button key={n} type="button" className={'chip' + (r.days.includes(n) ? ' on' : '')}
+          onClick={() => set(i, { days: r.days.includes(n) ? r.days.filter(x => x !== n) : [...r.days, n].sort() })}>{d}</button>)}</div>
+        <div className="row" style={{ alignItems: 'flex-end' }}>
+          <Field label="С"><input type="time" value={r.from} onChange={e => set(i, { from: e.target.value })} /></Field>
+          <Field label="До"><input type="time" value={r.to} onChange={e => set(i, { to: e.target.value })} /></Field>
+          <Field label="Режим"><select value={r.mode} onChange={e => set(i, { mode: e.target.value })}>{MODE_OPTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+          <button type="button" className="btn sm" style={{ flex: 'none', marginBottom: 12 }} onClick={() => onChange({ ...s, rules: s.rules.filter((_, j) => j !== i) })}>Убрать</button>
+        </div>
+      </div>)}
+      {s.rules.length < 12 && <button type="button" className="btn sm" onClick={() => onChange({ ...s, rules: [...s.rules, { days: [5, 6], from: '00:00', to: '23:59', mode: 'continuous' }] })}><Icon n="plus" /> Правило</button>}
+      <div className="hint-line">Если правила пересекаются, действует нижнее. Время «до» меньше «с» — значит через полночь (например 22:00–06:00).</div>
     </div>
   );
 }

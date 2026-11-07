@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, recorder, share, storage, store, users
 
-VERSION = '0.10.0'
+VERSION = '0.11.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -225,6 +225,7 @@ class App:
                 'codec': c.get('codec'), 'width': c.get('width'), 'height': c.get('height'), 'fps': c.get('fps'),
                 'online': st.get('online'), 'checked': st.get('checked'), 'error': st.get('error', ''),
                 'record': c.get('record', 'off'), 'rec': self.recorder.status().get(c['id'], {}),
+                'schedule': c.get('schedule'), 'scheduleText': schedule_text(c.get('schedule')),
                 'motion': c.get('motion') or {'source': 'off', 'sens': 5}, 'motionState': self.alarms.status().get(c['id'], {}),
                 'live': self.live.running(c['id'])}
 
@@ -895,6 +896,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                     changed = (new['url'], new['sub'], new.get('user'), new.get('password'), new.get('transport')) != \
                               (cam['url'], cam.get('sub', ''), cam.get('user'), cam.get('password'), cam.get('transport'))
                     cam.update(new)
+                    if 'schedule' not in new:
+                        cam.pop('schedule', None)
                     if changed:
                         cam.pop('codec', None)
                         APP.live.stop(cid)
@@ -995,7 +998,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
         return camera_fields(d, old)
 
 
-RECORD_MODES = ('off', 'continuous', 'motion')
+RECORD_MODES = ('off', 'continuous', 'motion', 'schedule')
 
 
 def camera_fields(d, old):
@@ -1034,8 +1037,39 @@ def camera_fields(d, old):
         mo = {'source': mo['source'], 'sens': sens, 'mask': mask}
     else:
         raise ValueError('Неизвестный детектор движения')
-    return {'name': name, 'url': url, 'sub': sub, 'user': user[:80], 'password': pw[:120], 'transport': transport,
-            'enabled': bool(d.get('enabled', old.get('enabled', True))), 'record': record, 'motion': mo}
+    sch = None
+    if record == 'schedule':                          # weekly plan: {default, rules: [{days 0..6 (Mon=0), from 'HH:MM', to 'HH:MM', mode}]}
+        raw = d.get('schedule', old.get('schedule'))
+        if not isinstance(raw, dict):
+            raise ValueError('Задай расписание записи')
+        modes = ('off', 'continuous', 'motion')
+        default = raw.get('default', 'off')
+        if default not in modes:
+            raise ValueError('Неизвестный режим в расписании')
+        rules = []
+        for r in (raw.get('rules') or [])[:12]:
+            ok = isinstance(r, dict) and r.get('mode') in modes and isinstance(r.get('days'), list) and r['days'] \
+                and all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 6 for x in r['days']) \
+                and all(isinstance(r.get(k), str) and re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', r[k]) for k in ('from', 'to'))
+            if not ok:
+                raise ValueError('Правило расписания: дни, время «ЧЧ:ММ» с/по и режим')
+            rules.append({'days': sorted(set(r['days'])), 'from': r['from'], 'to': r['to'], 'mode': r['mode']})
+        sch = {'default': default, 'rules': rules}
+    out = {'name': name, 'url': url, 'sub': sub, 'user': user[:80], 'password': pw[:120], 'transport': transport,
+           'enabled': bool(d.get('enabled', old.get('enabled', True))), 'record': record, 'motion': mo}
+    if sch:
+        out['schedule'] = sch
+    return out
+
+
+def schedule_text(sch):
+    if not sch:
+        return ''
+    try:
+        from .schedule import describe
+        return describe(sch)
+    except Exception:
+        return ''
 
 
 def onvif_error():

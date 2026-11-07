@@ -301,3 +301,7 @@ select.plain { height: 40px; padding: 0 10px; border: 1px solid var(--line2); ba
 .mask-r { position: absolute; background: rgba(229, 52, 42, .35); border: 1.5px solid var(--red); }
 .mask-r.draft { background: rgba(255, 255, 255, .2); border-style: dashed; border-color: #fff; }
 .mask-r button { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 15px; line-height: 1; padding: 0; }
+
+.sched { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); margin-bottom: 12px; }
+.sched-rule { padding: 8px 0; border-top: 1px solid var(--line); }
+.sched .field input[type=time] { min-width: 110px; }
