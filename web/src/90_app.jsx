@@ -26,6 +26,7 @@ function AuthScreen({ setup, onDone }) {
 const TABS = [
   { id: 'live', label: 'Просмотр', icon: 'grid' },
   { id: 'archive', label: 'Архив', icon: 'film' },
+  { id: 'events', label: 'События', icon: 'bell' },
   { id: 'cameras', label: 'Камеры', icon: 'camera' },
   { id: 'settings', label: 'Настройки', icon: 'gear' },
 ];
@@ -37,6 +38,7 @@ function App() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(null);
   const [viewing, setViewing] = useState(null);
+  const [seek, setSeek] = useState(null);
 
   const setTab = t => { setTabState(t); try { history.replaceState(null, '', '#' + t); } catch (e) {} window.scrollTo(0, 0); };
   const load = useCallback(async () => {
@@ -85,7 +87,8 @@ function App() {
               <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
             </div>
           : <div className="grid">{shown.map(c => <Tile key={c.id} cam={c} onOpen={() => setViewing(c.id)} />)}</div>)}
-        {tab === 'archive' && <ArchiveTab s={s} onEdit={setEditing} />}
+        {tab === 'archive' && <ArchiveTab s={s} onEdit={setEditing} seek={seek} />}
+        {tab === 'events' && <EventsTab s={s} onArchive={(cid, t) => { setSeek({ cid, t, n: Date.now() }); setTab('archive'); }} />}
         {tab === 'cameras' && <CamerasTab s={s} reload={load} onView={setViewing} onEdit={setEditing} onAdd={() => setAdding(true)} />}
         {tab === 'settings' && <SettingsTab s={s} mode={mode} setMode={setMode} onLogout={logout} />}
       </main>

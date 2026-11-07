@@ -178,6 +178,42 @@ try:
     else:
         print('SKIP запись и архив: на этой машине нет ffmpeg (проверяется внутри контейнера)')
 
+    # Telegram settings: token checked, kept, never returned
+    check('telegram: кривой токен отклонён', call('PUT', '/api/settings', {'telegram': {'token': 'nope', 'chats': '123456'}})[1].get('ok') is False)
+    check('telegram: кривой ID чата отклонён', call('PUT', '/api/settings', {'telegram': {'token': '123456789:' + 'A' * 35, 'chats': 'вася'}})[1].get('ok') is False)
+    c, r = call('PUT', '/api/settings', {'telegram': {'token': '123456789:' + 'B' * 35, 'chats': '123456, -100987654', 'enabled': True},
+                                         'notify': {'motion': True, 'offline': False, 'quiet': [[23, 7]]}})
+    st = call('GET', '/api/state')[1]['settings']
+    check('telegram: сохранено, токен в браузер не уходит', r.get('ok') and st['telegram']['hasToken'] and st['telegram']['chats'] == ['123456', '-100987654']
+          and 'BBBBBBBB' not in json.dumps(st) and st['notify']['quiet'] == [[23, 7]], str(st.get('telegram')))
+    call('PUT', '/api/settings', {'telegram': {'chats': '123456', 'enabled': False}})
+    check('telegram: пустой токен при сохранении не стирает сохранённый', call('GET', '/api/state')[1]['settings']['telegram']['hasToken'])
+    check('камера: неизвестный детектор отклонён', call('POST', '/api/cameras', {'name': 'x', 'url': 'demo://test', 'motion': {'source': 'magic'}})[0] == 400)
+    check('события: список отдаётся', call('GET', '/api/events')[0] == 200)
+    check('события: без входа закрыты', call('GET', '/api/events', opener=urllib.request.build_opener())[0] == 401)
+    check('события: чужой снимок — 404', call('GET', '/api/events/0123456789ab/snap.jpg', raw=True)[0] == 404)
+    if ffmpeg:
+        c, r = call('POST', '/api/cameras', {'name': 'Движение', 'url': 'demo://test', 'record': 'motion', 'motion': {'source': 'video', 'sens': 8}})
+        mid = r['camera']['id']
+        evs, t0 = [], time.time()
+        while time.time() - t0 < 40:
+            evs = call('GET', f'/api/events?cam={mid}&kinds=motion')[1]['events']
+            if evs:
+                break
+            time.sleep(1)
+        check('движение: детектор создал событие', bool(evs), f'{time.time() - t0:.0f} с')
+        if evs:
+            time.sleep(1)
+            evs = call('GET', f'/api/events?cam={mid}&kinds=motion')[1]['events']
+            check('движение: у события есть снимок', evs[0]['snap'] and call('GET', f"/api/events/{evs[0]['id']}/snap.jpg", raw=True)[1][:3] == b'\xff\xd8\xff')
+            st = [x for x in call('GET', '/api/state')[1]['cameras'] if x['id'] == mid][0]
+            check('движение: в state детектор следит', st['motionState'].get('state') == 'watching' and st['record'] == 'motion', str(st['motionState']))
+            check('движение: режим «по движению» пишет', st['rec'].get('state') == 'recording', str(st['rec']))
+            check('архив: события дня приходят со шкалой', any(e['id'] == evs[0]['id'] for e in call('GET', f'/api/archive/{mid}')[1]['events']))
+        call('DELETE', f'/api/cameras/{mid}')
+    else:
+        print('SKIP движение: на этой машине нет ffmpeg (проверяется внутри контейнера)')
+
     check('статика: index.html', call('GET', '/', raw=True)[0] == 200)
     check('статика: app.js', call('GET', '/app.js', raw=True)[0] == 200)
     check('статика: выход из web закрыт', call('GET', '/..%2f..%2frackrec/server.py', raw=True)[0] == 404)

@@ -44,6 +44,8 @@ function Timeline({ data, cur, zoom, onSeek }) {
       <div className="tl-bar" ref={ref} onClick={click}>
         {data.timeline.filter(s => s.end > a && s.start < b).map((s, i) =>
           <i key={i} className="tl-rec" style={{ left: pos(Math.max(s.start, a)) + '%', width: Math.max(0.3, pos(Math.min(s.end, b)) - pos(Math.max(s.start, a))) + '%' }} />)}
+        {(data.events || []).filter(e => e.t < b && (e.end || e.t + 10) > a).map(e =>
+          <i key={e.id} className="tl-ev" title={'Движение ' + hms(e.t)} style={{ left: pos(Math.max(e.t, a)) + '%', width: Math.max(0.25, pos(Math.min(e.end || e.t + 10, b)) - pos(Math.max(e.t, a))) + '%' }} />)}
         {cur && cur >= a && cur <= b && <i className="tl-head" style={{ left: pos(cur) + '%' }} />}
       </div>
       <div className="tl-ticks">{ticks.map(t => <span key={t} style={{ left: pos(t) + '%' }}>{hms(t).slice(0, 5)}</span>)}</div>
@@ -51,7 +53,7 @@ function Timeline({ data, cur, zoom, onSeek }) {
   );
 }
 
-function ArchiveTab({ s, onEdit }) {
+function ArchiveTab({ s, onEdit, seek }) {
   const cams = s.cameras || [];
   const [cid, setCid] = useState(() => lsGet('rr_arch_cam', '') || (cams.find(c => c.record !== 'off') || cams[0] || {}).id || '');
   const [days, setDays] = useState(null);
@@ -66,8 +68,18 @@ function ArchiveTab({ s, onEdit }) {
   const [clip, setClip] = useState(null);
   const video = useRef(null);
   const pending = useRef(0);
+  const seekTo = useRef(null);       // from the Events tab: open this camera at this moment
   const cam = cams.find(c => c.id === cid);
 
+  useEffect(() => {
+    if (!seek) return;
+    seekTo.current = seek.t;
+    if (seek.cid !== cid) setCid(seek.cid);
+    else { const dd = dayOf(seek.t); if (dd === day) { if (data) { seekTo.current = null; play(seek.t); } } else { setSeg(null); setDay(dd); } }
+  }, [seek && seek.n]);
+  useEffect(() => {
+    if (seekTo.current && data && data.day === dayOf(seekTo.current)) { const t = seekTo.current; seekTo.current = null; play(t); }
+  }, [data]);
   useEffect(() => {
     if (!cid) return;
     lsSet('rr_arch_cam', cid);
@@ -75,7 +87,7 @@ function ArchiveTab({ s, onEdit }) {
     api('GET', `archive/${cid}/days`).then(r => {
       setDays(r.days);
       const today = new Date(); const t = `${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}`;
-      setDay(r.days.includes(t) || !r.days.length ? t : r.days[r.days.length - 1]);
+      setDay(seekTo.current ? dayOf(seekTo.current) : r.days.includes(t) || !r.days.length ? t : r.days[r.days.length - 1]);
     }).catch(e => setErr(e.message));
   }, [cid]);
   const loadDay = useCallback(async () => {
@@ -140,6 +152,11 @@ function ArchiveTab({ s, onEdit }) {
           <span className="mono">записано {Math.floor(total / 3600)} ч {Math.round(total % 3600 / 60)} мин</span>
           <button className="btn sm" disabled={!cur} onClick={() => setClip(clip ? null : [Math.floor(cur - 60), Math.floor(cur + 60)])}><Icon n="download" /> Скачать отрезок</button>
         </div>
+        {data.events && data.events.length > 0 && <div className="ev-strip">{data.events.slice(0, 60).map(e =>
+          <button key={e.id} className="ev-mini" onClick={() => play(Math.max(data.start, e.t - 3))} title={'Движение ' + hms(e.t)}>
+            {e.snap ? <img src={`/api/events/${e.id}/snap.jpg`} alt="" loading="lazy" /> : <span className="thumb none"><Icon n="bell" /></span>}
+            <span className="mono">{hms(e.t)}</span>
+          </button>)}</div>}
         {clip && <div className="clip">
           <Field label="С"><input type="time" step="1" value={hms(clip[0])} onChange={e => setClip([toT(data.start, e.target.value), clip[1]])} /></Field>
           <Field label="По"><input type="time" step="1" value={hms(clip[1])} onChange={e => setClip([clip[0], toT(data.start, e.target.value)])} /></Field>
@@ -157,3 +174,5 @@ function toT(dayStart, hhmmss) {
   const [h, m, s] = hhmmss.split(':').map(Number);
   return dayStart + (h || 0) * 3600 + (m || 0) * 60 + (s || 0);
 }
+
+function dayOf(t) { const d = new Date(t * 1000); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }

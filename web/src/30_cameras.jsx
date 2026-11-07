@@ -26,6 +26,7 @@ function Tile({ cam, onOpen }) {
         </div>}
         {cam.live && <span className="live-chip">LIVE</span>}
         {cam.rec && cam.rec.state === 'recording' && <span className="rec-chip"><i />REC</span>}
+        {cam.motionState && cam.motionState.moving && <span className="motion-chip">ДВИЖЕНИЕ</span>}
       </div>
       <div className="bar">
         <span className={'dot ' + (state === 'on' ? 'on' : state === 'bad' ? 'off' : '')} />
@@ -40,7 +41,7 @@ function Tile({ cam, onOpen }) {
 // Add / edit a camera. Editing: leave the password blank to keep the saved one.
 function CameraForm({ cam, onClose, onSaved }) {
   const edit = !!cam;
-  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true, record: cam ? cam.record || 'off' : 'off' });
+  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true, record: cam ? cam.record || 'off' : 'off', motion: cam && cam.motion ? cam.motion : { source: 'off', sens: 5 } });
   const [busy, setBusy] = useState('');
   const [res, setRes] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -100,10 +101,17 @@ function CameraForm({ cam, onClose, onSaved }) {
           <select value={f.transport} onChange={set('transport')}><option value="tcp">TCP</option><option value="udp">UDP</option></select>
         </Field>
       </>}
-      <Field label="Запись в архив" hint={f.record === 'continuous' ? 'Пишет без перерыва кусками по 5 минут, без перекодирования. Старое удаляется само по сроку хранения (Настройки).' : 'Камеру можно смотреть вживую, но в архив она не пишется.'}>
-        <div className="seg wide">{[['off', 'Выключена'], ['continuous', 'Постоянно']].map(([k, l]) =>
+      <Field label="Запись в архив" hint={f.record === 'continuous' ? 'Пишет без перерыва кусками по 5 минут, без перекодирования. Старое удаляется само по сроку хранения (Настройки).' : f.record === 'motion' ? 'В архиве остаются только куски с движением (с запасом до и после), тихие удаляются через несколько минут.' : 'Камеру можно смотреть вживую, но в архив она не пишется.'}>
+        <div className="seg wide">{[['off', 'Выключена'], ['continuous', 'Постоянно'], ['motion', 'По движению']].map(([k, l]) =>
           <button key={k} type="button" className={f.record === k ? 'on' : ''} onClick={() => setF({ ...f, record: k })}>{l}</button>)}</div>
       </Field>
+      <Field label="Детектор движения" hint={f.motion.source === 'camera' ? 'Движение сообщает сама камера (ONVIF): почти не нагружает сервер. Не все камеры это умеют.' : f.motion.source === 'video' ? 'Rack Rec смотрит лёгкий поток камеры и ищет изменения.' + (f.record === 'motion' ? '' : '') : f.record === 'motion' ? 'Для записи по движению включится детектор Rack Rec.' : 'События движения не записываются.'}>
+        <div className="seg wide">{[['off', 'Выключен'], ['video', 'Rack Rec'], ['camera', 'Камеры']].map(([k, l]) =>
+          <button key={k} type="button" className={f.motion.source === k ? 'on' : ''} onClick={() => setF({ ...f, motion: { ...f.motion, source: k } })}>{l}</button>)}</div>
+      </Field>
+      {f.motion.source === 'video' && <Field label={`Чувствительность: ${f.motion.sens}`} hint="Больше — замечает мелочи (и ветки на ветру), меньше — только крупное.">
+        <input type="range" min="1" max="10" value={f.motion.sens} onChange={e => setF({ ...f, motion: { ...f.motion, sens: +e.target.value } })} />
+      </Field>}
       {edit && cam.rec && cam.rec.state === 'error' && <div className="note bad">Запись: {cam.rec.error}{cam.rec.restarts ? ` (перезапусков: ${cam.rec.restarts})` : ''}</div>}
       {edit && <label className="field" style={{ gridAutoFlow: 'column', justifyContent: 'start', alignItems: 'center', gap: 10 }}>
         <input type="checkbox" style={{ width: 20, height: 20 }} checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} /><span>Камера включена</span>

@@ -1,0 +1,178 @@
+"""Glue between cameras and what happens to them: motion detectors (ours on video, or the camera's own ONVIF events),
+the event journal, «record on motion» (the recorder writes, prune_motion later removes the quiet pieces), online/offline
+and Telegram. The modules themselves (events, motion, onvif_events, schedule, notify) are Codex's; this file only wires them."""
+import os, threading, time
+from datetime import datetime
+
+from . import events, motion, notify, onvif_events, schedule
+
+DEFAULT_NOTIFY = {'motion': True, 'offline': True, 'quiet': []}
+OFFLINE_AFTER = 2            # failed checks in a row (45 s apart) before «camera is offline»: one lost knock is not news
+
+
+class Alarms:
+    def __init__(self, app, folder, log=print):
+        self.app, self.log = app, log
+        s = app.cfg.data['settings']
+        self.events = events.Events(folder, keep_days=int(s.get('eventDays', 30)))
+        self.notifier = notify.Notifier(self.notify_settings, log=log)
+        self.lock = threading.Lock()
+        self.open = {}               # camera id -> event id of the motion going on now ('' while its snapshot is taken)
+        self.ended = set()           # motion ended before its start was written
+        self.fails = {}              # camera id -> failed checks in a row
+        self.offline = set()
+        self.motion = motion.MotionWatch(self.video_cams, self.on_motion, log=log)
+        self.cam_events = onvif_events.CameraEvents(self.camera_cams, self.on_motion, log=log)
+        self.motion.start()
+        self.cam_events.start()
+        self._stop = threading.Event()
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    # ---- what each part should look at
+    @staticmethod
+    def motion_cfg(cam, now=None):
+        """the detector this camera needs: its own setting, or — when it records on motion — ours with default sensitivity"""
+        m = cam.get('motion')
+        if isinstance(m, dict) and m.get('source') in ('video', 'camera'):
+            return m
+        if schedule.mode_at(cam, now or datetime.now()) == 'motion':
+            return {'source': 'video', 'sens': 5}
+        return None
+
+    def _cams(self, source):
+        out = []
+        for c in list(self.app.cfg.cameras):
+            m = self.motion_cfg(c) if c.get('enabled', True) else None
+            if m and m['source'] == source:
+                out.append(dict(c, motion=m))
+        return out
+
+    def video_cams(self):
+        return self._cams('video')
+
+    def camera_cams(self):
+        return self._cams('camera')
+
+    def recorder_cams(self):
+        """the recorder writes while the schedule says continuous OR motion (quiet motion-mode pieces are pruned later)"""
+        now = datetime.now()
+        return [dict(c, record='continuous' if schedule.needs_recording(c, now) else 'off') for c in list(self.app.cfg.cameras)]
+
+    def notify_settings(self):
+        s = self.app.cfg.data['settings']
+        return {'telegram': s.get('telegram', {}), 'notify': dict(DEFAULT_NOTIFY, **(s.get('notify') or {}))}
+
+    # ---- motion
+    def on_motion(self, cid, phase, info):
+        """called from a detector thread: never block it (the snapshot may take seconds)"""
+        with self.lock:
+            if phase == 'start':
+                if cid in self.open:
+                    return
+                self.open[cid] = ''
+                self.ended.discard(cid)
+            else:
+                eid = self.open.get(cid)
+                if eid is None:
+                    return
+                if eid == '':
+                    self.ended.add(cid)                 # its start is still being written: close it right after
+                    return
+                del self.open[cid]
+        if phase == 'start':
+            threading.Thread(target=self._start, args=(cid, info), daemon=True).start()
+        else:
+            self._end(eid)
+
+    def _start(self, cid, info):
+        cam = self.app.cfg.camera(cid)
+        if not cam:
+            with self.lock:
+                self.open.pop(cid, None)
+            return
+        jpeg = None
+        try:
+            jpeg = self.app.snapshot(cam)
+        except Exception:
+            pass
+        src = info.get('source') or 'video'
+        try:
+            ev = self.events.add('motion', cid, 'Движение' + (' (детектор камеры)' if src == 'camera' else ''),
+                                 {'score': round(float(info.get('score') or 0), 3), 'source': src}, jpeg)
+        except Exception:
+            with self.lock:
+                self.open.pop(cid, None)
+            return
+        with self.lock:
+            done = cid in self.ended
+            self.ended.discard(cid)
+            if done:
+                self.open.pop(cid, None)
+            else:
+                self.open[cid] = ev['id']
+        if done:
+            self._end(ev['id'])
+        self.notifier.event(ev, cam.get('name', ''), jpeg)
+
+    def _end(self, eid):
+        try:
+            self.events.end(eid)
+        except Exception:
+            pass
+
+    # ---- online / offline (from the server's 45-second knock)
+    def camera_state(self, cam, ok, err=''):
+        cid = cam['id']
+        if ok:
+            self.fails[cid] = 0
+            if cid in self.offline:
+                self.offline.discard(cid)
+                self._add('online', cam, 'Камера снова на связи')
+            return
+        self.fails[cid] = self.fails.get(cid, 0) + 1
+        if self.fails[cid] == OFFLINE_AFTER and cid not in self.offline:
+            self.offline.add(cid)
+            ev = self._add('offline', cam, 'Камера не на связи' + (': ' + err if err else ''))
+            if ev:
+                self.notifier.event(ev, cam.get('name', ''))
+
+    def _add(self, kind, cam, text):
+        try:
+            return self.events.add(kind, cam['id'], text)
+        except Exception:
+            return None
+
+    # ---- background: record-on-motion pruning, journal cleanup
+    def _loop(self):
+        last_clean = 0
+        while not self._stop.wait(60):
+            for cam in list(self.app.cfg.cameras):
+                try:
+                    if cam.get('record') == 'motion' or isinstance(cam.get('schedule'), dict):
+                        schedule.prune_motion(self.app.recorder, self.events, cam)
+                except Exception:
+                    self.log('Запись по движению: не удалось убрать лишние куски')
+            if time.time() - last_clean > 3600:
+                last_clean = time.time()
+                try:
+                    self.events.keep_days = int(self.app.cfg.data['settings'].get('eventDays', 30))
+                    self.events.cleanup()
+                except Exception:
+                    pass
+
+    def status(self):
+        st = dict(self.motion.status())
+        for cid, v in self.cam_events.status().items():
+            if v.get('state') != 'off':
+                st[cid] = dict(v, source='camera')
+        with self.lock:
+            moving = set(self.open)
+        for cid in st:
+            st[cid] = dict(st[cid], moving=cid in moving)
+        return st
+
+    def stop_all(self):
+        self._stop.set()
+        self.motion.stop_all()
+        self.cam_events.stop_all()
+        self.notifier.close(5)

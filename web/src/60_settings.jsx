@@ -32,6 +32,52 @@ function SavedCreds() {
   );
 }
 
+function TelegramSettings({ s }) {
+  const st = s.settings || {};
+  const tg = st.telegram || {}, nt = st.notify || {};
+  const [f, setF] = useState({ token: '', chats: (tg.chats || []).join(', '), enabled: !!tg.enabled });
+  const [n, setN] = useState({ motion: nt.motion !== false, offline: nt.offline !== false, quiet: (nt.quiet || [])[0] || null });
+  const [busy, setBusy] = useState('');
+  const body = () => ({ telegram: { ...f, chats: f.chats }, notify: { motion: n.motion, offline: n.offline, quiet: n.quiet ? [n.quiet] : [] } });
+  const save = async () => {
+    setBusy('save');
+    const r = await api('PUT', 'settings', body()).catch(e => ({ ok: false, error: e.message }));
+    r.ok ? (toast('Сохранено'), setF({ ...f, token: '' })) : toast(r.error, true);
+    setBusy('');
+  };
+  const test = async () => {
+    setBusy('test');
+    const r = await api('POST', 'telegram/test', { token: f.token, chats: f.chats }).catch(e => ({ ok: false, error: e.message }));
+    r.ok ? toast(r.text) : toast(r.error || r.text, true);
+    setBusy('');
+  };
+  return (
+    <section className="panel">
+      <h3 className="sec">Уведомления в Telegram</h3>
+      <label className="check"><input type="checkbox" checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} /> Присылать уведомления</label>
+      <div className="row">
+        <Field label="Токен бота" hint="Создай бота у @BotFather и вставь его токен. Сохранённый токен сюда не показывается.">
+          <input type="password" value={f.token} onChange={e => setF({ ...f, token: e.target.value })} placeholder={tg.hasToken ? 'сохранён — не менять' : '123456789:AAE…'} autoComplete="off" />
+        </Field>
+        <Field label="ID чата" hint="Напиши своему боту /start, ID покажет @userinfobot. Можно несколько через запятую.">
+          <input value={f.chats} onChange={e => setF({ ...f, chats: e.target.value })} placeholder="123456789" inputMode="numeric" />
+        </Field>
+      </div>
+      <label className="check"><input type="checkbox" checked={n.motion} onChange={e => setN({ ...n, motion: e.target.checked })} /> Движение (со снимком, не чаще раза в минуту на камеру)</label>
+      <label className="check"><input type="checkbox" checked={n.offline} onChange={e => setN({ ...n, offline: e.target.checked })} /> Камера пропала со связи</label>
+      <label className="check"><input type="checkbox" checked={!!n.quiet} onChange={e => setN({ ...n, quiet: e.target.checked ? [23, 7] : null })} /> Тихие часы{n.quiet ? '' : ' (ночью не беспокоить)'}</label>
+      {n.quiet && <div className="row" style={{ maxWidth: 320 }}>
+        <Field label="С, час"><input type="number" min="0" max="24" value={n.quiet[0]} onChange={e => setN({ ...n, quiet: [+e.target.value, n.quiet[1]] })} /></Field>
+        <Field label="До, час"><input type="number" min="0" max="24" value={n.quiet[1]} onChange={e => setN({ ...n, quiet: [n.quiet[0], +e.target.value] })} /></Field>
+      </div>}
+      <div className="actions">
+        <button className="btn sm" disabled={!!busy} onClick={test}>{busy === 'test' ? 'Проверяю…' : 'Проверить'}</button>
+        <button className="btn sm primary" disabled={!!busy} onClick={save}>Сохранить</button>
+      </div>
+    </section>
+  );
+}
+
 function ArchiveSettings({ s }) {
   const st = s.settings || {};
   const [keep, setKeep] = useState(st.keepDays || 14);
@@ -74,6 +120,7 @@ function SettingsTab({ s, mode, setMode, onLogout }) {
         <div className="seg">{[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, l]) =>
           <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
       </section>
+      <TelegramSettings s={s} />
       <ArchiveSettings s={s} />
       <SavedCreds />
       <section className="panel">

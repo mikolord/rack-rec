@@ -2,9 +2,9 @@
 import gzip, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import archive, auth, brands, creds, discover, ff, live, recorder, store
+from . import alarms, archive, auth, brands, creds, discover, ff, live, notify, recorder, store
 
-VERSION = '0.5.0'
+VERSION = '0.6.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -33,7 +33,9 @@ class App:
         self.started = time.time()
         threading.Thread(target=self._poll, daemon=True).start()
         threading.Thread(target=self._auto_search, daemon=True).start()
-        self.recorder = recorder.Recorder(REC, lambda: [dict(c) for c in self.cfg.cameras], log=lambda s: print(s, flush=True))
+        log = lambda s: print(s, flush=True)
+        self.recorder = recorder.Recorder(REC, lambda: self.alarms.recorder_cams(), log=log)
+        self.alarms = alarms.Alarms(self, os.path.join(DATA, 'events'), log=log)
         self.recorder.cleanup = self._cleanup          # the recorder's own thread calls cleanup(): use the owner's settings
         self.recorder.start()
 
@@ -181,6 +183,7 @@ class App:
                 'codec': c.get('codec'), 'width': c.get('width'), 'height': c.get('height'), 'fps': c.get('fps'),
                 'online': st.get('online'), 'checked': st.get('checked'), 'error': st.get('error', ''),
                 'record': c.get('record', 'off'), 'rec': self.recorder.status().get(c['id'], {}),
+                'motion': c.get('motion') or {'source': 'off', 'sens': 5}, 'motionState': self.alarms.status().get(c['id'], {}),
                 'live': self.live.running(c['id'])}
 
     def _poll(self):
@@ -191,6 +194,8 @@ class App:
             def one(c):
                 ok, err = ff.tcp_check(c)
                 self.status[c['id']] = {'online': ok, 'checked': int(time.time()), 'error': err}
+                if getattr(self, 'alarms', None):
+                    self.alarms.camera_state(c, ok, err)
             list(pool.map(one, [c for c in cams if c.get('enabled', True)]))
             time.sleep(45)
 
@@ -443,7 +448,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             'uptime': int(time.time() - APP.started), 'templates': brands.templates(),
                             'settings': {'searchNets': cfg.data['settings'].get('searchNets', []),
                                          'keepDays': int(cfg.data['settings'].get('keepDays', 14)),
-                                         'minFreePct': int(cfg.data['settings'].get('minFreePct', 10))}})
+                                         'minFreePct': int(cfg.data['settings'].get('minFreePct', 10)),
+                                         'eventDays': int(cfg.data['settings'].get('eventDays', 30)),
+                                         'telegram': telegram_public(cfg.data['settings'].get('telegram') or {}),
+                                         'notify': dict(alarms.DEFAULT_NOTIFY, **(cfg.data['settings'].get('notify') or {}))}})
             return self.send(200, out, headers={'Cache-Control': 'no-store'})
 
         if p == 'setup' and method == 'POST':
@@ -505,6 +513,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not 1 <= v <= 365:
                     return self.send(200, {'ok': False, 'error': 'Срок хранения: от 1 до 365 дней'})
                 cfg.data['settings']['keepDays'] = v
+            if 'eventDays' in d:
+                v = int(d['eventDays'])
+                if not 1 <= v <= 365:
+                    return self.send(200, {'ok': False, 'error': 'Хранить события: от 1 до 365 дней'})
+                cfg.data['settings']['eventDays'] = v
+            if 'telegram' in d:
+                tg, err = telegram_fields(d['telegram'], cfg.data['settings'].get('telegram') or {})
+                if err:
+                    return self.send(200, {'ok': False, 'error': err})
+                cfg.data['settings']['telegram'] = tg
+            if 'notify' in d:
+                n = d['notify'] if isinstance(d['notify'], dict) else {}
+                quiet = []
+                for q in (n.get('quiet') or [])[:4]:
+                    if isinstance(q, list) and len(q) == 2 and all(isinstance(x, (int, float)) and 0 <= x <= 24 for x in q):
+                        quiet.append([q[0], q[1]])
+                cfg.data['settings']['notify'] = {'motion': bool(n.get('motion')), 'offline': bool(n.get('offline')), 'quiet': quiet}
             if 'minFreePct' in d:
                 v = int(d['minFreePct'])
                 if not 3 <= v <= 50:
@@ -542,6 +567,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', ip):
                 return self.send(200, {'ok': False, 'error': 'Введи адрес камеры цифрами, например 192.168.1.50'})
             return self.send(200, APP.identify(ip, d))
+        if p == 'telegram/test' and method == 'POST':
+            d = self.body()
+            tg, err = telegram_fields(d, cfg.data['settings'].get('telegram') or {})
+            if err:
+                return self.send(200, {'ok': False, 'error': err})
+            if not tg.get('token'):
+                return self.send(200, {'ok': False, 'error': 'Впиши токен бота'})
+            bot = notify.Telegram(tg['token'], tg.get('chats') or [])
+            ok, text = bot.test()
+            if ok and tg.get('chats'):
+                ok = bot.send('Rack Rec: проверка уведомлений. Если ты это видишь — всё настроено.')
+                text = 'Тестовое сообщение отправлено' if ok else 'Бот на связи, но написать в чат не смог: проверь ID чата и что ты нажал /start у бота'
+            elif ok:
+                text += '. Теперь впиши ID чата'
+            return self.send(200, {'ok': ok, 'text': text})
+        if p == 'events' and method == 'GET':
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            num = lambda k: float(q[k][0]) if q.get(k) and re.fullmatch(r'\d+(\.\d+)?', q[k][0]) else None
+            kinds = [k for k in (q.get('kinds', [''])[0]).split(',') if k] or None
+            evs = APP.alarms.events.query(num('from'), num('to'), (q.get('cam') or [None])[0], kinds, min(int(num('limit') or 200), 1000))
+            return self.send(200, {'events': evs}, headers={'Cache-Control': 'no-store'})
+        m = re.fullmatch(r'events/([0-9a-f]{12})/snap\.jpg', p)
+        if m and method == 'GET':
+            sp = APP.alarms.events.snapshot_path(m.group(1))
+            if not sp:
+                return self.err(404, 'Нет снимка')
+            with open(sp, 'rb') as fh:
+                return self.send(200, fh.read(), 'image/jpeg', {'Cache-Control': 'private, max-age=86400'})
         if p == 'creds' and method == 'GET':
             return self.send(200, {'creds': APP.creds.public()})
         if p == 'creds' and method == 'POST':
@@ -625,7 +678,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.err(400, 'Неверная дата')
             d0 = time.mktime(time.strptime(day, '%Y-%m-%d'))
             segs = APP.recorder.segments(cid, day)
-            return self.send(200, {'day': day, 'start': d0, 'end': d0 + 86400, 'segments': segs,
+            evs = APP.alarms.events.query(d0, d0 + 86400, cid, ['motion'], 1000)
+            return self.send(200, {'day': day, 'start': d0, 'end': d0 + 86400, 'segments': segs, 'events': evs,
                                    'timeline': archive.timeline(segs, d0, d0 + 86400), 'rec': APP.recorder.status().get(cid, {})},
                              headers={'Cache-Control': 'no-store'})
 
@@ -700,7 +754,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return camera_fields(d, old)
 
 
-RECORD_MODES = ('off', 'continuous')
+RECORD_MODES = ('off', 'continuous', 'motion')
 
 
 def camera_fields(d, old):
@@ -721,8 +775,39 @@ def camera_fields(d, old):
     record = d.get('record', old.get('record', 'off'))
     if record not in RECORD_MODES:
         raise ValueError('Неизвестный режим записи')
+    mo = d.get('motion', old.get('motion'))
+    if mo in (None, 'off') or (isinstance(mo, dict) and mo.get('source') in (None, 'off')):
+        mo = None
+    elif isinstance(mo, dict) and mo.get('source') in ('video', 'camera'):
+        try:
+            sens = max(1, min(10, int(mo.get('sens', 5))))
+        except (TypeError, ValueError):
+            raise ValueError('Чувствительность: от 1 до 10')
+        mo = {'source': mo['source'], 'sens': sens}
+    else:
+        raise ValueError('Неизвестный детектор движения')
     return {'name': name, 'url': url, 'sub': sub, 'user': user[:80], 'password': pw[:120], 'transport': transport,
-            'enabled': bool(d.get('enabled', old.get('enabled', True))), 'record': record}
+            'enabled': bool(d.get('enabled', old.get('enabled', True))), 'record': record, 'motion': mo}
+
+
+def telegram_public(tg):
+    return {'enabled': bool(tg.get('enabled')), 'chats': list(tg.get('chats') or []), 'hasToken': bool(tg.get('token'))}
+
+
+def telegram_fields(d, old):
+    """-> (settings, error). An empty token keeps the saved one; the token never goes back to the browser."""
+    if not isinstance(d, dict):
+        return None, 'Неверные настройки Telegram'
+    token = str(d.get('token') or '').strip() or old.get('token', '')
+    if token and not re.fullmatch(r'\d{5,}:[A-Za-z0-9_-]{20,}', token):
+        return None, 'Токен бота выглядит так: 123456789:AAE… (его даёт @BotFather)'
+    raw = d.get('chats', old.get('chats') or [])
+    if isinstance(raw, str):
+        raw = re.split(r'[,\s;]+', raw)
+    chats = [str(c).strip() for c in raw if str(c).strip()][:5]
+    if any(not re.fullmatch(r'-?\d{3,20}|@[A-Za-z0-9_]{4,40}', c) for c in chats):
+        return None, 'ID чата — число (его покажет бот @userinfobot) или @имя канала'
+    return {'token': token, 'chats': chats, 'enabled': bool(d.get('enabled', old.get('enabled', False)))}, None
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
@@ -738,6 +823,7 @@ def main():
     def bye(*_):
         APP.live.stop_all()
         APP.recorder.stop_all()
+        APP.alarms.stop_all()
         APP.cfg.save()
         threading.Thread(target=srv.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, bye)

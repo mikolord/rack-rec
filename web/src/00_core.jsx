@@ -34,6 +34,7 @@ const ICONS = {
   play: 'M8 5v14l11-7z',
   pause: 'M8 5v14M16 5v14',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0',
   film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4',
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   power: 'M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0',

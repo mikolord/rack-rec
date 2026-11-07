@@ -1,0 +1,48 @@
+// Tab «События»: motion and camera on/offline, newest first, with the snapshot; a tap opens the archive at that moment.
+const EV_KIND = { motion: ['Движение', 'motion'], offline: ['Нет связи', 'bad'], online: ['Снова на связи', 'good'], record_error: ['Ошибка записи', 'bad'], login: ['Вход', ''], system: ['Система', ''] };
+
+function EventsTab({ s, onArchive }) {
+  const cams = s.cameras || [];
+  const [cam, setCam] = useState('');
+  const [kind, setKind] = useState('');
+  const [list, setList] = useState(null);
+  const [big, setBig] = useState(null);
+  const load = useCallback(async () => {
+    const q = new URLSearchParams({ limit: 300 });
+    if (cam) q.set('cam', cam);
+    if (kind) q.set('kinds', kind);
+    try { setList((await api('GET', 'events?' + q)).events); } catch (e) { toast(e.message, true); }
+  }, [cam, kind]);
+  useEffect(() => { load(); const t = setInterval(() => { if (!document.hidden) load(); }, 15000); return () => clearInterval(t); }, [load]);
+  const name = id => (cams.find(c => c.id === id) || {}).name || 'удалённая камера';
+
+  let lastDay = '';
+  return (
+    <div className="events">
+      <div className="page-head"><h2>События</h2><button className="btn sm" onClick={load}><Icon n="refresh" /> Обновить</button></div>
+      <div className="row ev-filters">
+        <select className="plain" value={cam} onChange={e => setCam(e.target.value)}><option value="">Все камеры</option>{cams.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+        <select className="plain" value={kind} onChange={e => setKind(e.target.value)}><option value="">Все события</option><option value="motion">Движение</option><option value="offline,online">Связь</option></select>
+      </div>
+      {list && list.length === 0 && <div className="hint-line">Событий пока нет. Включи детектор движения у камеры (Камеры → настройки камеры).</div>}
+      <div className="list">{(list || []).map(e => {
+        const d = dayOf(e.t), head = d !== lastDay ? (lastDay = d) : null;
+        const k = EV_KIND[e.kind] || [e.kind, ''];
+        return <React.Fragment key={e.id}>
+          {head && <h3 className="sec">{dayLabel(d)}</h3>}
+          <div className={'ev-row ' + k[1]}>
+            {e.snap ? <button className="cam-thumb-btn" onClick={() => setBig(e)}><div className="thumb"><img src={`/api/events/${e.id}/snap.jpg`} alt="" loading="lazy" /></div></button>
+              : <div className="thumb none"><Icon n={e.kind === 'motion' ? 'bell' : 'camera'} /></div>}
+            <div className="cam-info">
+              <b>{k[0]} · {name(e.cam)}</b>
+              <div className="mono">{hms(e.t)}{e.end ? ' — ' + hms(e.end) + ` (${Math.max(1, Math.round(e.end - e.t))} с)` : e.kind === 'motion' ? ' — идёт' : ''}</div>
+              {e.text && e.kind !== 'motion' && <div className="ev-text">{e.text}</div>}
+            </div>
+            {e.cam && cams.some(c => c.id === e.cam) && <button className="btn sm" onClick={() => onArchive(e.cam, Math.max(0, e.t - 3))}><Icon n="film" /> В архив</button>}
+          </div>
+        </React.Fragment>;
+      })}</div>
+      {big && ReactDOM.createPortal(<div className="overlay" onMouseDown={() => setBig(null)}><img className="ev-big" src={`/api/events/${big.id}/snap.jpg`} alt="" /></div>, document.body)}
+    </div>
+  );
+}
