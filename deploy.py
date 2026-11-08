@@ -7,7 +7,7 @@ SRC = os.path.dirname(os.path.abspath(__file__))
 DST = '/volume1/docker/rackrec'
 PORT = 9996
 PW = re.search(r"^PW = '([^']+)'", open(r'C:\Users\Admin\network-tools\racklive_deploy.py', encoding='utf-8').read(), re.M).group(1)
-FILES = ['rackrec', 'tools', 'Dockerfile', 'web/index.html', 'web/styles.css', 'web/app.js', 'web/manifest.json', 'web/icon.svg',
+FILES = ['rackrec', 'tools', 'Dockerfile', '.dockerignore', 'web/index.html', 'web/styles.css', 'web/app.js', 'web/manifest.json', 'web/icon.svg',
          'web/icon-192.png', 'web/icon-512.png', 'web/apple-touch-icon.png', 'web/vendor']
 RUN = (f'docker run -d --name rackrec --restart unless-stopped --network host -e RR_PORT={PORT} -e TZ=Europe/Moscow '
        f'-v {DST}/data:/data -v {DST}/recordings:/recordings rackrec:1')

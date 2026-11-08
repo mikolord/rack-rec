@@ -6,7 +6,7 @@ from datetime import datetime
 
 from . import events, motion, notify, onvif_events, schedule
 
-DEFAULT_NOTIFY = {'motion': True, 'offline': True, 'system': True, 'quiet': []}
+DEFAULT_NOTIFY = {'motion': True, 'offline': True, 'system': True, 'object': True, 'quiet': []}
 OFFLINE_AFTER = 2            # failed checks in a row (45 s apart) before «camera is offline»: one lost knock is not news
 
 
@@ -65,6 +65,9 @@ class Alarms:
     # ---- motion
     def on_motion(self, cid, phase, info):
         """called from a detector thread: never block it (the snapshot may take seconds)"""
+        if phase == 'object':
+            threading.Thread(target=self._object, args=(cid, info.get('kind')), daemon=True).start()
+            return
         with self.lock:
             if phase == 'start':
                 if cid in self.open:
@@ -113,6 +116,33 @@ class Alarms:
         if done:
             self._end(ev['id'])
         self.notifier.event(ev, cam.get('name', ''), jpeg)
+
+    OBJECT_TEXT = {'human': 'Человек', 'vehicle': 'Машина', 'animal': 'Животное'}
+
+    def _object(self, cid, kind):
+        """the camera itself recognised a person / vehicle / animal: mark the running motion event (waiting a moment for it
+        to appear: the camera sends «human» a fraction before «motion») and tell the owner once per minute per camera and kind"""
+        cam = self.app.cfg.camera(cid)
+        if not cam or kind not in self.OBJECT_TEXT:
+            return
+        eid = ''
+        for _ in range(20):
+            with self.lock:
+                eid = self.open.get(cid, 'none')
+            if eid not in ('', 'none'):
+                break
+            time.sleep(.25)
+        if eid not in ('', 'none'):
+            try:
+                self.events.tag(eid, kind)
+            except Exception:
+                pass
+        jpeg = None
+        try:
+            jpeg = self.app.snapshot(cam)
+        except Exception:
+            pass
+        self.notifier.event({'kind': 'object', 'cam': cid, 'text': self.OBJECT_TEXT[kind]}, cam.get('name', ''), jpeg)
 
     def _end(self, eid):
         try:

@@ -1,4 +1,6 @@
 // Tab «События»: motion and camera on/offline, newest first, with the snapshot; a tap opens the archive at that moment.
+const OBJ_NAME = { human: 'Человек', vehicle: 'Машина', animal: 'Животное' };
+const objectsOf = e => ((e.data && e.data.objects) || []).map(o => OBJ_NAME[o]).filter(Boolean);
 const EV_KIND = { motion: ['Движение', 'motion'], offline: ['Нет связи', 'bad'], online: ['Снова на связи', 'good'], record_error: ['Ошибка записи', 'bad'], login: ['Вход', ''], system: ['Система', ''] };
 
 function EventsTab({ s, onArchive }) {
@@ -10,8 +12,8 @@ function EventsTab({ s, onArchive }) {
   const load = useCallback(async () => {
     const q = new URLSearchParams({ limit: 300 });
     if (cam) q.set('cam', cam);
-    if (kind) q.set('kinds', kind);
-    try { setList((await api('GET', 'events?' + q)).events); } catch (e) { toast(e.message, true); }
+    if (kind) q.set('kinds', kind === 'obj' ? 'motion' : kind);
+    try { const ev = (await api('GET', 'events?' + q)).events; setList(kind === 'obj' ? ev.filter(e => objectsOf(e).length) : ev); } catch (e) { toast(e.message, true); }
   }, [cam, kind]);
   useEffect(() => { load(); const t = setInterval(() => { if (!document.hidden) load(); }, 15000); return () => clearInterval(t); }, [load]);
   const name = id => (cams.find(c => c.id === id) || {}).name || 'удалённая камера';
@@ -22,7 +24,7 @@ function EventsTab({ s, onArchive }) {
       <div className="page-head"><h2>События</h2><button className="btn sm" onClick={load}><Icon n="refresh" /> Обновить</button></div>
       <div className="row ev-filters">
         <select className="plain" value={cam} onChange={e => setCam(e.target.value)}><option value="">Все камеры</option>{cams.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-        <select className="plain" value={kind} onChange={e => setKind(e.target.value)}><option value="">Все события</option><option value="motion">Движение</option><option value="offline,online">Связь</option></select>
+        <select className="plain" value={kind} onChange={e => setKind(e.target.value)}><option value="">Все события</option><option value="motion">Движение</option><option value="obj">Люди, машины, животные</option><option value="offline,online">Связь</option></select>
       </div>
       {list && list.length === 0 && <div className="hint-line">Событий пока нет. Включи детектор движения у камеры (Камеры → настройки камеры).</div>}
       <div className="list">{(list || []).map(e => {
@@ -34,7 +36,7 @@ function EventsTab({ s, onArchive }) {
             {e.snap ? <button className="cam-thumb-btn" onClick={() => setBig(e)}><div className="thumb"><img src={`/api/events/${e.id}/snap.jpg`} alt="" loading="lazy" /></div></button>
               : <div className="thumb none"><Icon n={e.kind === 'motion' ? 'bell' : 'camera'} /></div>}
             <div className="cam-info">
-              <b>{k[0]} · {name(e.cam)}</b>
+              <b>{objectsOf(e).length ? objectsOf(e).join(', ') : k[0]} · {name(e.cam)}</b>
               <div className="mono">{hms(e.t)}{e.end ? ' — ' + hms(e.end) + ` (${Math.max(1, Math.round(e.end - e.t))} с)` : e.kind === 'motion' ? ' — идёт' : ''}</div>
               {e.text && e.kind !== 'motion' && <div className="ev-text">{e.text}</div>}
             </div>

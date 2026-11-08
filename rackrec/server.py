@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, recorder, share, storage, store, users
 
-VERSION = '0.16.0'
+VERSION = '0.17.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -673,7 +673,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 for q in (n.get('quiet') or [])[:4]:
                     if isinstance(q, list) and len(q) == 2 and all(isinstance(x, (int, float)) and 0 <= x <= 24 for x in q):
                         quiet.append([q[0], q[1]])
-                cfg.data['settings']['notify'] = {'motion': bool(n.get('motion')), 'offline': bool(n.get('offline')), 'system': bool(n.get('system', True)), 'quiet': quiet}
+                cfg.data['settings']['notify'] = {'motion': bool(n.get('motion')), 'offline': bool(n.get('offline')), 'system': bool(n.get('system', True)), 'object': bool(n.get('object', True)), 'quiet': quiet}
             if 'minFreePct' in d:
                 v = int(d['minFreePct'])
                 if not 3 <= v <= 50:

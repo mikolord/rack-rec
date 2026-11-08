@@ -127,6 +127,26 @@ class Events:
             self._append(ev, path)
             self._index[event_id] = (ev, path)
 
+    def tag(self, event_id, obj):
+        """add what the camera recognised (human | vehicle | animal) to an existing event"""
+        if not isinstance(event_id, str) or not _ID.fullmatch(event_id) or obj not in ('human', 'vehicle', 'animal'):
+            raise ValueError('Неверное событие или объект')
+        with self.lock:
+            row = self._index.get(event_id)
+            if row is None:
+                return False
+            original, path = row
+            ev = copy.deepcopy(original)
+            data = ev.get('data') if isinstance(ev.get('data'), dict) else {}
+            objs = list(data.get('objects') or [])
+            if obj in objs:
+                return False
+            data['objects'] = objs + [obj]
+            ev['data'] = data
+            self._append(ev, path)
+            self._index[event_id] = (ev, path)
+            return True
+
     def query(self, t_from=None, t_to=None, cam=None, kinds=None, limit=200):
         kinds = {kinds} if isinstance(kinds, str) else set(kinds) if kinds is not None else None
         with self.lock:

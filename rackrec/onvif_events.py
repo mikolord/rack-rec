@@ -1,4 +1,5 @@
 """Camera-side ONVIF PullPoint motion events."""
+import re
 import threading
 import time
 import urllib.parse
@@ -70,6 +71,39 @@ def _messages(body):
     return result
 
 
+_OBJECT_WORDS = {'human': {'human', 'people', 'person', 'pedestrian', 'man'},
+                 'vehicle': {'vehicle', 'car', 'motor', 'truck', 'automobile'},
+                 'animal': {'animal', 'pet', 'dog', 'cat'}}
+
+
+def object_kind(topic):
+    """'tns1:RuleEngine/MyRuleDetector/PeopleDetect' -> 'human'; anything else (and motion) -> ''"""
+    words = {w.lower() for w in re.findall(r'[A-Z]?[a-z]+', topic or '')}
+    for kind, names in _OBJECT_WORDS.items():
+        if words & names:
+            return kind
+    return ''
+
+
+def _object_messages(body):
+    """what the camera recognised: [(kind, True/False)] — a person, a vehicle, an animal"""
+    result = []
+    for message in body.iter():
+        if onvif.tag(message) != 'NotificationMessage':
+            continue
+        topic = next((e.text or '' for e in message.iter() if onvif.tag(e) == 'Topic'), '')
+        kind = object_kind(topic)
+        if not kind:
+            continue
+        for item in message.iter():
+            if onvif.tag(item) == 'SimpleItem':
+                value = item.get('Value', '').lower()
+                if value in ('true', '1'):
+                    result.append((kind, True))
+                    break
+    return result
+
+
 class CameraEvents:
     def __init__(self, get_cameras, on_event, log=print):
         self.get_cameras, self.on_event, self.log = get_cameras, on_event, log
@@ -86,6 +120,12 @@ class CameraEvents:
     def _emit(self, entry, phase, topic):
         try:
             self.on_event(entry['cam']['id'], phase, {'topic': topic, 'source': 'camera'})
+        except Exception:
+            self._log('События камеры: не удалось обработать событие')
+
+    def _emit_object(self, entry, kind):
+        try:
+            self.on_event(entry['cam']['id'], 'object', {'kind': kind, 'source': 'camera'})
         except Exception:
             self._log('События камеры: не удалось обработать событие')
 
@@ -127,6 +167,8 @@ class CameraEvents:
                         renew_at = time.monotonic()+45
                     body = _call(client, subscription, 'PullMessages',
                                  '<ev:Timeout>PT10S</ev:Timeout><ev:MessageLimit>10</ev:MessageLimit>')
+                    for kind, _ in _object_messages(body):
+                        self._emit_object(entry, kind)
                     for topic, value in _messages(body):
                         if value != active and not stop.is_set():
                             active = value

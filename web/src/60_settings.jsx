@@ -130,9 +130,9 @@ function TelegramSettings({ s }) {
   const st = s.settings || {};
   const tg = st.telegram || {}, nt = st.notify || {};
   const [f, setF] = useState({ token: '', chats: (tg.chats || []).join(', '), enabled: !!tg.enabled });
-  const [n, setN] = useState({ motion: nt.motion !== false, offline: nt.offline !== false, system: nt.system !== false, quiet: (nt.quiet || [])[0] || null });
+  const [n, setN] = useState({ motion: nt.motion !== false, offline: nt.offline !== false, system: nt.system !== false, object: nt.object !== false, quiet: (nt.quiet || [])[0] || null });
   const [busy, setBusy] = useState('');
-  const body = () => ({ telegram: { ...f, chats: f.chats }, notify: { motion: n.motion, offline: n.offline, system: n.system, quiet: n.quiet ? [n.quiet] : [] } });
+  const body = () => ({ telegram: { ...f, chats: f.chats }, notify: { motion: n.motion, offline: n.offline, system: n.system, object: n.object, quiet: n.quiet ? [n.quiet] : [] } });
   const save = async () => {
     setBusy('save');
     const r = await api('PUT', 'settings', body()).catch(e => ({ ok: false, error: e.message }));
@@ -159,6 +159,7 @@ function TelegramSettings({ s }) {
       </div>
       <label className="check"><input type="checkbox" checked={n.motion} onChange={e => setN({ ...n, motion: e.target.checked })} /> Движение (со снимком, не чаще раза в минуту на камеру)</label>
       <label className="check"><input type="checkbox" checked={n.offline} onChange={e => setN({ ...n, offline: e.target.checked })} /> Камера пропала со связи</label>
+      <label className="check"><input type="checkbox" checked={n.object} onChange={e => setN({ ...n, object: e.target.checked })} /> Человек, машина, животное (если сама камера их различает, со снимком)</label>
       <label className="check"><input type="checkbox" checked={n.system} onChange={e => setN({ ...n, system: e.target.checked })} /> Проблемы самого регистратора (кончается место, запись встала, перезапуск после сбоя питания)</label>
       <label className="check"><input type="checkbox" checked={!!n.quiet} onChange={e => setN({ ...n, quiet: e.target.checked ? [23, 7] : null })} /> Тихие часы{n.quiet ? '' : ' (ночью не беспокоить)'}</label>
       {n.quiet && <div className="row" style={{ maxWidth: 320 }}>
