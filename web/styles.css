@@ -213,8 +213,8 @@ label.check input, .pick input { width: 18px; height: 18px; accent-color: var(--
 .player-msg.bad { color: #ff8a80; background: rgba(0,0,0,.6); }
 .player-time { position: absolute; left: 12px; top: 10px; font-family: var(--mono); font-size: 13px; color: #fff; background: rgba(0,0,0,.5); padding: 3px 8px; border-radius: 6px; }
 .tl { margin-top: 12px; user-select: none; -webkit-user-select: none; }
-.tl-bar { position: relative; height: 34px; border-radius: 8px; background: var(--fill); border: 1px solid var(--line2); cursor: pointer; overflow: hidden; touch-action: manipulation; }
-.tl-rec { position: absolute; top: 6px; bottom: 6px; background: color-mix(in srgb, var(--accent) 70%, transparent); border-radius: 3px; }
+.tl-bar { position: relative; height: 64px; border-radius: 10px; background: var(--fill); border: 1px solid var(--line2); cursor: grab; overflow: hidden; touch-action: none; }
+.tl-rec { position: absolute; top: 14px; bottom: 14px; background: color-mix(in srgb, var(--accent) 70%, transparent); border-radius: 3px; }
 .tl-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--red); box-shadow: 0 0 6px var(--red); }
 .tl-ticks { position: relative; height: 18px; }
 .tl-ticks span { position: absolute; transform: translateX(-50%); font-family: var(--mono); font-size: 10px; color: var(--text3); top: 3px; white-space: nowrap; }
@@ -305,3 +305,15 @@ select.plain { height: 40px; padding: 0 10px; border: 1px solid var(--line2); ba
 .sched { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); margin-bottom: 12px; }
 .sched-rule { padding: 8px 0; border-top: 1px solid var(--line); }
 .sched .field input[type=time] { min-width: 110px; }
+
+/* timeline: gestures, knob, overview */
+.tl-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.icon-btn.sm { width: 34px; height: 34px; font-size: 18px; }
+.tl-knob { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: var(--red); border: 2px solid #fff; box-shadow: 0 1px 6px rgba(0,0,0,.5); transition: transform .12s; }
+.tl-head.drag .tl-knob { transform: scale(1.3); }
+.tl-bubble { position: absolute; top: 2px; transform: translateX(-50%); background: var(--red); color: #fff; font-family: var(--mono); font-size: 12px; padding: 2px 8px; border-radius: 99px; pointer-events: none; z-index: 3; }
+.tl-mini { position: relative; height: 22px; margin-top: 4px; border-radius: 6px; background: var(--fill); border: 1px solid var(--line2); touch-action: none; cursor: pointer; overflow: hidden; }
+.tl-mrec { position: absolute; top: 7px; bottom: 7px; background: color-mix(in srgb, var(--accent) 60%, transparent); }
+.tl-mhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--red); }
+.tl-win { position: absolute; top: 0; bottom: 0; min-width: 6px; border: 2px solid var(--text); border-radius: 5px; background: color-mix(in srgb, var(--text) 10%, transparent); box-sizing: border-box; pointer-events: none; }
+.tl-help { font-size: 11px; color: var(--text3); margin-top: 6px; }

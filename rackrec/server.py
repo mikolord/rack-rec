@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, recorder, share, storage, store, users
 
-VERSION = '0.11.0'
+VERSION = '0.12.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -189,7 +189,7 @@ class App:
                 sub = min(rest, key=lambda s: (s['width'] * s['height']) or 1e12) if rest else None
                 user, pw = self.login_of(dict(login, credId=r.get('credId') or login.get('credId')))
                 dev = r.get('device') or {}
-                title = ' '.join(x for x in [it['brand'] or dev.get('manufacturer', ''), dev.get('model') or it['model']] if x) or 'Камера'
+                title = ' '.join(x for x in [brands.clean(dev.get('manufacturer')) or it['brand'], dev.get('model') or it['model']] if x) or 'Камера'
                 with self.cfg.lock:
                     cam = camera_fields({'name': self.unique_name(f'{title} ({it["ip"]})'), 'url': main['url'],
                                          'sub': sub['url'] if sub else '', 'user': user, 'password': pw}, None)

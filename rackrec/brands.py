@@ -112,3 +112,16 @@ def templates():
             out.append({'name': n, 'path': v[0][1].format(ch=1)})
     out.append({'name': 'Другая (частые варианты)', 'path': '/stream1'})
     return out
+
+
+def clean(manufacturer):
+    """the maker's own ONVIF name -> our short name ('Tiandy Tech' -> 'Tiandy'). It beats a guess from ports and web pages:
+    Tiandy cameras answer the Hikvision way (ISAPI, port 8000), so the fingerprint calls them Hikvision."""
+    m = (manufacturer or '').strip()
+    if not m:
+        return ''
+    low = m.lower()
+    for n, f, rx, oui in _RX:
+        if rx.search(low):
+            return n
+    return re.sub(r'\s+(tech(nolog(y|ies))?|co\.?,?\s*ltd\.?|inc\.?|corp\.?)$', '', m, flags=re.I).strip()[:30]

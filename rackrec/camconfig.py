@@ -64,7 +64,7 @@ def get(ip,user,pw):
         for node,options in configs:
             codec=_text(node,'Encoding').lower()
             opt=copy.deepcopy(options.get(codec,dict(resolutions=[],fps=[None,None],bitrate=[None,None])))
-            opt.pop('gop',None);opt['codecs']=list(options)
+            opt.pop('gop',None);opt['codecs']=list(options);opt['all']=copy.deepcopy(options)
             result.append(dict(token=node.get('token'),name=_text(node,'Name'),codec=codec,
                                width=int(_num(node,'Width')),height=int(_num(node,'Height')),
                                fps=_num(node,'FrameRateLimit'),bitrate=_num(node,'BitrateLimit'),

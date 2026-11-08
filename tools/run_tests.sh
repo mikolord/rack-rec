@@ -1,9 +1,9 @@
 #!/bin/sh
 # every test, inside the Docker image (where ffmpeg exists). Exit code 0 = all passed.
 set -e
-# snapgrab: temporarily out (fails inside the image) — task T34; put it back when fixed
+# snapgrab: temporarily out (fails inside the image) ??? task T34; put it back when fixed
 cd "$(dirname "$0")/.."
-for t in smoke ext users_api discover creds recorder archive events motion notify users ptz storage schedule onvif_events thumbs health locks camtime camconfig camadmin timelapse report backup discover_extra channels smartsearch activate problems racklive share fsck quota; do
+for t in smoke ext users_api discover creds recorder archive events motion notify users ptz storage schedule onvif_events thumbs health locks camtime camconfig video camadmin timelapse report backup discover_extra channels smartsearch activate problems racklive share fsck quota; do
   f=tools/${t}_test.py; [ "$t" = smoke ] && f=tools/smoke.py; [ "$t" = users_api ] && f=tools/users_api_test.py
   echo "== $t"
   python "$f"
