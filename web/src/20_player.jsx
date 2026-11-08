@@ -48,6 +48,7 @@ function Viewer({ cam, onClose, onSettings }) {
       <div className="vbar">
         <b>{cam.name}</b>
         {st.phase === 'playing' && <span className="live-chip">LIVE</span>}
+        <SnapTools cam={cam} />
         <button className="icon-btn" onClick={full} aria-label="На весь экран"><Icon n="full" /></button>
         {onSettings && <button className="icon-btn" onClick={onSettings} aria-label="Настройки камеры"><Icon n="gear" /></button>}
         <button className="icon-btn" onClick={onClose} aria-label="Закрыть"><Icon n="close" /></button>
