@@ -193,11 +193,88 @@ function ArchiveSettings({ s }) {
   );
 }
 
+function NetworkSettings({ s }) {
+  const st = s.settings || {};
+  const [nets, setNets] = useState((st.searchNets || []).join(', '));
+  const save = async () => {
+    const r = await api('PUT', 'settings', { searchNets: nets.split(/[,\s]+/).filter(Boolean) }).catch(e => ({ ok: false, error: e.message }));
+    r.ok ? toast('Сохранено') : toast(r.error, true);
+  };
+  return (
+    <section className="panel">
+      <h3 className="sec">Сеть</h3>
+      <div className="kv"><span>Адрес регистратора</span><b>{location.host}</b></div>
+      <Field label="Дополнительные сети для поиска камер" hint="Свои сети регистратор ищет сам. Сюда впиши другие, например камеры в отдельной VLAN: 192.168.7.0/24, через запятую.">
+        <input value={nets} onChange={e => setNets(e.target.value)} placeholder="192.168.7.0/24" autoCapitalize="off" />
+      </Field>
+      <div className="actions"><button className="btn sm primary" onClick={save}>Сохранить</button></div>
+    </section>
+  );
+}
+
+function SharePanel({ s }) {
+  const [list, setList] = useState(null);
+  const load = () => api('GET', 'shares').then(r => setList(r.shares)).catch(() => setList([]));
+  useEffect(() => { load(); }, []);
+  const name = id => ((s.cameras || []).find(c => c.id === id) || {}).name || id;
+  const copy = async u => {
+    const url = location.origin + u;
+    try { await navigator.clipboard.writeText(url); toast('Ссылка скопирована'); } catch (e) { prompt('Ссылка', url); }
+  };
+  const revoke = async id => { await api('DELETE', 'shares/' + id).catch(e => toast(e.message, true)); load(); };
+  const left = t => { const h = Math.round((t - Date.now() / 1000) / 3600); return h < 1 ? 'меньше часа' : h < 48 ? h + ' ч' : Math.round(h / 24) + ' дн'; };
+  return (
+    <section className="panel">
+      <h3 className="sec">Ссылки на отрезки <span>{list ? list.length : ''}</span></h3>
+      <div className="hint-line" style={{ paddingTop: 0 }}>Ссылку на кусок записи делают в «Архиве» (кнопка «Ссылка»). Открыть её можно без входа, пока она не истекла или не отозвана.</div>
+      {list && !list.length && <div className="hint-line">Активных ссылок нет.</div>}
+      {list && list.map(r => (
+        <div key={r.id} className="kv">
+          <span><b style={{ color: 'var(--text)' }}>{name(r.cam)}</b>{r.note ? ' · ' + r.note : ''} · осталось {left(r.expires)}</span>
+          <span className="row" style={{ flex: 'none', gap: 6 }}>
+            <button className="btn sm" onClick={() => copy(r.url)}>Копировать</button>
+            <button className="btn sm danger" onClick={() => revoke(r.id)}>Отозвать</button>
+          </span>
+        </div>))}
+    </section>
+  );
+}
+
+function UpdatePanel({ s }) {
+  return (
+    <section className="panel">
+      <h3 className="sec">Обновление</h3>
+      <div className="kv"><span>Установленная версия</span><b>{s.version}</b></div>
+      <div className="hint-line">Пока регистратор обновляется выкладкой с компьютера владельца (записи и настройки не затрагиваются, кроме перезапуска на несколько секунд). Обновление прямо из этого окна появится позже.</div>
+    </section>
+  );
+}
+
+function AiSettings() {
+  const rows = [['Люди', 'person'], ['Собаки и кошки', 'pet'], ['Машины', 'car']];
+  return (
+    <section className="panel">
+      <h3 className="sec">AI-функции</h3>
+      <div className="hint-line" style={{ paddingTop: 0 }}>Распознавание людей, собак и машин на записи, чтобы в событиях и уведомлениях было «человек у калитки», а не просто «движение». Пока в разработке.</div>
+      {rows.map(([l, k]) => <label key={k} className="check" style={{ opacity: 0.5 }}><input type="checkbox" disabled /> {l}</label>)}
+    </section>
+  );
+}
+
+const SET_SECS = [
+  ['net', 'Сеть', true], ['disk', 'Диск и запись', true], ['notify', 'Уведомления', true], ['privacy', 'Конфиденциальность', false],
+  ['share', 'Общий доступ', true], ['update', 'Обновление', true], ['ai', 'AI-функции', true], ['about', 'О программе', false],
+];
+
 function SettingsTab({ s, mode, setMode, onLogout, admin }) {
   const [old, setOld] = useState('');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false);
+  const secs = SET_SECS.filter(x => admin || !x[2]);
+  const [sec0, setSec] = useState(lsGet('rr_set_sec', 'about'));
+  const sec = secs.some(x => x[0] === sec0) ? sec0 : secs[0][0];
+  const pick = k => { setSec(k); lsSet('rr_set_sec', k); };
   const change = async () => {
     if (pw !== pw2) { toast('Пароли не совпадают', true); return; }
     setBusy(true);
@@ -209,37 +286,43 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
   return (
     <div className="settings">
       <div className="page-head"><h2>Настройки</h2></div>
-      <section className="panel">
-        <h3 className="sec">Оформление</h3>
-        <div className="seg">{[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, l]) =>
-          <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
-      </section>
-      {admin && <>
-        <SystemPanel s={s} />
-        <UsersPanel s={s} />
-        <ExtList list={EXT.settings} s={s} />
-        <TelegramSettings s={s} />
-        <ArchiveSettings s={s} />
-        <SavedCreds />
+      <div className="chips">{secs.map(([k, l]) => <button key={k} className={'chip' + (sec === k ? ' on' : '')} onClick={() => pick(k)}>{l}</button>)}</div>
+      {sec === 'net' && <><NetworkSettings s={s} /><ExtList list={EXT.settings} section="net" s={s} /></>}
+      {sec === 'disk' && <><ArchiveSettings s={s} /><SystemPanel s={s} /><ExtList list={EXT.settings} section="disk" s={s} /></>}
+      {sec === 'notify' && <><TelegramSettings s={s} /><ExtList list={EXT.settings} section="notify" s={s} /></>}
+      {sec === 'privacy' && <>
+        {admin && <><UsersPanel s={s} /><SavedCreds /></>}
+        <section className="panel">
+          <h3 className="sec">Мой пароль{s.user ? ' · ' + s.user.name : ''}</h3>
+          <Field label="Текущий пароль"><input type="password" value={old} onChange={e => setOld(e.target.value)} autoComplete="current-password" /></Field>
+          <div className="row">
+            <Field label="Новый пароль" hint="Не короче 8 знаков"><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" /></Field>
+            <Field label="Ещё раз"><input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" /></Field>
+          </div>
+          <div className="actions"><button className="btn primary" disabled={busy || !old || !pw} onClick={change}>Сменить пароль</button></div>
+        </section>
+        {admin && <ExtList list={EXT.settings} section="privacy" s={s} />}
       </>}
-      <section className="panel">
-        <h3 className="sec">Мой пароль{s.user ? ' · ' + s.user.name : ''}</h3>
-        <Field label="Текущий пароль"><input type="password" value={old} onChange={e => setOld(e.target.value)} autoComplete="current-password" /></Field>
-        <div className="row">
-          <Field label="Новый пароль" hint="Не короче 8 знаков"><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" /></Field>
-          <Field label="Ещё раз"><input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" /></Field>
-        </div>
-        <div className="actions"><button className="btn primary" disabled={busy || !old || !pw} onClick={change}>Сменить пароль</button></div>
-      </section>
-      <section className="panel">
-        <h3 className="sec">О регистраторе</h3>
-        <div className="kv"><span>Версия</span><b>{s.version}</b></div>
-        <div className="kv"><span>ffmpeg</span><b>{s.ffmpeg && s.ffmpeg.ok ? s.ffmpeg.version : 'не найден'}</b></div>
-        {s.disk && <div className="kv"><span>Диск для записей</span><b>свободно {fmtBytes(s.disk.free)} из {fmtBytes(s.disk.total)}</b></div>}
-        <div className="kv"><span>Работает</span><b>{up < 3600 ? Math.round(up / 60) + ' мин' : up < 86400 ? Math.round(up / 3600) + ' ч' : Math.round(up / 86400) + ' дн'}</b></div>
-        <div className="kv"><span>Камер</span><b>{(s.cameras || []).length}</b></div>
-      </section>
-      <div className="actions" style={{ justifyContent: 'flex-start' }}><button className="btn danger" onClick={onLogout}><Icon n="logout" /> Выйти</button></div>
+      {sec === 'share' && <><SharePanel s={s} /><ExtList list={EXT.settings} section="share" s={s} /></>}
+      {sec === 'update' && <><UpdatePanel s={s} /><ExtList list={EXT.settings} section="update" s={s} /></>}
+      {sec === 'ai' && <><AiSettings /><ExtList list={EXT.settings} section="ai" s={s} /></>}
+      {sec === 'about' && <>
+        <section className="panel">
+          <h3 className="sec">Оформление</h3>
+          <div className="seg">{[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, l]) =>
+            <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
+        </section>
+        <section className="panel">
+          <h3 className="sec">О регистраторе</h3>
+          <div className="kv"><span>Версия</span><b>{s.version}</b></div>
+          <div className="kv"><span>ffmpeg</span><b>{s.ffmpeg && s.ffmpeg.ok ? s.ffmpeg.version : 'не найден'}</b></div>
+          {s.disk && <div className="kv"><span>Диск для записей</span><b>свободно {fmtBytes(s.disk.free)} из {fmtBytes(s.disk.total)}</b></div>}
+          <div className="kv"><span>Работает</span><b>{up < 3600 ? Math.round(up / 60) + ' мин' : up < 86400 ? Math.round(up / 3600) + ' ч' : Math.round(up / 86400) + ' дн'}</b></div>
+          <div className="kv"><span>Камер</span><b>{(s.cameras || []).length}</b></div>
+        </section>
+        {admin && <ExtList list={EXT.settings} section="about" s={s} />}
+        <div className="actions" style={{ justifyContent: 'flex-start' }}><button className="btn danger" onClick={onLogout}><Icon n="logout" /> Выйти</button></div>
+      </>}
     </div>
   );
 }

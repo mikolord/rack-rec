@@ -90,8 +90,10 @@ class ExtGuard extends React.Component {
   componentDidCatch(err) { console.error('extension failed', err); }
   render() { return this.state.err ? <div className="note bad">Эта часть сломалась: {String(this.state.err.message || this.state.err).slice(0, 120)}</div> : this.props.children; }
 }
-function ExtList({ list, ...props }) {
-  return <>{list.map((C, i) => <ExtGuard key={i}><C {...props} /></ExtGuard>)}</>;
+function ExtList({ list, section, ...props }) {
+  // an EXT.settings panel may say where it lives: MyPanel.section = 'net'|'disk'|'privacy'|'share'|'notify'|'update'|'ai'|'about' (default 'about')
+  const shown = section ? list.filter(C => (C.section || 'about') === section) : list;
+  return <>{shown.map((C, i) => <ExtGuard key={i}><C {...props} /></ExtGuard>)}</>;
 }
 // extension styles: extCss('timelapse', '.tl-x { … }') — added once, so 85_*.jsx files never need to touch styles.css
 function extCss(id, css) { if (document.getElementById('x-css-' + id)) return; const el = document.createElement('style'); el.id = 'x-css-' + id; el.textContent = css; document.head.appendChild(el); }
