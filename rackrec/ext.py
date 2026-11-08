@@ -14,6 +14,7 @@ import importlib, pkgutil, re, traceback
 
 ROUTES = []          # (method, compiled regex, function, public, role)
 STARTS = []
+STOPS = []
 LOADED, FAILED = [], {}
 
 
@@ -31,6 +32,20 @@ def route(method, pattern, public=False, role='admin'):
 def on_start(fn):
     STARTS.append(fn)
     return fn
+
+
+def on_stop(fn):
+    """called once on a clean shutdown (SIGTERM / Ctrl+C), before the NVR stops"""
+    STOPS.append(fn)
+    return fn
+
+
+def stop():
+    for fn in STOPS:
+        try:
+            fn()
+        except Exception:
+            traceback.print_exc()
 
 
 def load(app):

@@ -6,7 +6,7 @@ from datetime import datetime
 
 from . import events, motion, notify, onvif_events, schedule
 
-DEFAULT_NOTIFY = {'motion': True, 'offline': True, 'quiet': []}
+DEFAULT_NOTIFY = {'motion': True, 'offline': True, 'system': True, 'quiet': []}
 OFFLINE_AFTER = 2            # failed checks in a row (45 s apart) before «camera is offline»: one lost knock is not news
 
 

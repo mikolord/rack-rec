@@ -115,18 +115,20 @@ class Notifier:
             settings = copy.deepcopy(self.get_settings())
             telegram, notify = settings.get('telegram', {}), settings.get('notify', {})
             kind = ev.get('kind')
-            if kind not in ('motion', 'offline') or not notify.get(kind) or not telegram.get('enabled'):
+            if kind not in ('motion', 'offline', 'system') or not notify.get(kind, kind == 'system') or not telegram.get('enabled'):
                 return
             if not telegram.get('token') or not telegram.get('chats'):
                 return
             now = datetime.now()
             if self._quiet(notify.get('quiet'), now.hour + now.minute/60):
                 return
-            key = (str(ev.get('cam', '')), kind)
-            label = 'Движение' if kind == 'motion' else 'Камера недоступна'
+            key = (str(ev.get('cam', '')), kind if kind != 'system' else 'system:' + str(ev.get('text', ''))[:60])
+            label = {'motion': 'Движение', 'offline': 'Камера недоступна', 'system': 'Регистратор'}[kind]
             text = label + (': ' + str(cam_name) if cam_name else '')
-            if ev.get('text'):
+            if ev.get('text') and kind != 'system':
                 text += '\n' + str(ev['text'])
+            elif kind == 'system':
+                text = '⚠️ ' + str(ev.get('text', ''))
             with self._lock:
                 moment = time.monotonic()
                 if self._closed.is_set() or moment - self._last.get(key, float('-inf')) < 60:
