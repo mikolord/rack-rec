@@ -94,7 +94,8 @@ function App() {
   const cams = s.cameras || [];
   const shown = cams.filter(c => c.enabled);
   const online = shown.filter(c => c.online).length;
-  const viewCam = viewing && cams.find(c => c.id === viewing);
+  const viewCam = viewing && cams.find(c => c.id === viewing.id);
+  const openCam = (id, mode) => setViewing({ id, mode: mode || 'live' });
   const editCam = editing && cams.find(c => c.id === editing);
   const logout = async () => { await api('POST', 'logout').catch(() => {}); load(); };
 
@@ -112,8 +113,6 @@ function App() {
         <button className="icon-btn" onClick={toggleTheme} aria-label="Тема"><Icon n={theme === 'dark' ? 'sun' : 'moon'} /></button>
       </header>
       <main>
-        {tab === 'live' && <div className="page-head"><h2>Просмотр</h2><span className="ph-sub">{cams.length ? `${online} из ${shown.length} в сети` : ''}</span></div>}
-        {tab === 'live' && <Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} />}
         {tab === 'live' && (shown.length === 0
           ? <div className="empty">
               <div className="lens"><i /></div>
@@ -121,17 +120,17 @@ function App() {
               <p>{cams.length ? 'Включи их во вкладке «Камеры».' : 'Rack Rec уже ищет камеры в сети. Открой вкладку «Камеры», чтобы подключить найденные.'}</p>
               <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
             </div>
-          : <LiveView cams={shown} onOpen={setViewing} />)}
+          : <LiveView cams={shown} onOpen={openCam} arm={(s.settings || {}).arm || 'off'} reload={load} sub={`${online} из ${shown.length} в сети`}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
         {tab === 'archive' && <ArchiveTab s={s} onEdit={admin ? setEditing : null} seek={seek} admin={admin} />}
         {tab === 'events' && <EventsTab s={s} onArchive={(cid, t) => { setSeek({ cid, t, n: Date.now() }); setTab('archive'); }} />}
-        {tab === 'cameras' && admin && <CamerasTab s={s} reload={load} onView={setViewing} onEdit={setEditing} onAdd={() => setAdding(true)} />}
+        {tab === 'cameras' && admin && <CamerasTab s={s} reload={load} onView={openCam} onEdit={setEditing} onAdd={() => setAdding(true)} />}
         {admin && EXT.tabs.filter(t => t.id === tab).map(t => <ExtGuard key={t.id}><t.Comp s={s} reload={load} /></ExtGuard>)}
         {tab === 'settings' && <SettingsTab s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} />}
       </main>
       <AuDock tabs={tabs} tab={tab} setTab={setTab} />
       {adding && <CameraForm onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
       {editCam && <CameraForm cam={editCam} onClose={() => setEditing(null)} onSaved={c => { setEditing(null); if (!c) setViewing(null); load(); }} />}
-      {viewCam && <Viewer cam={viewCam} onClose={() => { api('POST', 'cameras/' + viewCam.id + '/live/stop').catch(() => {}); setViewing(null); }} onSettings={admin ? () => setEditing(viewCam.id) : null} />}
+      {viewCam && <Viewer key={viewCam.id} cam={viewCam} start={viewing.mode} admin={admin} onClose={() => { api('POST', 'cameras/' + viewCam.id + '/live/stop').catch(() => {}); setViewing(null); }} onSettings={admin ? () => setEditing(viewCam.id) : null} />}
       <Toasts />
     </>
   );

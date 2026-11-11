@@ -108,6 +108,32 @@ function Select({ value, options, onChange, placeholder, title, className, disab
   </>;
 }
 
+// A camera picture with a placeholder (the picture may be missing: camera offline, no ffmpeg)
+function CamThumb({ id }) {
+  const [bad, setBad] = useState(false);
+  return <span className="cthumb"><Icon n="camera" />{!bad && <img src={`/api/cameras/${id}/snapshot.jpg`} alt="" loading="lazy" onError={() => setBad(true)} />}</span>;
+}
+
+// A «⋯» (or any icon) button with a menu of actions: items [{icon, label, sub, onClick, disabled, danger, on}] or {sep:true} / {header}.
+function MenuButton({ items, title, icon = 'more', className, label, ariaLabel }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef(null);
+  return <>
+    <button type="button" ref={btn} className={className || 'icon-btn'} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-label={ariaLabel || title || 'Ещё'} title={title}>
+      <Icon n={icon} />{label && <span>{label}</span>}
+    </button>
+    {open && <Pop anchor={btn} onClose={() => setOpen(false)} title={title}>
+      <div className="pop-list" role="menu">{items.filter(Boolean).map((it, i) => it.sep ? <div key={i} className="pop-sep" /> : it.header ? <div key={i} className="pop-head">{it.header}</div> :
+        <button key={i} type="button" role="menuitem" disabled={it.disabled} className={'pop-item' + (it.danger ? ' danger' : '') + (it.on ? ' sel-on' : '')}
+          onClick={() => { if (!it.keep) setOpen(false); it.onClick && it.onClick(); }}>
+          <span className="pop-mark">{it.on && <Check />}</span>
+          {it.icon && <Icon n={it.icon} />}
+          <span className="pop-txt">{it.label}{it.sub && <small>{it.sub}</small>}</span>
+        </button>)}</div>
+    </Pop>}
+  </>;
+}
+
 // Several cameras at once: value null = all (also future ones), or a list of ids. The menu stays open while ticking.
 function CamsPicker({ cams, value, onChange, allLabel, title }) {
   const [open, setOpen] = useState(false);

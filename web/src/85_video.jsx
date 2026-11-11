@@ -88,4 +88,5 @@ function VideoSettings({ cam }) {
     </Field>
   );
 }
+VideoSettings.section = 'video';
 EXT.camera.push(VideoSettings);

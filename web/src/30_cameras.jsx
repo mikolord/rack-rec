@@ -41,7 +41,7 @@ function Tile({ cam, onOpen }) {
 // Add / edit a camera. Editing: leave the password blank to keep the saved one.
 function CameraForm({ cam, onClose, onSaved }) {
   const edit = !!cam;
-  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true, record: cam ? cam.record || 'off' : 'off', schedule: cam ? cam.schedule : null, motion: cam && cam.motion ? cam.motion : { source: 'off', sens: 5 } });
+  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true, record: cam ? cam.record || 'off' : 'off', schedule: cam ? cam.schedule : null, motion: cam && cam.motion ? cam.motion : { source: 'off', sens: 5 }, guard: cam ? cam.guard || 'off' : 'off', zones: cam ? cam.zones || [] : [], light: cam ? cam.light || null : null });
   const [busy, setBusy] = useState('');
   const [res, setRes] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -69,54 +69,84 @@ function CameraForm({ cam, onClose, onSaved }) {
     catch (e) { toast(e.message, true); setBusy(''); }
   };
 
+  const conn = f.url !== 'demo://test' && <>
+    <Field label="Адрес потока" hint="Например rtsp://192.168.1.50:554/stream1. Путь потока у каждой марки свой, он есть в инструкции камеры.">
+      <input value={f.url} onChange={set('url')} placeholder="rtsp://192.168.1.50:554/stream1" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck="false" />
+    </Field>
+    <Field label="Лёгкий поток для превью (необязательно)" hint="Дополнительный поток с маленьким разрешением: из него плитки, лента и детектор движения.">
+      <input value={f.sub} onChange={set('sub')} placeholder="rtsp://192.168.1.50:554/stream2" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck="false" />
+    </Field>
+    <div className="row">
+      <Field label="Логин"><input value={f.user} onChange={set('user')} autoCapitalize="off" autoCorrect="off" autoComplete="off" /></Field>
+      <Field label="Пароль"><input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder={edit && cam.hasPassword ? 'не менять' : ''} /></Field>
+    </div>
+    <Field group label="Транспорт" hint="TCP надёжнее. UDP — только если камера с TCP не дружит.">
+      <div className="seg">{[['tcp', 'TCP'], ['udp', 'UDP']].map(([k, l]) =>
+        <button key={k} type="button" className={f.transport === k ? 'on' : ''} onClick={() => { setF({ ...f, transport: k }); setRes(null); }}>{l}</button>)}</div>
+    </Field>
+    <div className="actions" style={{ justifyContent: 'flex-start', marginTop: 0 }}><button type="button" className="btn sm" disabled={!!busy || !f.url} onClick={check}>{busy === 'check' ? 'Проверяю…' : 'Проверить связь'}</button></div>
+  </>;
+  const recHint = f.record === 'continuous' ? 'Пишет без перерыва кусками по 5 минут, без перекодирования. Старое удаляется само по сроку хранения.' : f.record === 'motion' ? 'В архиве остаются только куски с движением (с запасом до и после).' : f.record === 'schedule' ? 'Режим меняется сам по дням и времени.' : 'Камеру можно смотреть вживую, но в архив она не пишется.';
+  const detHint = f.motion.source === 'camera' ? 'Движение сообщает сама камера (ONVIF): почти не нагружает регистратор. Зоны охраны тогда задаются в камере.' : f.motion.source === 'video' ? 'Rack Rec смотрит лёгкий поток камеры и ищет изменения.' : f.record === 'motion' || f.guard !== 'off' ? 'Для записи по движению и охраны включится детектор Rack Rec.' : 'События движения не записываются.';
   return (
-    <Sheet title={edit ? 'Камера' : 'Добавить камеру'} onClose={onClose}>
+    <Sheet title={edit ? cam.name : 'Добавить камеру'} onClose={onClose}>
       {!edit && <div className="seg wide" style={{ marginBottom: 14 }}>{[['onvif', 'ONVIF'], ['rtsp', 'RTSP-ссылка'], ['demo', 'Демо']].map(([k, l]) =>
         <button key={k} className={mode === k ? 'on' : ''} onClick={() => { setMode(k); setRes(null); setF({ ...f, url: k === 'demo' ? 'demo://test' : (f.url === 'demo://test' ? '' : f.url), name: k === 'demo' ? (f.name || 'Демо') : f.name }); }}>{l}</button>)}</div>}
       {!edit && mode === 'onvif' ? <ConnectBody manual onAdded={() => onSaved(null)} /> : <>
-      {!edit && f.url !== 'demo://test' && <Field group label="Шаблон адреса по марке" hint="Подставит типичный путь потока. Адрес камеры впиши вместо IP-КАМЕРЫ.">
-        <Select value="" placeholder="Выбрать марку" title="Марка камеры" onChange={t => {
-          if (!t) return;
-          const m = f.url.match(/^(?:rtsp:\/\/)?(?:[^@/]*@)?([^/:]+)(?::(\d+))?/);
-          const host = m && m[1] ? m[1] : 'IP-КАМЕРЫ';
-          setF({ ...f, url: 'rtsp://' + host + ':' + (m && m[2] ? m[2] : '554') + t }); setRes(null);
-        }} options={(window.RR_TEMPLATES || []).map(t => ({ value: t.path, label: t.name, sub: t.path }))} />
-      </Field>}
-      <Field label="Название"><input value={f.name} onChange={set('name')} placeholder="Двор" autoFocus={!edit} /></Field>
-      {f.url !== 'demo://test' && <Field label="Адрес потока" hint="Например rtsp://192.168.1.50:554/stream1. Путь потока у каждой марки свой, он есть в инструкции камеры.">
-        <input value={f.url} onChange={set('url')} placeholder="rtsp://192.168.1.50:554/stream1" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck="false" />
-      </Field>}
-      {f.url !== 'demo://test' && <>
-        <Field label="Лёгкий поток для превью (необязательно)" hint="Дополнительный поток камеры с маленьким разрешением: плитки будут обновляться из него.">
-          <input value={f.sub} onChange={set('sub')} placeholder="rtsp://192.168.1.50:554/stream2" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck="false" />
-        </Field>
-        <div className="row">
-          <Field label="Логин"><input value={f.user} onChange={set('user')} autoCapitalize="off" autoCorrect="off" autoComplete="off" /></Field>
-          <Field label="Пароль"><input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder={edit && cam.hasPassword ? 'не менять' : ''} /></Field>
+      {edit ? <div className="cf-hero">
+        <img src={`/api/cameras/${cam.id}/snapshot.jpg`} alt="" onError={e => { e.currentTarget.style.visibility = 'hidden'; }} />
+        <div className="cf-hero-r">
+          <Field label="Название"><input value={f.name} onChange={set('name')} /></Field>
+          <label className="check"><input type="checkbox" checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} /> Камера включена</label>
         </div>
-        <Field group label="Транспорт" hint="TCP надёжнее. UDP — только если камера с TCP не дружит.">
-          <div className="seg">{[['tcp', 'TCP'], ['udp', 'UDP']].map(([k, l]) =>
-            <button key={k} type="button" className={f.transport === k ? 'on' : ''} onClick={() => { setF({ ...f, transport: k }); setRes(null); }}>{l}</button>)}</div>
-        </Field>
+      </div> : <>
+        {f.url !== 'demo://test' && <Field group label="Шаблон адреса по марке" hint="Подставит типичный путь потока. Адрес камеры впиши вместо IP-КАМЕРЫ.">
+          <Select value="" placeholder="Выбрать марку" title="Марка камеры" onChange={t => {
+            if (!t) return;
+            const m = f.url.match(/^(?:rtsp:\/\/)?(?:[^@/]*@)?([^/:]+)(?::(\d+))?/);
+            const host = m && m[1] ? m[1] : 'IP-КАМЕРЫ';
+            setF({ ...f, url: 'rtsp://' + host + ':' + (m && m[2] ? m[2] : '554') + t }); setRes(null);
+          }} options={(window.RR_TEMPLATES || []).map(t => ({ value: t.path, label: t.name, sub: t.path }))} />
+        </Field>}
+        <Field label="Название"><input value={f.name} onChange={set('name')} placeholder="Двор" autoFocus /></Field>
+        {conn}
       </>}
-      <Field group label="Запись в архив" hint={f.record === 'continuous' ? 'Пишет без перерыва кусками по 5 минут, без перекодирования. Старое удаляется само по сроку хранения (Настройки).' : f.record === 'motion' ? 'В архиве остаются только куски с движением (с запасом до и после), тихие удаляются через несколько минут.' : 'Камеру можно смотреть вживую, но в архив она не пишется.'}>
-        <div className="seg wide">{[['off', 'Выкл'], ['continuous', 'Постоянно'], ['motion', 'Движение'], ['schedule', 'Расписание']].map(([k, l]) =>
-          <button key={k} type="button" className={f.record === k ? 'on' : ''} onClick={() => setF({ ...f, record: k, schedule: f.schedule || { default: 'motion', rules: [{ days: [0, 1, 2, 3, 4], from: '08:00', to: '20:00', mode: 'continuous' }] } })}>{l}</button>)}</div>
-      </Field>
-      {f.record === 'schedule' && <ScheduleEditor v={f.schedule} onChange={v => setF({ ...f, schedule: v })} />}
-      <Field group label="Детектор движения" hint={f.motion.source === 'camera' ? 'Движение сообщает сама камера (ONVIF): почти не нагружает сервер. Не все камеры это умеют.' : f.motion.source === 'video' ? 'Rack Rec смотрит лёгкий поток камеры и ищет изменения.' + (f.record === 'motion' ? '' : '') : f.record === 'motion' ? 'Для записи по движению включится детектор Rack Rec.' : 'События движения не записываются.'}>
-        <div className="seg wide">{[['off', 'Выключен'], ['video', 'Rack Rec'], ['camera', 'Камеры']].map(([k, l]) =>
-          <button key={k} type="button" className={f.motion.source === k ? 'on' : ''} onClick={() => setF({ ...f, motion: { ...f.motion, source: k } })}>{l}</button>)}</div>
-      </Field>
-      {f.motion.source === 'video' && <Field label={`Чувствительность: ${f.motion.sens}`} hint="Больше — замечает мелочи (и ветки на ветру), меньше — только крупное.">
-        <input type="range" min="1" max="10" value={f.motion.sens} onChange={e => setF({ ...f, motion: { ...f.motion, sens: +e.target.value } })} />
-      </Field>}
-      {edit && f.motion.source === 'video' && <Field group label={`Маска движения${(f.motion.mask || []).length ? ': ' + f.motion.mask.length : ''}`}>
-        <MaskEditor camId={cam.id} mask={f.motion.mask || []} onChange={m => setF({ ...f, motion: { ...f.motion, mask: m } })} />
-      </Field>}
-      {edit && <ExtList list={EXT.camera} cam={cam} />}
       {edit && cam.rec && cam.rec.state === 'error' && <div className="note bad">Запись: {cam.rec.error}{cam.rec.restarts ? ` (перезапусков: ${cam.rec.restarts})` : ''}</div>}
-      {edit && <label className="check"><input type="checkbox" checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} /> Камера включена</label>}
+
+      <CfGroup title="Запись" icon="film" color="#ff3b30" open>
+        <Field group label="Запись в архив" hint={recHint}>
+          <div className="seg wide">{[['off', 'Выкл'], ['continuous', 'Всегда'], ['motion', 'Движение'], ['schedule', 'Расписание']].map(([k, l]) =>
+            <button key={k} type="button" className={f.record === k ? 'on' : ''} onClick={() => setF({ ...f, record: k, schedule: f.schedule || { default: 'motion', rules: [{ days: [0, 1, 2, 3, 4], from: '08:00', to: '20:00', mode: 'continuous' }] } })}>{l}</button>)}</div>
+        </Field>
+        {f.record === 'schedule' && <ScheduleEditor v={f.schedule} onChange={v => setF({ ...f, schedule: v })} />}
+      </CfGroup>
+
+      <CfGroup title="Охрана и движение" icon="shield" color="#34c759" open>
+        <Field group label="Охранять камеру" hint="Режим охраны («Дома» / «Ушёл») включается кнопкой на вкладке «Просмотр». Тревога приходит в Telegram даже в тихие часы.">
+          <Select title="Охранять камеру" value={f.guard} onChange={v => setF({ ...f, guard: v })} options={GUARD_ROLE} />
+        </Field>
+        <Field group label="Детектор движения" hint={detHint}>
+          <div className="seg wide">{[['off', 'Выключен'], ['video', 'Rack Rec'], ['camera', 'Камеры']].map(([k, l]) =>
+            <button key={k} type="button" className={f.motion.source === k ? 'on' : ''} onClick={() => setF({ ...f, motion: { ...f.motion, source: k } })}>{l}</button>)}</div>
+        </Field>
+        {f.motion.source !== 'camera' && (f.motion.source === 'video' || f.guard !== 'off' || f.record === 'motion') && <>
+          {f.motion.source === 'video' && <Field label={`Чувствительность: ${f.motion.sens}`} hint="Больше — замечает мелочи (и ветки на ветру), меньше — только крупное.">
+            <input type="range" min="1" max="10" value={f.motion.sens} onChange={e => setF({ ...f, motion: { ...f.motion, sens: +e.target.value } })} />
+          </Field>}
+          {edit && <Field group label={'Зоны охраны' + (f.zones.length ? ' · ' + f.zones.length : '')} hint="Движение считается только внутри зон: например калитка и дорожка, но не улица за забором.">
+            <ZoneEditor camId={cam.id} zones={f.zones} onChange={z => setF({ ...f, zones: z })} />
+          </Field>}
+          {edit && f.motion.source === 'video' && <Field group label={`Не замечать здесь${(f.motion.mask || []).length ? ' · ' + f.motion.mask.length : ''}`}>
+            <MaskEditor camId={cam.id} mask={f.motion.mask || []} onChange={m => setF({ ...f, motion: { ...f.motion, mask: m } })} />
+          </Field>}
+        </>}
+      </CfGroup>
+
+      {edit && <CfGroup title="Свет и ночь" icon="bulb" color="#ff9f0a"><LightSection cam={cam} f={f} setF={setF} /></CfGroup>}
+      {edit && <CfGroup title="Видео" icon="camera" color="#5856d6"><ExtList list={EXT.camera} section="video" cam={cam} /></CfGroup>}
+      {edit && <CfGroup title="Подключение" icon="net" color="#007aff">{conn}</CfGroup>}
+      {edit && <CfGroup title="О камере" icon="info" color="#8e8e93"><ExtList list={EXT.camera} section="about" cam={cam} /></CfGroup>}
+
       {res && res.ok && <div className="note good">Камера отвечает: {res.codec ? res.codec.toUpperCase() : '?'}, {res.width}×{res.height}{res.fps ? ', ' + res.fps + ' к/с' : ''}{res.audio ? ', есть звук' : ''}.{res.codec && res.codec !== 'h264' ? ' Для просмотра в браузере поток будет перекодироваться (нагрузка на процессор).' : ''}</div>}
       {res && res.ok === false && <div className="note bad">{res.error}</div>}
       <div className="actions">
@@ -124,7 +154,6 @@ function CameraForm({ cam, onClose, onSaved }) {
           ? <button className="btn danger" disabled={!!busy} onClick={del}>Точно удалить</button>
           : <button className="btn danger" onClick={() => setConfirmDel(true)}>Удалить</button>)}
         <span style={{ flex: 1 }} />
-        <button className="btn" disabled={!!busy || !f.url} onClick={check}>{busy === 'check' ? 'Проверяю…' : 'Проверить'}</button>
         {res && res.canForce
           ? <button className="btn primary" disabled={!!busy} onClick={() => save(true)}>Добавить всё равно</button>
           : <button className="btn primary" disabled={!!busy || !f.name || !f.url} onClick={() => save(false)}>{busy === 'save' ? 'Сохраняю…' : edit ? 'Сохранить' : 'Добавить'}</button>}
@@ -134,6 +163,16 @@ function CameraForm({ cam, onClose, onSaved }) {
   );
 }
 
+// a group of the camera settings, like a section of iPhone Settings; closed ones open on tap
+function CfGroup({ title, icon, color, open: start, children }) {
+  const [open, setOpen] = useState(!!start);
+  return <section className={'cf-group' + (open ? ' open' : '')}>
+    <button type="button" className="cf-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <SetTile icon={icon} color={color} /><span>{title}</span><Icon n="chev" />
+    </button>
+    {open && <div className="cf-body">{children}</div>}
+  </section>;
+}
 // Draw rectangles on a snapshot where motion must not count (trees, a road, a flag) — Frigate / Dahua «motion mask».
 function MaskEditor({ camId, mask, onChange }) {
   const box = useRef(null);

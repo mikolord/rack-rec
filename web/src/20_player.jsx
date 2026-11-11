@@ -2,6 +2,7 @@
 // hls.js first (Chrome claims native HLS but chokes on it); native HLS is for iPhone Safari.
 function useHls(video, camId, quality, tick, setSt) {
   useEffect(() => {
+    if (!camId) return;                               // the window shows the archive: no live stream
     let hls = null, dead = false;
     setSt({ phase: 'starting', error: '' });
     (async () => {
@@ -24,52 +25,87 @@ function useHls(video, camId, quality, tick, setSt) {
     return () => { dead = true; if (hls) hls.destroy(); const v = video.current; if (v) { v.removeAttribute('src'); v.load(); } };
   }, [camId, quality, tick]);
 }
-// Full-screen live view: asks the server to start ffmpeg -> HLS, then plays it (native HLS on Safari/iOS, hls.js elsewhere).
-function Viewer({ cam, onClose, onSettings }) {
+// Full-screen camera window: live (main stream) or this camera's archive, a «‹» to leave (also in the installed app),
+// a glass dock at the bottom (Снимок, Архив, Поворот, Свет, Снимки, Весь экран), tap the picture to hide / show the controls.
+function Viewer({ cam, onClose, onSettings, start, admin }) {
   const video = useRef(null);
   const [st, setSt] = useState({ phase: 'starting', error: '' });
   const [tick, setTick] = useState(0);
+  const [mode, setMode] = useState(start === 'archive' ? 'archive' : 'live');
+  const [ui, setUi] = useState(true);
+  const [panel, setPanel] = useState('');
+  const [ptzInfo, setPtzInfo] = useState(null);
+  const [shot, setShot] = useState(null);
+  const [flash, setFlash] = useState(0);
+  const [gallery, setGallery] = useState(false);
+  const live = mode === 'live';
 
-  useHls(video, cam.id, 'main', tick, setSt);
-
+  useHls(video, live ? cam.id : '', 'main', tick, setSt);
+  useEffect(() => { if (!cam.demo) api('GET', 'cameras/' + cam.id + '/ptz').then(setPtzInfo).catch(() => setPtzInfo({ ptz: false })); }, [cam.id]);
   useEffect(() => {
-    const k = e => { if (e.key === 'Escape') onClose(); };
+    const k = e => { if (e.key === 'Escape') { if (panel) setPanel(''); else if (!live) setMode('live'); else onClose(); } };
     document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k);
-  }, []);
+  }, [panel, live]);
+  useEffect(() => { document.documentElement.classList.add('viewer-open'); return () => document.documentElement.classList.remove('viewer-open'); }, []);
 
   const full = () => {
     const v = video.current; if (!v) return;
     if (v.requestFullscreen) v.requestFullscreen().catch(() => {});
     else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
   };
+  // a picture like the iPhone screenshot: a white flash, the picture flies into the corner; it is kept on the server
+  const take = async () => {
+    setFlash(Date.now());
+    try {
+      const r = await api('POST', 'cameras/' + cam.id + '/snapshot');
+      setShot({ url: r.url, n: Date.now() });
+    } catch (e) { toast(e.message, true); }
+  };
+  useEffect(() => { if (!shot) return; const t = setTimeout(() => setShot(null), 6000); return () => clearTimeout(t); }, [shot && shot.n]);
+
+  const dock = [
+    { id: 'shot', icon: 'camera', label: 'Снимок', on: take, show: live },
+    { id: 'arch', icon: 'film', label: live ? 'Архив' : 'Эфир', on: () => { setPanel(''); setMode(live ? 'archive' : 'live'); } },
+    { id: 'ptz', icon: 'joy', label: 'Поворот', on: () => setPanel(panel === 'ptz' ? '' : 'ptz'), show: !!(live && ptzInfo && ptzInfo.ptz), act: panel === 'ptz' },
+    { id: 'light', icon: 'bulb', label: 'Свет', on: () => setPanel(panel === 'light' ? '' : 'light'), show: live, act: panel === 'light' },
+    { id: 'gal', icon: 'photos', label: 'Снимки', on: () => setGallery(true) },
+    { id: 'full', icon: 'full', label: 'Экран', on: full, show: live },
+  ].filter(x => x.show !== false);
 
   return ReactDOM.createPortal(
-    <div className="viewer">
+    <div className={'viewer' + (ui ? '' : ' bare') + (live ? '' : ' arch')}>
       <div className="vbar">
-        <b>{cam.name}</b>
-        {st.phase === 'playing' && <span className="live-chip">LIVE</span>}
-        <SnapTools cam={cam} />
-        <button className="icon-btn" onClick={full} aria-label="На весь экран"><Icon n="full" /></button>
-        {onSettings && <button className="icon-btn" onClick={onSettings} aria-label="Настройки камеры"><Icon n="gear" /></button>}
-        <button className="icon-btn" onClick={onClose} aria-label="Закрыть"><Icon n="close" /></button>
+        <button className="vback" onClick={() => live ? onClose() : setMode('live')} aria-label={live ? 'Закрыть' : 'К прямому эфиру'}><Icon n="back" /><span>{live ? 'Назад' : 'Эфир'}</span></button>
+        <div className="vtitle"><b>{cam.name}</b><small>{live ? (st.phase === 'playing' ? <><i className="live-dot" />прямой эфир</> : st.phase === 'error' ? 'нет изображения' : 'подключаюсь…') : 'архив'}</small></div>
+        {onSettings ? <button className="vround" onClick={onSettings} aria-label="Настройки камеры"><Icon n="gear" /></button> : <span className="vround ghost" />}
       </div>
-      {!cam.demo && <Ptz cam={cam} />}
-      <div className="viewer-ext"><ExtList list={EXT.viewer} cam={cam} /></div>
-      <video ref={video} playsInline muted autoPlay controls={false}
-        onPlaying={() => setSt({ phase: 'playing', error: '' })} />
-      {st.phase === 'starting' && <div className="state"><Spinner /><div className="mono" style={{ color: '#9aa1aa' }}>Подключаюсь к камере…</div></div>}
-      {st.phase === 'error' && <div className="state">
-        <div><div style={{ fontSize: 17, marginBottom: 6 }}>Не удалось показать поток</div><div style={{ color: '#9aa1aa' }}>{st.error}</div></div>
-        <button className="btn" style={{ color: '#fff', borderColor: 'rgba(255,255,255,.35)' }} onClick={() => setTick(t => t + 1)}>Повторить</button>
-      </div>}
+      {live ? <>
+        <div className="vstage" onClick={() => { if (panel) setPanel(''); else setUi(!ui); }}>
+          <video ref={video} playsInline muted autoPlay controls={false} onPlaying={() => setSt({ phase: 'playing', error: '' })} />
+          {st.phase === 'starting' && <div className="state"><Spinner /><div style={{ color: '#9aa1aa', fontSize: 14 }}>Подключаюсь к камере…</div></div>}
+          {st.phase === 'error' && <div className="state" onClick={e => e.stopPropagation()}>
+            <div><div style={{ fontSize: 17, marginBottom: 6 }}>Не удалось показать поток</div><div style={{ color: '#9aa1aa' }}>{st.error}</div></div>
+            <button className="vpill" onClick={() => setTick(t => t + 1)}>Повторить</button>
+          </div>}
+        </div>
+        <div className="viewer-ext"><ExtList list={EXT.viewer} cam={cam} /></div>
+        {panel === 'ptz' && ptzInfo && <div className="vpanel" onClick={e => e.stopPropagation()}>
+          <div className="vpanel-head"><b>Поворот</b><button className="vclose" onClick={() => setPanel('')} aria-label="Закрыть"><Icon n="close" /></button></div>
+          <Ptz cam={cam} info={ptzInfo} setInfo={setPtzInfo} />
+        </div>}
+        {panel === 'light' && <LightPanel cam={cam} onClose={() => setPanel('')} />}
+      </> : <div className="varch"><ArchivePlayer cam={cam} admin={admin} embedded /></div>}
+      <nav className="vdock" style={{ '--n': dock.length }}>{dock.map((d, i) =>
+        <button key={d.id} className={d.act ? 'on' : ''} style={{ '--k': i }} onClick={e => { e.stopPropagation(); d.on(); }}><Icon n={d.icon} /><span>{d.label}</span></button>)}</nav>
+      {flash > 0 && <i key={flash} className="vflash" onAnimationEnd={() => setFlash(0)} />}
+      {shot && <button key={shot.n} className="vshot" onClick={() => { setShot(null); setGallery(true); }} aria-label="Открыть снимки"><img src={shot.url} alt="" /></button>}
+      {gallery && <SnapGallery cam={cam} admin={admin} onClose={() => setGallery(false)} />}
     </div>, document.body);
 }
 
-// Pan/tilt/zoom for cameras that can turn (asked once per camera: GET .../ptz)
-function Ptz({ cam }) {
-  const [info, setInfo] = useState(null);
+// Pan/tilt/zoom for cameras that can turn (the window asks GET .../ptz once and passes it here)
+function Ptz({ cam, info, setInfo }) {
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api('GET', 'cameras/' + cam.id + '/ptz').then(setInfo).catch(() => setInfo({ ptz: false })); }, [cam.id]);
   if (!info || !info.ptz) return null;
   const go = async body => {
     if (busy) return;
@@ -83,20 +119,16 @@ function Ptz({ cam }) {
   return (
     <div className={'ptz' + (busy ? ' busy' : '')}>
       <div className="ptz-pad">
-        <span />
-        <button onClick={() => mv(0, 0.5)} aria-label="Вверх">▲</button>
-        <span />
-        <button onClick={() => mv(-0.5, 0)} aria-label="Влево">◀</button>
-        <span className="ptz-c" />
-        <button onClick={() => mv(0.5, 0)} aria-label="Вправо">▶</button>
-        <span />
-        <button onClick={() => mv(0, -0.5)} aria-label="Вниз">▼</button>
-        <span />
+        <span /><button onClick={() => mv(0, 0.5)} aria-label="Вверх"><Icon n="up2" /></button><span />
+        <button onClick={() => mv(-0.5, 0)} aria-label="Влево"><Icon n="back" /></button><span className="ptz-c" /><button onClick={() => mv(0.5, 0)} aria-label="Вправо"><Icon n="chev" /></button>
+        <span /><button onClick={() => mv(0, -0.5)} aria-label="Вниз"><Icon n="down2" /></button><span />
       </div>
-      <div className="ptz-zoom"><button onClick={() => mv(0, 0, 0.5)} aria-label="Приблизить">+</button><button onClick={() => mv(0, 0, -0.5)} aria-label="Отдалить">−</button></div>
-      {(info.presets || []).length > 0 && <Select className="ptz-presets compact" title="Перейти к позиции" value="" placeholder="Позиции" onChange={v => go({ op: 'goto', preset: v })}
-        options={info.presets.map(p => ({ value: p.token, label: p.name || p.token, icon: 'spark' }))} />}
-      <button className="ptz-save" onClick={save}>Запомнить позицию</button>
+      <div className="ptz-side">
+        <div className="ptz-zoom"><button onClick={() => mv(0, 0, 0.5)} aria-label="Приблизить">+</button><button onClick={() => mv(0, 0, -0.5)} aria-label="Отдалить">−</button></div>
+        {(info.presets || []).length > 0 && <Select className="ptz-presets compact" title="Перейти к позиции" value="" placeholder="Позиции" onChange={v => go({ op: 'goto', preset: v })}
+          options={info.presets.map(p => ({ value: p.token, label: p.name || p.token, icon: 'spark' }))} />}
+        <button className="vpill" onClick={save}>Запомнить</button>
+      </div>
     </div>
   );
 }

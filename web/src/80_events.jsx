@@ -12,8 +12,8 @@ function EventsTab({ s, onArchive }) {
   const load = useCallback(async () => {
     const q = new URLSearchParams({ limit: 300 });
     if (cam) q.set('cam', cam);
-    if (kind) q.set('kinds', kind === 'obj' ? 'motion' : kind);
-    try { const ev = (await api('GET', 'events?' + q)).events; setList(kind === 'obj' ? ev.filter(e => objectsOf(e).length) : ev); } catch (e) { toast(e.message, true); }
+    if (kind) q.set('kinds', kind === 'obj' || kind === 'alarm' ? 'motion' : kind);
+    try { const ev = (await api('GET', 'events?' + q)).events; setList(kind === 'obj' ? ev.filter(e => objectsOf(e).length) : kind === 'alarm' ? ev.filter(e => e.data && e.data.alarm) : ev); } catch (e) { toast(e.message, true); }
   }, [cam, kind]);
   useEffect(() => { load(); const t = setInterval(() => { if (!document.hidden) load(); }, 15000); return () => clearInterval(t); }, [load]);
   const name = id => (cams.find(c => c.id === id) || {}).name || 'удалённая камера';
@@ -28,6 +28,7 @@ function EventsTab({ s, onArchive }) {
         <Select className="compact" title="События" value={kind} onChange={setKind} options={[
           { value: '', label: 'Все события', icon: 'bell' },
           { value: 'motion', label: 'Движение', icon: 'spark' },
+          { value: 'alarm', label: 'Тревоги', sub: 'движение под охраной', icon: 'shield' },
           { value: 'obj', label: 'Люди, машины, животные', sub: 'если камера сама их различает', icon: 'user' },
           { value: 'offline,online', label: 'Связь с камерами', icon: 'net' }]} />
       </div>
@@ -37,11 +38,11 @@ function EventsTab({ s, onArchive }) {
         const k = EV_KIND[e.kind] || [e.kind, ''];
         return <React.Fragment key={e.id}>
           {head && <h3 className="sec">{dayLabel(d)}</h3>}
-          <div className={'ev-row ' + k[1]}>
+          <div className={'ev-row ' + (e.data && e.data.alarm ? 'bad alarm' : k[1])}>
             {e.snap ? <button className="cam-thumb-btn" onClick={() => setBig(e)}><div className="thumb"><img src={`/api/events/${e.id}/snap.jpg`} alt="" loading="lazy" /></div></button>
-              : <div className="thumb none"><Icon n={e.kind === 'motion' ? 'bell' : 'camera'} /></div>}
+              : <div className="thumb none"><Icon n={e.kind === 'motion' ? 'bell' : !e.cam ? 'shield' : 'camera'} /></div>}
             <div className="cam-info">
-              <b>{objectsOf(e).length ? objectsOf(e).join(', ') : k[0]} · {name(e.cam)}</b>
+              <b>{e.data && e.data.alarm ? 'Тревога' : objectsOf(e).length ? objectsOf(e).join(', ') : !e.cam && /^Охрана/.test(e.text || '') ? 'Охрана' : k[0]}{e.cam ? ' · ' + name(e.cam) : ''}</b>
               <div className="mono">{hms(e.t)}{e.end ? ' — ' + hms(e.end) + ` (${Math.max(1, Math.round(e.end - e.t))} с)` : e.kind === 'motion' ? ' — идёт' : ''}</div>
               {e.text && e.kind !== 'motion' && <div className="ev-text">{e.text}</div>}
             </div>

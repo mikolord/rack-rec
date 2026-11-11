@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, recorder, share, storage, store, users
 
-VERSION = '0.20.0'
+VERSION = '0.21.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -227,6 +227,7 @@ class App:
                 'record': c.get('record', 'off'), 'rec': self.recorder.status().get(c['id'], {}),
                 'schedule': c.get('schedule'), 'scheduleText': schedule_text(c.get('schedule')),
                 'motion': c.get('motion') or {'source': 'off', 'sens': 5}, 'motionState': self.alarms.status().get(c['id'], {}),
+                'guard': c.get('guard', 'off'), 'zones': c.get('zones') or [], 'light': c.get('light'),
                 'live': self.live.running(c['id'])}
 
     def _poll(self):
@@ -556,6 +557,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                                          'keepDays': int(cfg.data['settings'].get('keepDays', 14)),
                                          'minFreePct': int(cfg.data['settings'].get('minFreePct', 10)),
                                          'eventDays': int(cfg.data['settings'].get('eventDays', 30)),
+                                         'arm': APP.alarms.arm_mode(),
                                          'telegram': telegram_public(cfg.data['settings'].get('telegram') or {}),
                                          'notify': dict(alarms.DEFAULT_NOTIFY, **(cfg.data['settings'].get('notify') or {}))}})
             return self.send(200, out, headers={'Cache-Control': 'no-store'})
@@ -1059,6 +1061,26 @@ def camera_fields(d, old):
            'enabled': bool(d.get('enabled', old.get('enabled', True))), 'record': record, 'motion': mo}
     if sch:
         out['schedule'] = sch
+    # guard: which arm modes watch this camera (perimeter = «Дома» and «Ушёл», inside = only «Ушёл») and the zones where motion counts
+    guard = d.get('guard', old.get('guard', 'off'))
+    if guard not in ('off', 'perimeter', 'inside'):
+        raise ValueError('Охрана камеры: off | perimeter | inside')
+    out['guard'] = guard
+    zones = []
+    for z in (d.get('zones', old.get('zones')) or [])[:4]:
+        pts = z.get('pts') if isinstance(z, dict) else None
+        if not (isinstance(pts, list) and 3 <= len(pts) <= 16 and all(isinstance(p, list) and len(p) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in p) for p in pts)):
+            raise ValueError('Зона охраны: от 3 до 16 точек [x, y] в долях кадра')
+        zones.append({'name': str(z.get('name') or 'Зона %d' % (len(zones) + 1))[:30], 'on': bool(z.get('on', True)),
+                      'pts': [[round(max(0.0, min(1.0, float(x))), 4), round(max(0.0, min(1.0, float(y))), 4)] for x, y in pts]})
+    out['zones'] = zones
+    lt = d.get('light', old.get('light'))
+    if lt:
+        if not (isinstance(lt, dict) and lt.get('mode') in ('off', 'always', 'motion', 'night')):
+            raise ValueError('Свет: режим off | always | motion | night')
+        kind = lt.get('kind') if lt.get('kind') in ('aux', 'relay') else 'aux'
+        out['light'] = {'mode': lt['mode'], 'kind': kind, 'on': str(lt.get('on') or '')[:64], 'off': str(lt.get('off') or '')[:64],
+                        'token': str(lt.get('token') or '')[:64], 'hold': max(5, min(600, int(lt.get('hold') or 30) if str(lt.get('hold') or '30').isdigit() else 30))}
     return out
 
 

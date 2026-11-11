@@ -14,13 +14,34 @@ def score(prev, cur, threshold=18):
     return sum(abs(a-b) > threshold for a, b in zip(prev, cur)) / len(cur) if cur else 0.0
 
 
+def inside(x, y, poly):
+    """point in polygon (even-odd rule); poly = [[x, y], ...] in fractions of the frame"""
+    hit = False
+    try:
+        n = len(poly)
+        for i in range(n):
+            x1, y1 = map(float, poly[i])
+            x2, y2 = map(float, poly[(i + 1) % n])
+            if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+                hit = not hit
+    except (TypeError, ValueError, ZeroDivisionError):
+        return False
+    return hit
+
+
 class FrameDetector:
     """Pure frame/time state machine. feed -> (level, 'start'|'end'|None)."""
-    def __init__(self, w=96, h=54, sens=5, mask=None):
+    def __init__(self, w=96, h=54, sens=5, mask=None, zones=None):
         self.w, self.h = int(w), int(h)
         sens = max(1, min(10, int(sens)))
         self.fraction = .20 - (sens-1) * .02
         excluded = set()
+        polys = [z for z in (zones or []) if isinstance(z, (list, tuple)) and len(z) >= 3]
+        if polys:                                  # guard zones: only motion inside them counts
+            for yy in range(self.h):
+                for xx in range(self.w):
+                    if not any(inside((xx + .5) / self.w, (yy + .5) / self.h, p) for p in polys):
+                        excluded.add(yy*self.w+xx)
         for rect in mask or []:
             try:
                 x, y, width, height = map(float, rect)
@@ -162,7 +183,7 @@ class MotionWatch:
                 raise OSError('В системе нет ffmpeg')
             settings = entry['cam'].get('motion')
             settings = settings if isinstance(settings, dict) else {}
-            entry['detector'] = FrameDetector(self.w, self.h, settings.get('sens', 5), settings.get('mask'))
+            entry['detector'] = FrameDetector(self.w, self.h, settings.get('sens', 5), settings.get('mask'), settings.get('zones'))
             entry['stop'].clear()
             proc = subprocess.Popen(self._command(entry['cam']), stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)

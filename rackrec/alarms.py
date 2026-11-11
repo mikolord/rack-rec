@@ -21,7 +21,8 @@ class Alarms:
         self.ended = set()           # motion ended before its start was written
         self.fails = {}              # camera id -> failed checks in a row
         self.offline = set()
-        self.motion = motion.MotionWatch(self.video_cams, self.on_motion, log=log)
+        self.listeners = []          # fn(camera id, 'start'|'end'|'object') — extensions that react to motion
+        self.motion =motion.MotionWatch(self.video_cams, self.on_motion, log=log)
         self.cam_events = onvif_events.CameraEvents(self.camera_cams, self.on_motion, log=log)
         self.motion.start()
         self.cam_events.start()
@@ -29,15 +30,31 @@ class Alarms:
         threading.Thread(target=self._loop, daemon=True).start()
 
     # ---- what each part should look at
-    @staticmethod
-    def motion_cfg(cam, now=None):
-        """the detector this camera needs: its own setting, or — when it records on motion — ours with default sensitivity"""
+    def motion_cfg(self, cam, now=None):
+        """the detector this camera needs: its own setting, or — when it records on motion or guards — ours with default sensitivity;
+        its guard zones (if any) limit where motion counts"""
         m = cam.get('motion')
-        if isinstance(m, dict) and m.get('source') in ('video', 'camera'):
-            return m
-        if schedule.mode_at(cam, now or datetime.now()) == 'motion':
-            return {'source': 'video', 'sens': 5}
-        return None
+        if not (isinstance(m, dict) and m.get('source') in ('video', 'camera')):
+            m = None
+            if schedule.mode_at(cam, now or datetime.now()) == 'motion' or self.guarded(cam):
+                m = {'source': 'video', 'sens': 5}
+        if m and m['source'] == 'video':
+            zones = [z.get('pts') for z in cam.get('zones') or [] if isinstance(z, dict) and z.get('on', True) and len(z.get('pts') or []) >= 3]
+            if zones:
+                m = dict(m, zones=zones)
+        return m
+
+    # ---- guard: «Снято» (off) / «Дома» (home: only perimeter cameras) / «Ушёл» (away: perimeter and inside cameras)
+    def arm_mode(self):
+        try:
+            a = self.app.cfg.data['settings'].get('arm')
+        except (AttributeError, KeyError, TypeError):
+            return 'off'
+        return a if a in ('home', 'away') else 'off'
+
+    def guarded(self, cam):
+        g, a = cam.get('guard'), self.arm_mode()
+        return (a == 'away' and g in ('perimeter', 'inside')) or (a == 'home' and g == 'perimeter')
 
     def _cams(self, source):
         out = []
@@ -65,6 +82,8 @@ class Alarms:
     # ---- motion
     def on_motion(self, cid, phase, info):
         """called from a detector thread: never block it (the snapshot may take seconds)"""
+        for fn in list(getattr(self, 'listeners', ())):            # e.g. «light on motion» (api_light): each in its own thread
+            threading.Thread(target=self._listen, args=(fn, cid, phase), daemon=True).start()
         if phase == 'object':
             threading.Thread(target=self._object, args=(cid, info.get('kind')), daemon=True).start()
             return
@@ -87,6 +106,12 @@ class Alarms:
         else:
             self._end(eid)
 
+    def _listen(self, fn, cid, phase):
+        try:
+            fn(cid, phase)
+        except Exception:
+            self.log('Движение: не сработало дополнительное действие')
+
     def _start(self, cid, info):
         cam = self.app.cfg.camera(cid)
         if not cam:
@@ -99,9 +124,13 @@ class Alarms:
         except Exception:
             pass
         src = info.get('source') or 'video'
+        alarm = self.guarded(cam)
+        data = {'score': round(float(info.get('score') or 0), 3), 'source': src}
+        if alarm:
+            data['alarm'] = self.arm_mode()
         try:
-            ev = self.events.add('motion', cid, 'Движение' + (' (детектор камеры)' if src == 'camera' else ''),
-                                 {'score': round(float(info.get('score') or 0), 3), 'source': src}, jpeg)
+            ev = self.events.add('motion', cid, ('Тревога: движение в охраняемой зоне' if alarm else 'Движение') + (' (детектор камеры)' if src == 'camera' else ''),
+                                 data, jpeg)
         except Exception:
             with self.lock:
                 self.open.pop(cid, None)
@@ -115,7 +144,10 @@ class Alarms:
                 self.open[cid] = ev['id']
         if done:
             self._end(ev['id'])
-        self.notifier.event(ev, cam.get('name', ''), jpeg)
+        if alarm:
+            self.notifier.event(dict(ev, kind='alarm'), cam.get('name', ''), jpeg)
+        else:
+            self.notifier.event(ev, cam.get('name', ''), jpeg)
 
     OBJECT_TEXT = {'human': 'Человек', 'vehicle': 'Машина', 'animal': 'Животное'}
 

@@ -20,82 +20,56 @@ function useJob(path) {
   return [st, j => { setSt({ state: 'work', progress: 0 }); setJob(j); }, () => { setJob(null); setSt(null); }];
 }
 
-function ArchiveTools({ cam, cid, day, cur, play }) {
-  const [open, setOpen] = useState('');
-  const [bms, setBms] = useState([]);
-  const loadBm = () => api('GET', 'bookmarks?cam=' + cid).then(r => setBms(r.bookmarks)).catch(() => {});
-  useEffect(() => { loadBm(); }, [cid]);
-  const d0 = dayStart(day), mine = bms.filter(b => b.t >= d0 && b.t < d0 + 86400);
-  const addBm = async () => {
-    if (cur == null) { toast('Сначала включи воспроизведение', true); return; }
-    const text = await askText('Новая закладка', 'Закладка', { label: 'Подпись · ' + hm(cur), ok: 'Добавить' });
-    if (text === null) return;
-    const r = await api('POST', 'bookmarks', { cam: cid, t: cur, text }).catch(e => ({ ok: false, error: e.message }));
-    r.ok ? (toast('Закладка добавлена'), loadBm()) : toast(r.error, true);
-  };
-  const delBm = async id => { await api('DELETE', 'bookmarks/' + id).catch(() => {}); loadBm(); };
-  // timelapse
-  const [tlEvery, setTlEvery] = useState(60);
-  const [tl, tlRun, tlReset] = useJob('timelapse');
-  const tlStart = async () => {
-    const r = await api('POST', `cameras/${cid}/timelapse`, { day, every: +tlEvery, fps: 25 }).catch(e => ({ ok: false, error: e.message }));
-    r.ok ? tlRun(r.job) : toast(r.error, true);
-  };
-  // smart search
+// «Умный поиск» (motion in the recording around the current moment, even if the detector was off) — a sheet from the archive «⋯» menu
+function ArchSearch({ cid, day, cur, play, onClose }) {
+  const d0 = dayStart(day);
   const [win, setWin] = useState(60);
   const [sens, setSens] = useState(5);
-  const [ss, ssRun, ssReset] = useJob('search');
-  const ssStart = async () => {
+  const [ss, ssRun] = useJob('search');
+  const go = async () => {
     const mid = cur != null ? cur : d0 + 43200;
     const a = Math.max(d0, mid - win * 30), b = Math.min(d0 + 86400, a + win * 60);
     const r = await api('POST', `cameras/${cid}/search`, { from: a, to: b, sens: +sens }).catch(e => ({ ok: false, error: e.message }));
     r.ok ? ssRun(r.job) : toast(r.error, true);
   };
-  const T = (k, l, ic) => <button className={'chip' + (open === k ? ' on' : '')} onClick={() => setOpen(open === k ? '' : k)}><Icon n={ic} /> {l}</button>;
-  return (
-    <section className="panel au-tools">
-      <div className="chips" style={{ margin: '12px 0 4px' }}>
-        <button className="chip" onClick={addBm}><Icon n="plus" /> Закладка</button>
-        {T('bm', 'Закладки' + (mine.length ? ' · ' + mine.length : ''), 'film')}
-        {T('ss', 'Умный поиск', 'search')}
-        {T('tl', 'Таймлапс', 'play')}
-      </div>
-      {open === 'bm' && <div className="list">
-        {!mine.length && <div className="hint-line">За этот день закладок нет. Поставь кнопкой «Закладка» на нужном моменте.</div>}
-        {mine.map(b => <div key={b.id} className="kv"><span><button className="btn sm" onClick={() => play(b.t)}>{hm(b.t)}</button> {b.text}{b.by ? ' · ' + b.by : ''}</span>
-          <button className="btn sm danger" onClick={() => delBm(b.id)}>Удалить</button></div>)}
-      </div>}
-      {open === 'ss' && <div>
-        <div className="hint-line">Ищет движение в записи вокруг текущего момента — даже если детектор был выключен.</div>
-        <div className="row">
-          <Field label="Сколько смотреть" group><div className="seg">{[[30, '30 мин'], [60, '1 ч'], [180, '3 ч'], [360, '6 ч']].map(([k, l]) =>
-            <button key={k} className={win === k ? 'on' : ''} onClick={() => setWin(k)}>{l}</button>)}</div></Field>
-          <Field label={'Чувствительность · ' + sens}><input type="range" min="1" max="10" value={sens} onChange={e => setSens(+e.target.value)} /></Field>
-        </div>
-        <div className="actions">
-          {ss && ss.state === 'work' ? <span className="hint-line">Ищу… {Math.round((ss.progress || 0) * 100)} %</span> : null}
-          <button className="btn sm primary" disabled={ss && ss.state === 'work'} onClick={ssStart}>Найти</button>
-        </div>
-        {ss && ss.error && <div className="note bad">{ss.error}</div>}
-        {ss && ss.state !== 'work' && !ss.error && <div className="chips">{!(ss.hits || []).length ? <span className="hint-line">Движения не найдено.</span> :
-          ss.hits.slice(0, 200).map((h, i) => <button key={i} className="chip" onClick={() => play(h.start)}>{hm(h.start)}</button>)}</div>}
-      </div>}
-      {open === 'tl' && <div>
-        <div className="hint-line">Сжимает весь день в короткий ролик: один кадр через выбранный шаг.</div>
-        <Field label="Кадр каждые" group><div className="seg">{[[10, '10 с'], [30, '30 с'], [60, '1 мин'], [300, '5 мин']].map(([k, l]) =>
-          <button key={k} className={tlEvery === k ? 'on' : ''} onClick={() => setTlEvery(k)}>{l}</button>)}</div></Field>
-        <div className="actions">
-          {tl && tl.state === 'work' && <span className="hint-line">Собираю… {Math.round((tl.progress || 0) * 100)} %</span>}
-          {tl && tl.url && <a className="btn sm" href={tl.url} download>Скачать ролик</a>}
-          <button className="btn sm primary" disabled={tl && tl.state === 'work'} onClick={() => { tlReset(); tlStart(); }}>Собрать: {dayTitle(day)}</button>
-        </div>
-        {tl && tl.error && <div className="note bad">{tl.error}</div>}
-        {tl && tl.url && <video className="au-tl-video" src={tl.url} controls playsInline />}
-      </div>}
-    </section>
-  );
+  const busy = ss && ss.state === 'work';
+  return <Sheet title="Умный поиск" onClose={onClose}>
+    <div className="hint-line" style={{ paddingTop: 0 }}>Ищет движение в самой записи {cur != null ? 'вокруг ' + hm(cur) : 'в середине дня'} — даже если детектор был выключен.</div>
+    <Field group label="Сколько смотреть"><div className="seg wide">{[[30, '30 мин'], [60, '1 ч'], [180, '3 ч'], [360, '6 ч']].map(([k, l]) =>
+      <button key={k} type="button" className={win === k ? 'on' : ''} onClick={() => setWin(k)}>{l}</button>)}</div></Field>
+    <Field label={'Чувствительность · ' + sens} hint="Больше — замечает мелочи, меньше — только крупное."><input type="range" min="1" max="10" value={sens} onChange={e => setSens(+e.target.value)} /></Field>
+    {busy && <div className="progress"><i style={{ width: Math.round((ss.progress || 0) * 100) + '%' }} /></div>}
+    {ss && ss.error && <div className="note bad">{ss.error}</div>}
+    {ss && !busy && !ss.error && <div className="ap-list">{!(ss.hits || []).length ? <div className="hint-line">Движения не найдено.</div> :
+      ss.hits.slice(0, 200).map((h, i) => <button key={i} className="ap-ev" onClick={() => { play(h.start); onClose(); }}>
+        <span className="ap-ev-ic"><Icon n="spark" /></span><span className="ap-ev-txt"><b>Движение</b><small>{hm(h.start)}</small></span><Icon n="play" /></button>)}</div>}
+    <div className="actions"><button className="btn primary" disabled={busy} onClick={go}>{busy ? 'Ищу… ' + Math.round((ss.progress || 0) * 100) + ' %' : 'Найти'}</button></div>
+  </Sheet>;
 }
-EXT.archive.push(ArchiveTools);
+
+// «Таймлапс дня»: the whole day as a short film
+function ArchTimelapse({ cid, day, onClose }) {
+  const [every, setEvery] = useState(60);
+  const [tl, run, reset] = useJob('timelapse');
+  const go = async () => {
+    reset();
+    const r = await api('POST', `cameras/${cid}/timelapse`, { day, every: +every, fps: 25 }).catch(e => ({ ok: false, error: e.message }));
+    r.ok ? run(r.job) : toast(r.error, true);
+  };
+  const busy = tl && tl.state === 'work';
+  return <Sheet title={'Таймлапс · ' + dayTitle(day)} onClose={onClose}>
+    <div className="hint-line" style={{ paddingTop: 0 }}>Весь день в коротком ролике: один кадр через выбранный шаг.</div>
+    <Field group label="Кадр каждые"><div className="seg wide">{[[10, '10 с'], [30, '30 с'], [60, '1 мин'], [300, '5 мин']].map(([k, l]) =>
+      <button key={k} type="button" className={every === k ? 'on' : ''} onClick={() => setEvery(k)}>{l}</button>)}</div></Field>
+    {busy && <div className="progress"><i style={{ width: Math.round((tl.progress || 0) * 100) + '%' }} /></div>}
+    {tl && tl.error && <div className="note bad">{tl.error}</div>}
+    {tl && tl.url && <video className="au-tl-video" src={tl.url} controls playsInline />}
+    <div className="actions">
+      {tl && tl.url && <a className="btn" href={tl.url} download><Icon n="download" /> Скачать</a>}
+      <button className="btn primary" disabled={busy} onClick={go}>{busy ? 'Собираю… ' + Math.round((tl.progress || 0) * 100) + ' %' : tl && tl.url ? 'Собрать заново' : 'Собрать'}</button>
+    </div>
+  </Sheet>;
+}
 
 function CamTime({ cam }) {
   const [d, setD] = useState(null);
@@ -120,6 +94,7 @@ function CamTime({ cam }) {
     </div>
   );
 }
+CamTime.section = 'about';
 EXT.camera.push(CamTime);
 
 function ArchiveCheck({ s }) {

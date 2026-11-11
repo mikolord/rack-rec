@@ -1,7 +1,8 @@
 // Still pictures (button in the live view + a gallery) and «Что умеет камера» in the camera window.
 extCss('snapcaps', `
 .snap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 4px 0 12px; }
-.snap-item { display: grid; gap: 6px; font-size: 12px; }
+.snap-item { display: grid; gap: 6px; font-size: 12px; border: 0; background: none; padding: 0; color: var(--text2); text-align: left; cursor: pointer; }
+.snap-big img { width: 100%; border-radius: 14px; display: block; margin-bottom: 8px; background: #000; }
 .snap-item img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: var(--fill); display: block; }
 .snap-item .row { gap: 6px; }
 .caps-list { display: grid; gap: 2px; margin-top: 8px; }
@@ -13,43 +14,40 @@ extCss('snapcaps', `
 
 const snapName = t => new Date(t * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-// Take a full-size picture now: it is kept on the server and also handed to the browser as a download
-function SnapTools({ cam }) {
-  const [busy, setBusy] = useState(false);
-  const [gallery, setGallery] = useState(false);
-  const take = async () => {
-    setBusy(true);
-    try {
-      const r = await api('POST', 'cameras/' + cam.id + '/snapshot');
-      const a = document.createElement('a');
-      a.href = r.url + '?dl=1'; a.download = ''; document.body.appendChild(a); a.click(); a.remove();
-      toast('Снимок сохранён (' + Math.round(r.size / 1024) + ' КБ)');
-    } catch (e) { toast(e.message, true); }
-    setBusy(false);
-  };
-  return <>
-    <button className="icon-btn" onClick={take} disabled={busy} aria-label="Сделать снимок" title="Сделать снимок"><Icon n="camera" /></button>
-    <button className="icon-btn" onClick={() => setGallery(true)} aria-label="Снимки" title="Снимки"><Icon n="film" /></button>
-    {gallery && <SnapGallery cam={cam} onClose={() => setGallery(false)} />}
-  </>;
-}
-
+// The camera's pictures: a grid; tap one to see it big, then «Скачать» / «Поделиться» / «Удалить» (admin)
 function SnapGallery({ cam, onClose, admin }) {
   const [list, setList] = useState(null);
+  const [big, setBig] = useState(null);
   const load = () => api('GET', 'cameras/' + cam.id + '/snapshots').then(r => setList(r.snaps)).catch(() => setList([]));
   useEffect(() => { load(); }, []);
-  const del = async n => { await api('DELETE', 'snapshots/' + cam.id + '/' + n).catch(e => toast(e.message, true)); load(); };
+  const del = async n => { await api('DELETE', 'snapshots/' + cam.id + '/' + n).catch(e => toast(e.message, true)); setBig(null); load(); };
+  const shareIt = async s => {
+    try {
+      const bl = await (await fetch(s.url, { credentials: 'same-origin' })).blob();
+      const file = new File([bl], 'snapshot_' + s.name, { type: 'image/jpeg' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+    } catch (e) { if (e.name === 'AbortError') return; }
+    location.href = s.url + '?dl=1';
+  };
   return (
     <Sheet title={'Снимки · ' + cam.name} onClose={onClose}>
-      {list && !list.length && <div className="hint-line">Снимков пока нет. Нажми значок фотоаппарата в просмотре камеры.</div>}
-      <div className="snap-grid">
+      {list && !list.length && <div className="hint-line">Снимков пока нет. Нажми «Снимок» в просмотре камеры.</div>}
+      {big ? <div className="snap-big">
+        <img src={big.url} alt="" />
+        <div className="mono">{snapName(big.t)} · {Math.round(big.size / 1024)} КБ</div>
+        <div className="actions">
+          <button className="btn" onClick={() => setBig(null)}>Все снимки</button>
+          {admin !== false && <button className="btn danger" onClick={() => del(big.name)}>Удалить</button>}
+          <button className="btn" onClick={() => shareIt(big)}>Поделиться</button>
+          <a className="btn primary" href={big.url + '?dl=1'}><Icon n="download" /> Скачать</a>
+        </div>
+      </div> : <div className="snap-grid">
         {(list || []).map(s => (
-          <div key={s.name} className="snap-item">
-            <a href={s.url} target="_blank" rel="noopener"><img src={s.url} loading="lazy" alt="" /></a>
-            <div className="mono">{snapName(s.t)} · {Math.round(s.size / 1024)} КБ</div>
-            <div className="row"><a className="btn sm" href={s.url + '?dl=1'}>Скачать</a>{admin !== false && <button className="btn sm danger" onClick={() => del(s.name)}>Удалить</button>}</div>
-          </div>))}
-      </div>
+          <button key={s.name} className="snap-item" onClick={() => setBig(s)}>
+            <img src={s.url} loading="lazy" alt="" />
+            <span>{snapName(s.t)}</span>
+          </button>))}
+      </div>}
     </Sheet>
   );
 }
@@ -81,4 +79,5 @@ function CapsPanel({ cam }) {
     </div>
   );
 }
+CapsPanel.section = 'about';
 EXT.camera.push(CapsPanel);
