@@ -16,7 +16,8 @@ function findSeg(segs, t) {
   return [null, 0];
 }
 
-const ZOOMS = [[86400, 'День'], [21600, '6 ч'], [3600, '1 ч'], [900, '15 мин'], [300, '5 мин']];
+const REC_TXT = { off: 'запись выключена', continuous: 'пишет постоянно', motion: 'пишет по движению', schedule: 'по расписанию' };
+const ZOOMS =[[86400, 'День'], [21600, '6 ч'], [3600, '1 ч'], [900, '15 мин'], [300, '5 мин']];
 const clampN = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const hmsFull = t => hms(t);
 
@@ -226,13 +227,26 @@ function ArchiveTab({ s, onEdit, seek, admin }) {
   if (!cams.length) return <div className="empty"><h2>Архив пуст</h2><p>Сначала подключи камеры.</p></div>;
   const total = data ? data.timeline.reduce((n, x) => n + x.end - x.start, 0) : 0;
   const clipUrl = clip && `/api/archive/${cid}/clip?from=${clip[0]}&to=${clip[1]}`;
+  const sorted = (days || []).slice().sort();
+  const prevDay = sorted.filter(d => d < day).pop();
+  const nextDay = sorted.find(d => d > day);
+  const pickDay = d => { if (!d || d === day) return; setDay(d); setSeg(null); setCur(null); setClip(null); };
   return (
     <div className="archive">
       <div className="page-head"><h2>Архив</h2></div>
-      <div className="chips">{cams.map(c => <button key={c.id} className={'chip' + (c.id === cid ? ' on' : '')} onClick={() => setCid(c.id)}>
-        {c.rec && c.rec.state === 'recording' && <span className="rec-dot" />}{c.name}</button>)}</div>
+      <div className="arch-head">
+        <Select className="title" title="Камера" value={cid} onChange={setCid} options={cams.map(c => ({
+          value: c.id, label: c.name,
+          dot: c.rec && c.rec.state === 'recording' ? 'rec' : c.online === false ? 'off' : c.enabled ? 'on' : 'idle',
+          sub: REC_TXT[c.record || 'off'] + (c.online === false ? ' · нет связи' : ''),
+        }))} />
+        <div className="day-nav">
+          <button className="icon-btn" disabled={!days || !prevDay} onClick={() => pickDay(prevDay)} aria-label="Предыдущий день с записью" title="Предыдущий день с записью"><Icon n="back" /></button>
+          <DateField value={day} onChange={pickDay} marked={days || []} title="День записи" />
+          <button className="icon-btn" disabled={!days || !nextDay} onClick={() => pickDay(nextDay)} aria-label="Следующий день с записью" title="Следующий день с записью"><Icon n="chev" /></button>
+        </div>
+      </div>
       {cam && cam.record === 'off' && <div className="note">Запись этой камеры выключена: архив пополняться не будет.{onEdit && <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => onEdit(cam.id)}>Включить</button>}</div>}
-      {days && days.length > 0 && <div className="chips days">{days.slice(-14).reverse().map(d => <button key={d} className={'chip' + (d === day ? ' on' : '')} onClick={() => { setDay(d); setSeg(null); setCur(null); }}>{dayLabel(d)}</button>)}</div>}
       <div className="player">
         <video ref={video} playsInline muted controls={false} onLoadedMetadata={onMeta} onTimeUpdate={onTime} onEnded={onEnded} onError={onErr}
           onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onClick={toggle} />
@@ -257,8 +271,8 @@ function ArchiveTab({ s, onEdit, seek, admin }) {
             <span className="mono">{hms(e.t)}</span>
           </button>)}</div>}
         {clip && <div className="clip">
-          <Field label="С"><input type="time" step="1" value={hms(clip[0])} onChange={e => setClip([toT(data.start, e.target.value), clip[1]])} /></Field>
-          <Field label="По"><input type="time" step="1" value={hms(clip[1])} onChange={e => setClip([clip[0], toT(data.start, e.target.value)])} /></Field>
+          <Field group label="С"><TimeField seconds title="Начало отрезка" value={hms(clip[0])} onChange={v => setClip([toT(data.start, v), clip[1]])} /></Field>
+          <Field group label="По"><TimeField seconds title="Конец отрезка" value={hms(clip[1])} onChange={v => setClip([clip[0], toT(data.start, v)])} /></Field>
           <div className="clip-act">
             <span className="mono">{clip[1] > clip[0] ? Math.round((clip[1] - clip[0]) / 60 * 10) / 10 + ' мин' : 'неверный отрезок'}</span>
             {admin && <button className="btn sm" disabled={!(clip[1] > clip[0])} onClick={async () => {

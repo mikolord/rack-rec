@@ -53,8 +53,6 @@ function UsersPanel({ s }) {
     const r = await api('DELETE', 'users/' + encodeURIComponent(name)).catch(e => ({ ok: false, error: e.message }));
     r.ok ? load() : toast(r.error, true);
   };
-  const camPick = (sel, set) => <div className="chips">{cams.map(c => <button key={c.id} type="button" className={'chip' + (sel.includes(c.id) ? ' on' : '')}
-    onClick={() => set(sel.includes(c.id) ? sel.filter(x => x !== c.id) : [...sel, c.id])}>{c.name}</button>)}</div>;
   return (
     <section className="panel">
       <h3 className="sec">Пользователи <span>{list ? list.length : ''}</span></h3>
@@ -66,32 +64,31 @@ function UsersPanel({ s }) {
           <button className="btn sm" onClick={() => setEdit(edit === u.name ? null : u.name)}>Изменить</button>
           {!(s.user && s.user.name === u.name) && <button className={'btn sm' + (edit === 'del:' + u.name ? ' danger' : '')} onClick={() => del(u.name)}>{edit === 'del:' + u.name ? 'Точно удалить' : 'Удалить'}</button>}
         </div>
-        {edit === u.name && <UserEdit u={u} cams={cams} camPick={camPick} onSave={b => { put(u.name, b); setEdit(null); }} />}
+        {edit === u.name && <UserEdit u={u} cams={cams} onSave={b => { put(u.name, b); setEdit(null); }} />}
       </div>)}
       <div className="mono" style={{ margin: '14px 0 8px' }}>Новый пользователь</div>
       <div className="row">
         <Field label="Имя"><input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} autoCapitalize="off" autoComplete="off" placeholder="mama" /></Field>
         <Field label="Пароль" hint="Не короче 8 знаков"><input type="password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} autoComplete="new-password" /></Field>
       </div>
-      <div className="seg" style={{ marginBottom: 10 }}>{[['viewer', 'Зритель'], ['admin', 'Администратор']].map(([k, l]) => <button key={k} className={f.role === k ? 'on' : ''} onClick={() => setF({ ...f, role: k })}>{l}</button>)}</div>
+      <div className="seg" style={{ marginBottom: 10 }}>{[['viewer', 'Зритель'], ['admin', 'Администратор']].map(([k, l]) => <button key={k} type="button" className={f.role === k ? 'on' : ''} onClick={() => setF({ ...f, role: k })}>{l}</button>)}</div>
       {f.role === 'viewer' && <>
-        <label className="check"><input type="checkbox" checked={f.all} onChange={e => setF({ ...f, all: e.target.checked })} /> Все камеры, в том числе будущие</label>
-        {!f.all && camPick(f.cams, v => setF({ ...f, cams: v }))}
+        <Field group label="Какие камеры видит"><CamsPicker cams={cams} value={f.all ? null : f.cams} onChange={v => setF({ ...f, all: v == null, cams: v || [] })} /></Field>
       </>}
       <div className="actions"><button className="btn sm primary" disabled={!f.name || !f.password} onClick={add}>Добавить</button></div>
     </section>
   );
 }
 
-function UserEdit({ u, cams, camPick, onSave }) {
+function UserEdit({ u, cams, onSave }) {
   const [role, setRole] = useState(u.role);
   const [all, setAll] = useState(u.cams == null);
   const [sel, setSel] = useState(u.cams || []);
   const [pw, setPw] = useState('');
   return (
     <div className="user-edit">
-      <div className="seg" style={{ marginBottom: 10 }}>{[['viewer', 'Зритель'], ['admin', 'Администратор']].map(([k, l]) => <button key={k} className={role === k ? 'on' : ''} onClick={() => setRole(k)}>{l}</button>)}</div>
-      {role === 'viewer' && <><label className="check"><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} /> Все камеры</label>{!all && camPick(sel, setSel)}</>}
+      <div className="seg" style={{ marginBottom: 10 }}>{[['viewer', 'Зритель'], ['admin', 'Администратор']].map(([k, l]) => <button key={k} type="button" className={role === k ? 'on' : ''} onClick={() => setRole(k)}>{l}</button>)}</div>
+      {role === 'viewer' && <Field group label="Какие камеры видит"><CamsPicker cams={cams} value={all ? null : sel} onChange={v => { setAll(v == null); setSel(v || []); }} /></Field>}
       <Field label="Новый пароль" hint="Пусто — не менять. После смены пользователь выйдет на всех устройствах."><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" /></Field>
       <div className="actions"><button className="btn sm primary" onClick={() => onSave({ role, cams: role === 'admin' || all ? null : sel, ...(pw ? { password: pw } : {}) })}>Сохранить</button></div>
     </div>
@@ -162,9 +159,9 @@ function TelegramSettings({ s }) {
       <label className="check"><input type="checkbox" checked={n.object} onChange={e => setN({ ...n, object: e.target.checked })} /> Человек, машина, животное (если сама камера их различает, со снимком)</label>
       <label className="check"><input type="checkbox" checked={n.system} onChange={e => setN({ ...n, system: e.target.checked })} /> Проблемы самого регистратора (кончается место, запись встала, перезапуск после сбоя питания)</label>
       <label className="check"><input type="checkbox" checked={!!n.quiet} onChange={e => setN({ ...n, quiet: e.target.checked ? [23, 7] : null })} /> Тихие часы{n.quiet ? '' : ' (ночью не беспокоить)'}</label>
-      {n.quiet && <div className="row" style={{ maxWidth: 320 }}>
-        <Field label="С, час"><input type="number" min="0" max="24" value={n.quiet[0]} onChange={e => setN({ ...n, quiet: [+e.target.value, n.quiet[1]] })} /></Field>
-        <Field label="До, час"><input type="number" min="0" max="24" value={n.quiet[1]} onChange={e => setN({ ...n, quiet: [n.quiet[0], +e.target.value] })} /></Field>
+      {n.quiet && <div className="row quiet-row">
+        <Field group label="С"><TimeField hours title="Тихие часы: с" value={n.quiet[0] % 24} onChange={v => setN({ ...n, quiet: [v, n.quiet[1]] })} /></Field>
+        <Field group label="До"><TimeField hours title="Тихие часы: до" value={n.quiet[1] % 24} onChange={v => setN({ ...n, quiet: [n.quiet[0], v] })} /></Field>
       </div>}
       <div className="actions">
         <button className="btn sm" disabled={!!busy} onClick={test}>{busy === 'test' ? 'Проверяю…' : 'Проверить'}</button>
@@ -173,6 +170,8 @@ function TelegramSettings({ s }) {
     </section>
   );
 }
+
+function dayWord(n) { n = Math.abs(+n) % 100; const k = n % 10; return n > 10 && n < 20 ? 'дней' : k === 1 ? 'день' : k > 1 && k < 5 ? 'дня' : 'дней'; }
 
 function ArchiveSettings({ s }) {
   const st = s.settings || {};
@@ -186,8 +185,8 @@ function ArchiveSettings({ s }) {
     <section className="panel">
       <h3 className="sec">Архив</h3>
       <div className="row">
-        <Field label="Хранить записи, дней" hint="Старше — удаляются сами."><input type="number" min="1" max="365" value={keep} onChange={e => setKeep(e.target.value)} /></Field>
-        <Field label="Оставлять свободным, %" hint="Если места меньше — сначала удаляются самые старые дни."><input type="number" min="3" max="50" value={free} onChange={e => setFree(e.target.value)} /></Field>
+        <Field group label="Хранить записи" hint="Старше — удаляются сами."><Stepper label="Хранить записи" unit={dayWord(keep)} min={1} max={365} value={+keep} onChange={setKeep} /></Field>
+        <Field group label="Оставлять свободным" hint="Если места меньше — сначала удаляются самые старые дни."><Stepper label="Оставлять свободным" unit="%" min={3} max={50} value={+free} onChange={setFree} /></Field>
       </div>
       {s.disk && <div className="kv"><span>Диск для записей</span><b>свободно {fmtBytes(s.disk.free)} из {fmtBytes(s.disk.total)}</b></div>}
       <div className="actions"><button className="btn sm primary" onClick={save}>Сохранить</button></div>
@@ -221,7 +220,7 @@ function SharePanel({ s }) {
   const name = id => ((s.cameras || []).find(c => c.id === id) || {}).name || id;
   const copy = async u => {
     const url = location.origin + u;
-    try { await navigator.clipboard.writeText(url); toast('Ссылка скопирована'); } catch (e) { prompt('Ссылка', url); }
+    try { await navigator.clipboard.writeText(url); toast('Ссылка скопирована'); } catch (e) { askText('Ссылка на отрезок', url, { readOnly: true, hint: 'Браузер не дал скопировать сам: нажми «Скопировать».' }); }
   };
   const revoke = async id => { await api('DELETE', 'shares/' + id).catch(e => toast(e.message, true)); load(); };
   const left = t => { const h = Math.round((t - Date.now() / 1000) / 3600); return h < 1 ? 'меньше часа' : h < 48 ? h + ' ч' : Math.round(h / 24) + ' дн'; };

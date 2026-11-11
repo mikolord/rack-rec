@@ -28,7 +28,7 @@ function ArchiveTools({ cam, cid, day, cur, play }) {
   const d0 = dayStart(day), mine = bms.filter(b => b.t >= d0 && b.t < d0 + 86400);
   const addBm = async () => {
     if (cur == null) { toast('Сначала включи воспроизведение', true); return; }
-    const text = prompt('Подпись закладки', 'Закладка');
+    const text = await askText('Новая закладка', 'Закладка', { label: 'Подпись · ' + hm(cur), ok: 'Добавить' });
     if (text === null) return;
     const r = await api('POST', 'bookmarks', { cam: cid, t: cur, text }).catch(e => ({ ok: false, error: e.message }));
     r.ok ? (toast('Закладка добавлена'), loadBm()) : toast(r.error, true);
@@ -87,7 +87,7 @@ function ArchiveTools({ cam, cid, day, cur, play }) {
         <div className="actions">
           {tl && tl.state === 'work' && <span className="hint-line">Собираю… {Math.round((tl.progress || 0) * 100)} %</span>}
           {tl && tl.url && <a className="btn sm" href={tl.url} download>Скачать ролик</a>}
-          <button className="btn sm primary" disabled={tl && tl.state === 'work'} onClick={() => { tlReset(); tlStart(); }}>Собрать за {day}</button>
+          <button className="btn sm primary" disabled={tl && tl.state === 'work'} onClick={() => { tlReset(); tlStart(); }}>Собрать: {dayTitle(day)}</button>
         </div>
         {tl && tl.error && <div className="note bad">{tl.error}</div>}
         {tl && tl.url && <video className="au-tl-video" src={tl.url} controls playsInline />}
@@ -175,7 +175,7 @@ function BackupPanel() {
       <div className="hint-line" style={{ paddingTop: 0 }}>Камеры, расписания, уведомления и пользователи в одном файле. Записи в копию не входят.</div>
       <label className="check"><input type="checkbox" checked={pw} onChange={e => setPw(e.target.checked)} /> С паролями камер и токеном Telegram (храни файл бережно)</label>
       <div className="actions" style={{ justifyContent: 'flex-start' }}><a className="btn sm primary" href={'/api/backup' + (pw ? '?pw=1' : '')} download>Скачать копию</a></div>
-      <Field label="Восстановить из файла"><input type="file" accept=".json,application/json" onChange={e => pick(e.target.files[0])} /></Field>
+      <Field group label="Восстановить из файла"><FilePick accept=".json,application/json" label="Выбрать копию…" onPick={pick} /></Field>
       {pre && <>
         <div className="note">В файле: камер {pre.cameras}, пользователей {pre.users}.{pre.warnings.map(w => ' ' + w + '.').join('')}</div>
         <label className="check"><input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} /> Заменить камеры целиком (иначе только добавить новые)</label>
@@ -187,17 +187,30 @@ function BackupPanel() {
 BackupPanel.section = 'update';
 EXT.settings.push(BackupPanel);
 
+function durTxt(s) { const h = Math.floor(s / 3600), m = Math.round(s % 3600 / 60); return h ? h + ' ч' + (m ? ' ' + m + ' мин' : '') : m + ' мин'; }
+
 function DailyReport() {
-  const today = new Date(), iso = d => d.toISOString().slice(0, 10);
-  const [day, setDay] = useState(iso(new Date(today.getTime() - today.getTimezoneOffset() * 60000)));
+  const [day, setDay] = useState(todayIso);
   const [r, setR] = useState(null);
   useEffect(() => { setR(null); api('GET', 'report?day=' + day).then(setR).catch(e => setR({ ok: false, error: e.message })); }, [day]);
   return (
     <section className="panel">
       <h3 className="sec">Сводка за день</h3>
-      <Field label="День"><input type="date" value={day} onChange={e => setDay(e.target.value)} /></Field>
-      {!r ? <div className="hint-line">Считаю…</div> : !r.ok ? <div className="note bad">{r.error}</div> :
-        <pre className="au-report">{r.text}</pre>}
+      <Field group label="День"><DateField value={day} onChange={setDay} title="Сводка за день" /></Field>
+      {!r ? <div className="hint-line">Считаю…</div> : !r.ok ? <div className="note bad">{r.error}</div> : <>
+        {!(r.cams || []).length && <div className="hint-line">Камеры не добавлены.</div>}
+        {(r.cams || []).map(c => {
+          const off = Math.max(0, 86400 - c.online_s), bad = off >= 60 || c.record_errors > 0;
+          return <div key={c.id} className="rep-row">
+            <i className={'sel-dot ' + (bad ? 'off' : 'on')} />
+            <div className="rep-main"><b>{c.name}</b>
+              <small>{bad ? [off >= 60 && 'нет связи ' + durTxt(off), c.record_errors > 0 && 'ошибок записи: ' + c.record_errors].filter(Boolean).join(' · ') : 'всё в порядке'}</small></div>
+            <div className="rep-num"><b>{c.recorded_s >= 60 ? durTxt(c.recorded_s) : '—'}</b><small>запись</small></div>
+            <div className="rep-num"><b>{c.motion}</b><small>движений</small></div>
+          </div>;
+        })}
+        {(r.text || '').split('\n').filter(l => /^Свободно|^Ещё камер/.test(l)).map(l => <div key={l} className="hint-line">{l}</div>)}
+      </>}
     </section>
   );
 }

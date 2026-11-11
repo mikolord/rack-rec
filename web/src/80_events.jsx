@@ -23,8 +23,13 @@ function EventsTab({ s, onArchive }) {
     <div className="events">
       <div className="page-head"><h2>События</h2><button className="btn sm" onClick={load}><Icon n="refresh" /> Обновить</button></div>
       <div className="row ev-filters">
-        <select className="plain" value={cam} onChange={e => setCam(e.target.value)}><option value="">Все камеры</option>{cams.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-        <select className="plain" value={kind} onChange={e => setKind(e.target.value)}><option value="">Все события</option><option value="motion">Движение</option><option value="obj">Люди, машины, животные</option><option value="offline,online">Связь</option></select>
+        <Select className="compact" title="Камера" value={cam} onChange={setCam} options={[{ value: '', label: 'Все камеры', icon: 'grid' },
+          ...cams.map(c => ({ value: c.id, label: c.name, dot: c.online === false ? 'off' : c.enabled ? 'on' : 'idle' }))]} />
+        <Select className="compact" title="События" value={kind} onChange={setKind} options={[
+          { value: '', label: 'Все события', icon: 'bell' },
+          { value: 'motion', label: 'Движение', icon: 'spark' },
+          { value: 'obj', label: 'Люди, машины, животные', sub: 'если камера сама их различает', icon: 'user' },
+          { value: 'offline,online', label: 'Связь с камерами', icon: 'net' }]} />
       </div>
       {list && list.length === 0 && <div className="hint-line">Событий пока нет. Включи детектор движения у камеры (Камеры → настройки камеры).</div>}
       <div className="list">{(list || []).map(e => {

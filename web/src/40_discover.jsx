@@ -10,6 +10,15 @@ function streamLabel(s) {
   return bits.join(' · ');
 }
 
+function streamOpt(s, i) {
+  const bits = [];
+  if (s.width) bits.push(s.width + '×' + s.height);
+  if (s.codec) bits.push(s.codec.toUpperCase());
+  if (s.fps) bits.push(s.fps + ' к/с');
+  if (s.verified === false) bits.push('не проверен');
+  return { value: i, label: s.name || 'Поток ' + (i + 1), sub: bits.join(' · ') };
+}
+
 // Login for a camera: «pick from saved» (the server tries up to 3, cameras lock out after a few wrong ones), one saved login, or a new one.
 function useCreds() {
   const [creds, setCreds] = useState(null);
@@ -20,15 +29,14 @@ function useCreds() {
 function LoginPicker({ creds, v, set, onEnter }) {
   const has = creds && creds.length > 0;
   return <>
-    {has && <Field label="Логин и пароль">
-      <select value={v.mode === 'cred' ? v.credId : v.mode} onChange={e => {
-        const x = e.target.value;
-        set(x === 'auto' || x === 'new' ? { ...v, mode: x } : { ...v, mode: 'cred', credId: x });
-      }}>
-        <option value="auto">Подобрать из сохранённых ({creds.length})</option>
-        {creds.map(c => <option key={c.id} value={c.id}>{c.user}{c.label ? ' · ' + c.label : ''}</option>)}
-        <option value="new">Ввести другие…</option>
-      </select>
+    {has && <Field group label="Логин и пароль">
+      <Select title="Логин и пароль" value={v.mode === 'cred' ? v.credId : v.mode} onChange={x =>
+        set(x === 'auto' || x === 'new' ? { ...v, mode: x } : { ...v, mode: 'cred', credId: x })} options={[
+        { value: 'auto', label: 'Подобрать из сохранённых', sub: `попробую до 3 из ${creds.length}, чтобы камера не заблокировала вход`, icon: 'spark' },
+        { header: 'Сохранённые' },
+        ...creds.map(c => ({ value: c.id, label: c.user, sub: c.label || '', icon: 'key' })),
+        { sep: true },
+        { value: 'new', label: 'Ввести другие…', icon: 'edit' }]} />
     </Field>}
     {(!has || v.mode === 'new') && <>
       <div className="row">
@@ -111,11 +119,12 @@ function ConnectBody({ item, manual, onAdded }) {
     </>}
     {res?.ok && <>
       <div className="note good">Потоков: {res.streams.length}{res.via === 'onvif' ? ' — камера сама рассказала по ONVIF' : ' — подобраны по адресам марки'}{res.credId ? ` · подошёл сохранённый пароль (${res.user})` : ''}.</div>
-      <Field label="Основной поток (просмотр и запись)">
-        <select value={main} onChange={e => setMain(+e.target.value)}>{res.streams.map((s, i) => <option key={i} value={i}>{streamLabel(s)}</option>)}</select>
+      <Field group label="Основной поток (просмотр и запись)">
+        <Select title="Основной поток" value={main} onChange={v => { setMain(+v); if (+v === sub) setSub(-1); }} options={res.streams.map((s, i) => streamOpt(s, i))} />
       </Field>
-      {res.streams.length > 1 && <Field label="Лёгкий поток (превью в плитках)" hint="Экономит камеру и сеть: кадры для плиток берутся из него.">
-        <select value={sub} onChange={e => setSub(+e.target.value)}><option value={-1}>не использовать</option>{res.streams.map((s, i) => i !== main && <option key={i} value={i}>{streamLabel(s)}</option>)}</select>
+      {res.streams.length > 1 && <Field group label="Лёгкий поток (превью в плитках)" hint="Экономит камеру и сеть: кадры для плиток берутся из него.">
+        <Select title="Лёгкий поток" value={sub} onChange={v => setSub(+v)} options={[{ value: -1, label: 'Не использовать' },
+          ...res.streams.map((s, i) => i !== main && streamOpt(s, i))]} />
       </Field>}
       <Field label="Название"><input value={name} onChange={e => setName(e.target.value)} /></Field>
       {err && <div className="note bad">{err.error}</div>}

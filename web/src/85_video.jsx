@@ -11,6 +11,8 @@ extCss('video', `
 
 const CODEC_NAME = { h264: 'H.264', h265: 'H.265 (HEVC)', mpeg4: 'MPEG-4', jpeg: 'MJPEG' };
 const resKey = (w, h) => w + 'x' + h;
+const CODEC_SUB = { h264: 'показывается в любом браузере', h265: 'вдвое меньше места, Chrome не показывает', mpeg4: 'устаревший', jpeg: 'много места, без сжатия между кадрами' };
+const resName = (w, h) => h >= 2160 ? '4K' : h >= 1800 ? '6 Мп' : h >= 1520 ? '4 Мп' : h >= 1296 ? '3 Мп' : h >= 1080 ? 'Full HD' : h >= 720 ? 'HD' : h >= 480 ? 'SD' : 'маленькое';
 
 function VideoProfile({ camId, p, onDone }) {
   const [d, setD] = useState({ codec: p.codec, res: resKey(p.width, p.height), fps: p.fps, bitrate: p.bitrate, gop: p.gop });
@@ -45,14 +47,14 @@ function VideoProfile({ camId, p, onDone }) {
         <span className="mono">{CODEC_NAME[p.codec] || p.codec} · {p.width}×{p.height} · {p.fps} к/с · {p.bitrate} кбит/с</span>
       </div>
       <div className="vs-grid">
-        <Field label="Кодек"><select value={d.codec} onChange={e => setCodec(e.target.value)}>
-          {(p.options.codecs || [p.codec]).map(c => <option key={c} value={c}>{CODEC_NAME[c] || c}</option>)}</select></Field>
-        <Field label="Разрешение"><select value={d.res} onChange={e => setD({ ...d, res: e.target.value })}>
-          {!resList.some(r => resKey(r[0], r[1]) === d.res) && <option value={d.res}>{d.res.replace('x', '×')}</option>}
-          {resList.map(r => <option key={resKey(r[0], r[1])} value={resKey(r[0], r[1])}>{r[0]}×{r[1]}</option>)}</select></Field>
-        <Field label="Кадров в секунду" hint={lim(opt.fps, '')}><input type="number" inputMode="numeric" value={d.fps} min={(opt.fps || [])[0]} max={(opt.fps || [])[1]} onChange={e => setD({ ...d, fps: e.target.value })} /></Field>
-        <Field label="Битрейт, кбит/с" hint={lim(opt.bitrate, '')}><input type="number" inputMode="numeric" value={d.bitrate} min={(opt.bitrate || [])[0]} max={(opt.bitrate || [])[1]} onChange={e => setD({ ...d, bitrate: e.target.value })} /></Field>
-        {p.gop > 0 && <Field label="Ключевой кадр каждые, кадров" hint="Обычно равно частоте кадров × 2"><input type="number" inputMode="numeric" value={d.gop} onChange={e => setD({ ...d, gop: e.target.value })} /></Field>}
+        <Field group label="Кодек"><Select title="Кодек" value={d.codec} onChange={setCodec}
+          options={(p.options.codecs || [p.codec]).map(c => ({ value: c, label: CODEC_NAME[c] || c, sub: CODEC_SUB[c] }))} /></Field>
+        <Field group label="Разрешение"><Select title="Разрешение" value={d.res} onChange={v => setD({ ...d, res: v })} options={[
+          ...(resList.some(r => resKey(r[0], r[1]) === d.res) ? [] : [{ value: d.res, label: d.res.replace('x', '×'), sub: 'сейчас в камере' }]),
+          ...resList.map(r => ({ value: resKey(r[0], r[1]), label: r[0] + '×' + r[1], sub: resName(r[0], r[1]) }))]} /></Field>
+        <Field group label="Кадров в секунду" hint={lim(opt.fps, '')}><Stepper label="Кадров в секунду" value={+d.fps || 0} min={(opt.fps || [])[0] || 1} max={(opt.fps || [])[1] || 60} onChange={v => setD({ ...d, fps: v })} /></Field>
+        <Field group label="Битрейт" hint={lim(opt.bitrate, ' кбит/с')}><Stepper label="Битрейт" unit="кбит/с" step={64} value={+d.bitrate || 0} min={(opt.bitrate || [])[0] || 32} max={(opt.bitrate || [])[1] || 65536} onChange={v => setD({ ...d, bitrate: v })} /></Field>
+        {p.gop > 0 && <Field group label="Ключевой кадр каждые" hint="Обычно равно частоте кадров × 2"><Stepper label="Ключевой кадр" unit="кадров" value={+d.gop || 0} min={1} max={600} onChange={v => setD({ ...d, gop: v })} /></Field>}
       </div>
       <div className="vs-head">
         <span className="vs-est">{gb ? `≈ ${gb} ГБ в сутки при записи этого потока` : ''}</span>

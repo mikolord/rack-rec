@@ -30,10 +30,13 @@ function UploadSettings({ s }) {
       <h3 className="sec">Выгрузка на FTP-сервер</h3>
       <div className="hint-line" style={{ paddingTop: 0 }}>Готовые пятиминутные файлы отправляются на другой сервер (второй NAS, хостинг, роутер с диском). Отправляется только то, что записано после включения.</div>
       <label className="check"><input type="checkbox" checked={!!f.enabled} onChange={e => set('enabled', e.target.checked)} /> Выгружать записи</label>
+      <Field group label="Протокол" hint={(f.proto || 'ftp') === 'ftps' ? 'Пароль и записи идут по сети в зашифрованном виде.' : 'Без шифрования — подходит для своей домашней сети.'}>
+        <div className="seg">{[['ftp', 'FTP'], ['ftps', 'FTPS · с шифрованием']].map(([k, l]) =>
+          <button key={k} type="button" className={(f.proto || 'ftp') === k ? 'on' : ''} onClick={() => set('proto', k)}>{l}</button>)}</div>
+      </Field>
       <div className="row">
-        <Field label="Протокол"><select value={f.proto || 'ftp'} onChange={e => set('proto', e.target.value)}><option value="ftp">FTP</option><option value="ftps">FTPS (с шифрованием)</option></select></Field>
         <Field label="Адрес сервера"><input value={f.host || ''} onChange={e => set('host', e.target.value)} placeholder="192.168.1.50" autoCapitalize="off" /></Field>
-        <Field label="Порт"><input type="number" value={f.port || 21} onChange={e => set('port', e.target.value)} /></Field>
+        <Field label="Порт"><input className="port-in" value={f.port || ''} onChange={e => set('port', e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="21" inputMode="numeric" /></Field>
       </div>
       <div className="row">
         <Field label="Логин"><input value={f.user || ''} onChange={e => set('user', e.target.value)} autoCapitalize="off" autoComplete="off" /></Field>
@@ -42,15 +45,13 @@ function UploadSettings({ s }) {
       </div>
       {f.proto === 'ftps' && <label className="check"><input type="checkbox" checked={!!f.verify} onChange={e => set('verify', e.target.checked)} /> Проверять сертификат сервера (выключи для самоподписанного)</label>}
       <Field label="Что делать с записью на этом диске" group>
-        <div className="seg wide">{[['copy', 'Оставлять копию'], ['buffer', 'Только буфер']].map(([k, l]) => <button key={k} className={f.mode === k ? 'on' : ''} onClick={() => set('mode', k)}>{l}</button>)}</div>
+        <div className="seg wide">{[['copy', 'Оставлять копию'], ['buffer', 'Только буфер']].map(([k, l]) => <button key={k} type="button" className={f.mode === k ? 'on' : ''} onClick={() => set('mode', k)}>{l}</button>)}</div>
         <small>{f.mode === 'buffer' ? 'После отправки файл удаляется с этого диска через указанное число часов. Архив живёт на FTP-сервере; смотреть его здесь можно только за последние часы.' : 'Архив остаётся здесь как раньше, на сервер уходит копия.'}</small>
       </Field>
-      {f.mode === 'buffer' && <Field label="Держать здесь после отправки, часов" hint="0 — удалять сразу после отправки. Если сервер недоступен, файлы ждут на диске и догоняются.">
-        <input type="number" min="0" value={f.hours} onChange={e => set('hours', e.target.value)} /></Field>}
+      {f.mode === 'buffer' && <Field group label="Держать здесь после отправки" hint="0 — удалять сразу после отправки. Если сервер недоступен, файлы ждут на диске и догоняются.">
+        <Stepper label="Держать здесь после отправки" unit="ч" min={0} max={720} value={+f.hours || 0} onChange={v => set('hours', v)} /></Field>}
       <Field label="Камеры" group>
-        <label className="check"><input type="checkbox" checked={f.cams == null} onChange={e => set('cams', e.target.checked ? null : cams.map(c => c.id))} /> Все камеры</label>
-        {f.cams != null && <div className="chips">{cams.map(c => <button key={c.id} type="button" className={'chip' + (f.cams.includes(c.id) ? ' on' : '')}
-          onClick={() => set('cams', f.cams.includes(c.id) ? f.cams.filter(x => x !== c.id) : [...f.cams, c.id])}>{c.name}</button>)}</div>}
+        <CamsPicker cams={cams} value={f.cams == null ? null : f.cams} onChange={v => set('cams', v)} title="Какие камеры выгружать" />
       </Field>
       {text && <div className={'note' + (st.state === 'error' ? ' bad' : '')}>{text}</div>}
       <div className="actions">

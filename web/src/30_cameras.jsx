@@ -74,16 +74,13 @@ function CameraForm({ cam, onClose, onSaved }) {
       {!edit && <div className="seg wide" style={{ marginBottom: 14 }}>{[['onvif', 'ONVIF'], ['rtsp', 'RTSP-ссылка'], ['demo', 'Демо']].map(([k, l]) =>
         <button key={k} className={mode === k ? 'on' : ''} onClick={() => { setMode(k); setRes(null); setF({ ...f, url: k === 'demo' ? 'demo://test' : (f.url === 'demo://test' ? '' : f.url), name: k === 'demo' ? (f.name || 'Демо') : f.name }); }}>{l}</button>)}</div>}
       {!edit && mode === 'onvif' ? <ConnectBody manual onAdded={() => onSaved(null)} /> : <>
-      {!edit && f.url !== 'demo://test' && <Field label="Шаблон адреса по марке" hint="Подставит типичный путь потока. Адрес камеры впиши вместо IP-КАМЕРЫ.">
-        <select value="" onChange={e => {
-          const t = e.target.value; if (!t) return;
+      {!edit && f.url !== 'demo://test' && <Field group label="Шаблон адреса по марке" hint="Подставит типичный путь потока. Адрес камеры впиши вместо IP-КАМЕРЫ.">
+        <Select value="" placeholder="Выбрать марку" title="Марка камеры" onChange={t => {
+          if (!t) return;
           const m = f.url.match(/^(?:rtsp:\/\/)?(?:[^@/]*@)?([^/:]+)(?::(\d+))?/);
           const host = m && m[1] ? m[1] : 'IP-КАМЕРЫ';
           setF({ ...f, url: 'rtsp://' + host + ':' + (m && m[2] ? m[2] : '554') + t }); setRes(null);
-        }}>
-          <option value="">— выбрать марку —</option>
-          {(window.RR_TEMPLATES || []).map(t => <option key={t.name} value={t.path}>{t.name}</option>)}
-        </select>
+        }} options={(window.RR_TEMPLATES || []).map(t => ({ value: t.path, label: t.name, sub: t.path }))} />
       </Field>}
       <Field label="Название"><input value={f.name} onChange={set('name')} placeholder="Двор" autoFocus={!edit} /></Field>
       {f.url !== 'demo://test' && <Field label="Адрес потока" hint="Например rtsp://192.168.1.50:554/stream1. Путь потока у каждой марки свой, он есть в инструкции камеры.">
@@ -97,8 +94,9 @@ function CameraForm({ cam, onClose, onSaved }) {
           <Field label="Логин"><input value={f.user} onChange={set('user')} autoCapitalize="off" autoCorrect="off" autoComplete="off" /></Field>
           <Field label="Пароль"><input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder={edit && cam.hasPassword ? 'не менять' : ''} /></Field>
         </div>
-        <Field label="Транспорт" hint="TCP надёжнее. UDP — только если камера с TCP не дружит.">
-          <select value={f.transport} onChange={set('transport')}><option value="tcp">TCP</option><option value="udp">UDP</option></select>
+        <Field group label="Транспорт" hint="TCP надёжнее. UDP — только если камера с TCP не дружит.">
+          <div className="seg">{[['tcp', 'TCP'], ['udp', 'UDP']].map(([k, l]) =>
+            <button key={k} type="button" className={f.transport === k ? 'on' : ''} onClick={() => { setF({ ...f, transport: k }); setRes(null); }}>{l}</button>)}</div>
         </Field>
       </>}
       <Field group label="Запись в архив" hint={f.record === 'continuous' ? 'Пишет без перерыва кусками по 5 минут, без перекодирования. Старое удаляется само по сроку хранения (Настройки).' : f.record === 'motion' ? 'В архиве остаются только куски с движением (с запасом до и после), тихие удаляются через несколько минут.' : 'Камеру можно смотреть вживую, но в архив она не пишется.'}>
@@ -118,9 +116,7 @@ function CameraForm({ cam, onClose, onSaved }) {
       </Field>}
       {edit && <ExtList list={EXT.camera} cam={cam} />}
       {edit && cam.rec && cam.rec.state === 'error' && <div className="note bad">Запись: {cam.rec.error}{cam.rec.restarts ? ` (перезапусков: ${cam.rec.restarts})` : ''}</div>}
-      {edit && <label className="field" style={{ gridAutoFlow: 'column', justifyContent: 'start', alignItems: 'center', gap: 10 }}>
-        <input type="checkbox" style={{ width: 20, height: 20 }} checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} /><span>Камера включена</span>
-      </label>}
+      {edit && <label className="check"><input type="checkbox" checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} /> Камера включена</label>}
       {res && res.ok && <div className="note good">Камера отвечает: {res.codec ? res.codec.toUpperCase() : '?'}, {res.width}×{res.height}{res.fps ? ', ' + res.fps + ' к/с' : ''}{res.audio ? ', есть звук' : ''}.{res.codec && res.codec !== 'h264' ? ' Для просмотра в браузере поток будет перекодироваться (нагрузка на процессор).' : ''}</div>}
       {res && res.ok === false && <div className="note bad">{res.error}</div>}
       <div className="actions">
@@ -173,22 +169,29 @@ function MaskEditor({ camId, mask, onChange }) {
 // Weekly recording plan (Dahua «расписание записи»): a default mode + rules «these days, from–to, this mode»; the last matching rule wins.
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const MODE_OPTS = [['continuous', 'постоянно'], ['motion', 'по движению'], ['off', 'не писать']];
+const MODE_SEL = [
+  { value: 'continuous', label: 'Писать постоянно', dot: 'rec' },
+  { value: 'motion', label: 'Писать по движению', dot: 'on' },
+  { value: 'off', label: 'Не писать', dot: 'idle' }];
 function ScheduleEditor({ v, onChange }) {
   const s = v || { default: 'motion', rules: [] };
   const set = (i, patch) => onChange({ ...s, rules: s.rules.map((r, j) => j === i ? { ...r, ...patch } : r) });
   return (
     <div className="sched">
-      <Field label="Всё остальное время">
-        <select value={s.default} onChange={e => onChange({ ...s, default: e.target.value })}>{MODE_OPTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      <Field group label="Всё остальное время">
+        <Select value={s.default} title="Всё остальное время" onChange={v => onChange({ ...s, default: v })} options={MODE_SEL} />
       </Field>
       {s.rules.map((r, i) => <div key={i} className="sched-rule">
-        <div className="chips">{DAYS.map((d, n) => <button key={n} type="button" className={'chip' + (r.days.includes(n) ? ' on' : '')}
+        <div className="sched-top">
+          <span className="sched-n">Правило {i + 1}</span>
+          <button type="button" className="btn sm danger" onClick={() => onChange({ ...s, rules: s.rules.filter((_, j) => j !== i) })}>Убрать</button>
+        </div>
+        <div className="sched-days">{DAYS.map((d, n) => <button key={n} type="button" className={r.days.includes(n) ? 'on' : ''} aria-pressed={r.days.includes(n)}
           onClick={() => set(i, { days: r.days.includes(n) ? r.days.filter(x => x !== n) : [...r.days, n].sort() })}>{d}</button>)}</div>
-        <div className="row" style={{ alignItems: 'flex-end' }}>
-          <Field label="С"><input type="time" value={r.from} onChange={e => set(i, { from: e.target.value })} /></Field>
-          <Field label="До"><input type="time" value={r.to} onChange={e => set(i, { to: e.target.value })} /></Field>
-          <Field label="Режим"><select value={r.mode} onChange={e => set(i, { mode: e.target.value })}>{MODE_OPTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
-          <button type="button" className="btn sm" style={{ flex: 'none', marginBottom: 12 }} onClick={() => onChange({ ...s, rules: s.rules.filter((_, j) => j !== i) })}>Убрать</button>
+        <div className="sched-grid">
+          <Field group label="С"><TimeField title="Начало" value={r.from} onChange={v => set(i, { from: v })} /></Field>
+          <Field group label="До"><TimeField title="Конец" value={r.to} onChange={v => set(i, { to: v })} /></Field>
+          <Field group label="Режим"><Select value={r.mode} title="Режим записи" onChange={v => set(i, { mode: v })} options={MODE_SEL} /></Field>
         </div>
       </div>)}
       {s.rules.length < 12 && <button type="button" className="btn sm" onClick={() => onChange({ ...s, rules: [...s.rules, { days: [5, 6], from: '00:00', to: '23:59', mode: 'continuous' }] })}><Icon n="plus" /> Правило</button>}

@@ -79,7 +79,7 @@ function Ptz({ cam }) {
     setBusy(false);
   };
   const mv = (x, y, zoom = 0) => go({ op: 'move', x, y, zoom, seconds: 0.4 });
-  const save = () => { const n = prompt('Название позиции', 'Позиция ' + ((info.presets || []).length + 1)); if (n) go({ op: 'save', name: n }).then(() => api('GET', 'cameras/' + cam.id + '/ptz').then(setInfo)); };
+  const save = async () => { const n = await askText('Запомнить позицию', 'Позиция ' + ((info.presets || []).length + 1), { label: 'Название', ok: 'Запомнить' }); if (n) go({ op: 'save', name: n }).then(() => api('GET', 'cameras/' + cam.id + '/ptz').then(setInfo)); };
   return (
     <div className={'ptz' + (busy ? ' busy' : '')}>
       <div className="ptz-pad">
@@ -94,8 +94,8 @@ function Ptz({ cam }) {
         <span />
       </div>
       <div className="ptz-zoom"><button onClick={() => mv(0, 0, 0.5)} aria-label="Приблизить">+</button><button onClick={() => mv(0, 0, -0.5)} aria-label="Отдалить">−</button></div>
-      {(info.presets || []).length > 0 && <select className="ptz-presets" value="" onChange={e => e.target.value && go({ op: 'goto', preset: e.target.value })}>
-        <option value="">Позиции…</option>{info.presets.map(p => <option key={p.token} value={p.token}>{p.name || p.token}</option>)}</select>}
+      {(info.presets || []).length > 0 && <Select className="ptz-presets compact" title="Перейти к позиции" value="" placeholder="Позиции" onChange={v => go({ op: 'goto', preset: v })}
+        options={info.presets.map(p => ({ value: p.token, label: p.name || p.token, icon: 'spark' }))} />}
       <button className="ptz-save" onClick={save}>Запомнить позицию</button>
     </div>
   );
