@@ -112,6 +112,7 @@ function App() {
         <button className="icon-btn" onClick={toggleTheme} aria-label="Тема"><Icon n={theme === 'dark' ? 'sun' : 'moon'} /></button>
       </header>
       <main>
+        {tab === 'live' && <div className="page-head"><h2>Просмотр</h2><span className="ph-sub">{cams.length ? `${online} из ${shown.length} в сети` : ''}</span></div>}
         {tab === 'live' && <Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} />}
         {tab === 'live' && (shown.length === 0
           ? <div className="empty">

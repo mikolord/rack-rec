@@ -413,3 +413,163 @@ html[data-look="aurora"] .tabs button.on { background: var(--card); color: var(-
   html[data-look="aurora"] .dock.mini button:not(.on) { display: none; }
 }
 html:not([data-look="aurora"]) .dock-lens { display: none; }
+/* ═══ «Аврора» v2: весь интерфейс как приложение Apple — крупные заголовки, сгруппированные списки, переключатели iOS, листы с ручкой ═══ */
+html[data-look="aurora"] body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif; letter-spacing: -.01em; }
+html[data-look="aurora"] main { max-width: 1240px; }
+html[data-look="aurora"] .page-head { margin: 14px 2px 16px; align-items: flex-end; }
+html[data-look="aurora"] .page-head h2 { font-size: 34px; line-height: 1.1; font-weight: 700; letter-spacing: -.03em; }
+html[data-look="aurora"] .ph-sub { color: var(--text2); font-size: 15px; padding-bottom: 4px; }
+html[data-look="aurora"] .hint-line { color: var(--text2); font-size: 13.5px; line-height: 1.45; }
+html[data-look="aurora"] .field small { color: var(--text2); font-size: 12.5px; line-height: 1.4; }
+
+/* сгруппированные списки (inset grouped) */
+html[data-look="aurora"] .panel { padding: 4px 16px 14px; margin-bottom: 22px; border-radius: 20px; animation: au-in .4s cubic-bezier(.2,.8,.2,1) both; }
+html[data-look="aurora"] .panel > h3.sec:first-child { margin: 14px 0 8px; font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
+html[data-look="aurora"] h3.sec { margin: 26px 4px 10px; font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
+html[data-look="aurora"] .kv { padding: 12px 0; min-height: 44px; align-items: center; font-size: 15.5px; border-bottom: .5px solid var(--line); }
+html[data-look="aurora"] .kv span { color: var(--text); }
+html[data-look="aurora"] .kv b { color: var(--text2); font-weight: 400; text-align: right; }
+html[data-look="aurora"] .list { gap: 10px; }
+html[data-look="aurora"] :is(.cam-row, .ev-row) { padding: 12px; gap: 14px; border-radius: 20px; transition: transform .2s cubic-bezier(.3,1.4,.5,1); }
+html[data-look="aurora"] :is(.cam-row, .ev-row):active { transform: scale(.985); }
+html[data-look="aurora"] .ev-row:is(.motion, .bad, .good) { border-left: 0; }
+html[data-look="aurora"] .ev-row.motion .thumb, html[data-look="aurora"] .ev-row.motion img { box-shadow: 0 0 0 2px #ff9f0a; }
+html[data-look="aurora"] .ev-row.bad { box-shadow: var(--au-card), inset 4px 0 0 #ff3b30; }
+html[data-look="aurora"] .ev-row.good { box-shadow: var(--au-card), inset 4px 0 0 #34c759; }
+html[data-look="aurora"] :is(.thumb, .ev-mini img, .ev-mini .thumb) { border-radius: 12px; border: 0; }
+html[data-look="aurora"] .cam-info b { font-size: 16px; font-weight: 600; }
+html[data-look="aurora"] .user-row { border-bottom: .5px solid var(--line); padding: 12px 0; }
+
+/* поля и выбор */
+html[data-look="aurora"] :is(.field input, .field select, input.plain, select.plain, .field textarea) { height: 46px; padding: 0 14px; font-size: 16px; background: var(--bg2); transition: box-shadow .2s; }
+html[data-look="aurora"][data-theme="dark"] :is(.field input, .field select, input.plain, select.plain) { background: rgba(118,118,128,.24); }
+html[data-look="aurora"] :is(.field select, select.plain) { -webkit-appearance: none; appearance: none; padding-right: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center; background-size: 18px; }
+html[data-look="aurora"] .field input[type=range], html[data-look="aurora"] input[type=range] { -webkit-appearance: none; appearance: none; height: 30px; padding: 0; background: transparent; box-shadow: none; }
+html[data-look="aurora"] input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--fill2); }
+html[data-look="aurora"] input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -12px; border-radius: 50%; background: #fff; box-shadow: 0 0.5px 4px rgba(0,0,0,.3), 0 3px 8px rgba(0,0,0,.15); }
+html[data-look="aurora"] input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--fill2); }
+html[data-look="aurora"] input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0.5px 4px rgba(0,0,0,.3); }
+html[data-look="aurora"] input[type=range]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--accent); }
+
+/* флажок-строка = ячейка iOS с переключателем справа */
+html[data-look="aurora"] label.check { display: flex; flex-direction: row-reverse; justify-content: space-between; align-items: center; gap: 14px; min-height: 48px; margin: 0; padding: 8px 0; color: var(--text); font-size: 15.5px; border-bottom: .5px solid var(--line); }
+html[data-look="aurora"] label.check input { -webkit-appearance: none; appearance: none; flex: none; width: 51px; height: 31px; margin: 0; border-radius: 16px; background: var(--fill2); position: relative; cursor: pointer; transition: background .25s; }
+html[data-look="aurora"] label.check input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.15), 0 1px 1px rgba(0,0,0,.16); transition: transform .3s cubic-bezier(.3,1.4,.5,1); }
+html[data-look="aurora"] label.check input:checked { background: #34c759; }
+html[data-look="aurora"] label.check input:checked::after { transform: translateX(20px); }
+html[data-look="aurora"] label.check input:disabled { opacity: .5; }
+html[data-look="aurora"] .pick-bar label.check, html[data-look="aurora"] .lv-bar label.check { border: 0; min-height: 0; padding: 0; }
+/* выбор камер галочкой — кружок как в «Фото» */
+html[data-look="aurora"] .pick input { -webkit-appearance: none; appearance: none; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--text3); background: transparent; position: relative; transition: background .2s, border-color .2s; }
+html[data-look="aurora"] .pick input:checked { background: var(--accent); border-color: var(--accent); }
+html[data-look="aurora"] .pick input:checked::after { content: ''; position: absolute; left: 7px; top: 3px; width: 6px; height: 11px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+html[data-look="aurora"] .cam-row.picked { box-shadow: var(--au-card), 0 0 0 2px var(--accent); }
+
+/* кнопки */
+html[data-look="aurora"] .btn { min-height: 44px; padding: 0 20px; transition: transform .2s cubic-bezier(.3,1.4,.5,1), filter .2s, background .2s; }
+html[data-look="aurora"] .btn:active:not(:disabled) { transform: scale(.96); filter: brightness(.92); }
+html[data-look="aurora"] .btn.sm { min-height: 34px; padding: 0 14px; }
+html[data-look="aurora"] .btn:not(.primary):not(.danger) { color: var(--accent); }
+html[data-look="aurora"] .icon-btn { transition: transform .2s cubic-bezier(.3,1.4,.5,1); }
+html[data-look="aurora"] .icon-btn:active { transform: scale(.9); }
+html[data-look="aurora"] .wide-btn { width: 100%; margin-top: 4px; }
+html[data-look="aurora"] .actions { margin-top: 14px; }
+html[data-look="aurora"] .seg { padding: 2px; border-radius: 10px; background: var(--fill); }
+html[data-look="aurora"] .seg button { border-radius: 8px; font-size: 13.5px; font-weight: 500; padding: 7px 14px; transition: background .25s, box-shadow .25s; }
+html[data-look="aurora"] .seg button.on { background: var(--card); color: var(--text); box-shadow: 0 3px 8px rgba(0,0,0,.12), 0 3px 1px rgba(0,0,0,.04); }
+html[data-look="aurora"][data-theme="dark"] .seg button.on { background: #636366; color: #fff; }
+html[data-look="aurora"] .chip { transition: background .2s, transform .2s; }
+html[data-look="aurora"] .chip:active { transform: scale(.95); }
+
+/* Настройки как в iPhone */
+html[data-look="aurora"] .set-split.wide { display: grid; grid-template-columns: 320px 1fr; gap: 28px; max-width: 1180px; align-items: start; }
+html[data-look="aurora"] .set-split.wide .set-side { position: sticky; top: 24px; }
+html[data-look="aurora"] .set-me { width: 100%; display: flex; align-items: center; gap: 14px; padding: 12px 14px; margin-bottom: 22px; border: 0; border-radius: 20px; background: var(--card); box-shadow: var(--au-card); text-align: left; color: var(--text); }
+html[data-look="aurora"] .set-me img { width: 56px; height: 56px; border-radius: 50%; }
+html[data-look="aurora"] .set-me span { flex: 1; min-width: 0; display: grid; gap: 2px; }
+html[data-look="aurora"] .set-me b { font-size: 19px; font-weight: 600; }
+html[data-look="aurora"] .set-me small { color: var(--text2); font-size: 13px; }
+html[data-look="aurora"] .set-me > svg.ic, html[data-look="aurora"] .set-cell > svg.ic { color: var(--text3); width: 16px; height: 16px; stroke-width: 2.4; }
+html[data-look="aurora"] .set-group { border-radius: 20px; background: var(--card); box-shadow: var(--au-card); overflow: hidden; margin-bottom: 22px; }
+html[data-look="aurora"] .set-cell { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 50px; padding: 0 14px; border: 0; background: transparent; text-align: left; color: var(--text); font-size: 16px; position: relative; }
+html[data-look="aurora"] .set-cell span { flex: 1; }
+html[data-look="aurora"] .set-cell + .set-cell::before { content: ''; position: absolute; top: 0; left: 58px; right: 0; border-top: .5px solid var(--line); }
+html[data-look="aurora"] .set-cell:active { background: var(--fill); }
+html[data-look="aurora"] .set-cell.on { background: var(--accent); color: #fff; }
+html[data-look="aurora"] .set-cell.on > svg.ic { color: rgba(255,255,255,.8); }
+html[data-look="aurora"] .set-cell.on + .set-cell::before { border-color: transparent; }
+html[data-look="aurora"] .set-tile { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; color: #fff; }
+html[data-look="aurora"] .set-tile svg.ic { width: 18px; height: 18px; stroke-width: 2; }
+html[data-look="aurora"] .set-pane { min-width: 0; animation: au-push .38s cubic-bezier(.2,.8,.2,1) both; }
+html[data-look="aurora"] .set-split.wide .set-pane { animation: au-in .3s ease both; }
+html[data-look="aurora"] .set-split.wide .set-pane > .page-head { margin-top: 14px; }
+html[data-look="aurora"] .nav-back { display: inline-flex; align-items: center; gap: 2px; margin: 6px 0 -4px -6px; padding: 6px 8px; border: 0; background: none; color: var(--accent); font-size: 17px; }
+html[data-look="aurora"] .nav-back svg.ic { width: 24px; height: 24px; stroke-width: 2.4; }
+html:not([data-look="aurora"]) .set-side .set-me, html:not([data-look="aurora"]) .nav-back svg { display: none; }
+
+/* листы: ручка, крупный заголовок */
+html[data-look="aurora"] .sheet { padding: 10px 18px calc(20px + var(--sab)); }
+html[data-look="aurora"] .sheet::before { content: ''; display: block; width: 36px; height: 5px; border-radius: 3px; background: var(--fill2); margin: 0 auto 10px; }
+@media (min-width: 700px) { html[data-look="aurora"] .sheet::before { display: none; } html[data-look="aurora"] .sheet { padding-top: 20px; max-width: 600px; } }
+html[data-look="aurora"] .sheet h3 { font-size: 22px; font-weight: 700; letter-spacing: -.02em; margin-bottom: 18px; }
+html[data-look="aurora"] .sheet h3 .icon-btn { width: 30px; height: 30px; color: var(--text2); }
+html[data-look="aurora"] .sheet h3 .icon-btn svg.ic { width: 16px; height: 16px; stroke-width: 2.6; }
+html[data-look="aurora"] .sheet .panel { background: var(--bg2); box-shadow: none; }
+html[data-look="aurora"][data-theme="dark"] .sheet .panel { background: rgba(118,118,128,.16); }
+html[data-look="aurora"] .sheet :is(.found-item, .bulk-row, .sched, .user-edit, .note) { background: var(--fill); }
+
+/* «Просмотр»: камеры как плитки «Дома» */
+html[data-look="aurora"] .lv-grid { gap: 12px; }
+html[data-look="aurora"] .lv-grid.fixed { gap: 8px; }
+html[data-look="aurora"] .lv-cell { border-radius: 22px; box-shadow: var(--au-card); transition: transform .3s cubic-bezier(.3,1.4,.5,1); animation: au-in .45s cubic-bezier(.2,.8,.2,1) both; }
+html[data-look="aurora"] .lv-cell:active { transform: scale(.97); }
+html[data-look="aurora"] .lv-top { top: auto; bottom: 0; padding: 28px 14px 12px; background: linear-gradient(transparent, rgba(0,0,0,.65)); font-size: 14px; }
+html[data-look="aurora"] .lv-top b { font-size: 15px; }
+html[data-look="aurora"] .lv-bar { gap: 10px; }
+html[data-look="aurora"] .tile { border-radius: 22px; }
+html[data-look="aurora"] .rec-chip { top: 12px; right: 12px; background: rgba(0,0,0,.4); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); padding: 4px 9px; }
+html[data-look="aurora"] .live-chip { background: #ff3b30; padding: 4px 9px; }
+html[data-look="aurora"] .motion-chip { background: #ff9f0a; color: #000; padding: 4px 9px; }
+
+/* окно камеры: стеклянные кнопки */
+html[data-look="aurora"] .viewer .vbar { background: linear-gradient(rgba(0,0,0,.55), transparent); padding-bottom: 30px; }
+html[data-look="aurora"] .viewer .vbar b { font-size: 17px; }
+html[data-look="aurora"] .viewer .icon-btn { width: 44px; height: 44px; border: .5px solid rgba(255,255,255,.22); background: rgba(40,40,44,.45); backdrop-filter: blur(20px) saturate(1.8); -webkit-backdrop-filter: blur(20px) saturate(1.8); }
+html[data-look="aurora"] .ptz button, html[data-look="aurora"] .ptz select { border: .5px solid rgba(255,255,255,.22); background: rgba(40,40,44,.45); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-radius: 14px; }
+html[data-look="aurora"] .ptz-pad { border-radius: 50%; }
+html[data-look="aurora"] .ptz-pad button { border-radius: 50%; }
+
+/* архив: шкала как в «Фото» */
+html[data-look="aurora"] .tl-bar { height: 72px; background: var(--card); box-shadow: var(--au-card); }
+html[data-look="aurora"] .tl-rec { top: 18px; bottom: 18px; border-radius: 6px; background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 85%, #fff), var(--accent)); }
+html[data-look="aurora"] .tl-head { width: 3px; margin-left: -1.5px; border-radius: 2px; background: #ff9f0a; box-shadow: none; }
+html[data-look="aurora"] .tl-knob { background: #fff; border: 0; box-shadow: 0 1px 6px rgba(0,0,0,.35); }
+html[data-look="aurora"] .tl-bubble { background: var(--text); color: var(--t-inv); font-family: inherit; font-weight: 600; }
+html[data-look="aurora"] .tl-ev { background: #ff9f0a; height: 5px; border-radius: 3px; bottom: 6px; }
+html[data-look="aurora"] .tl-mini { background: var(--fill); height: 24px; border-radius: 8px; }
+html[data-look="aurora"] .tl-win { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 7px; }
+html[data-look="aurora"] .tl-mhead { background: #ff9f0a; }
+html[data-look="aurora"] .tl-ticks span { font-family: inherit; font-size: 11px; font-variant-numeric: tabular-nums; }
+html[data-look="aurora"] .arch-ctl .icon-btn { font-family: inherit; font-weight: 600; }
+html[data-look="aurora"] .arch-ctl .icon-btn.big { background: var(--accent); color: #fff; width: 54px; height: 54px; box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 40%, transparent); }
+html[data-look="aurora"] .player-time { font-family: inherit; font-weight: 600; font-variant-numeric: tabular-nums; border-radius: 999px; background: rgba(0,0,0,.4); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); padding: 4px 10px; }
+html[data-look="aurora"] .clip .field { width: 170px; }
+
+/* вход и пустые экраны */
+html[data-look="aurora"] .auth { margin-top: 10vh; max-width: 400px; padding: 28px 24px; text-align: center; background: var(--card); border-radius: 28px; box-shadow: var(--au-card), var(--au-float); animation: au-in .5s cubic-bezier(.2,.8,.2,1) both; }
+html[data-look="aurora"] .auth img { width: 84px; height: 84px; border-radius: 22px; margin: 0 auto; box-shadow: 0 10px 30px rgba(0,0,0,.2); }
+html[data-look="aurora"] .auth h1 { font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
+html[data-look="aurora"] .auth .field { text-align: left; }
+html[data-look="aurora"] .auth .btn { width: 100%; margin-top: 8px; }
+html[data-look="aurora"] .empty .lens { width: 110px; height: 110px; border: 0; background: var(--card); box-shadow: var(--au-card), var(--au-float); }
+html[data-look="aurora"] .empty h2 { font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
+html[data-look="aurora"] .problems { padding: 14px 16px; }
+html[data-look="aurora"] .problems b { color: #ff3b30; font-weight: 600; }
+
+/* анимации */
+@keyframes au-in { from { opacity: 0; transform: translateY(10px) scale(.99); } to { opacity: 1; transform: none; } }
+@keyframes au-push { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+html[data-look="aurora"] .sheet { animation: au-sheet .42s cubic-bezier(.2,.9,.25,1) both; }
+@keyframes au-sheet { from { transform: translateY(40px) scale(.98); opacity: 0; } to { transform: none; opacity: 1; } }

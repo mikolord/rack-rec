@@ -263,10 +263,21 @@ function AiSettings() {
   );
 }
 
+// [id, title, admin only, icon, tile colour, group]
 const SET_SECS = [
-  ['net', 'Сеть', true], ['disk', 'Диск и запись', true], ['notify', 'Уведомления', true], ['privacy', 'Конфиденциальность', false],
-  ['share', 'Общий доступ', true], ['update', 'Обновление', true], ['ai', 'AI-функции', true], ['about', 'О программе', false],
+  ['net', 'Сеть', true, 'net', '#0a84ff', 1], ['disk', 'Диск и запись', true, 'disk', '#8e8e93', 1],
+  ['notify', 'Уведомления', true, 'bell', '#ff3b30', 2], ['privacy', 'Конфиденциальность', false, 'lock', '#5856d6', 2],
+  ['share', 'Общий доступ', true, 'share', '#34c759', 2],
+  ['update', 'Обновление', true, 'up', '#ff9500', 3], ['ai', 'AI-функции', true, 'spark', '#af52de', 3], ['about', 'О программе', false, 'info', '#636366', 3],
 ];
+
+function useWide(q) {
+  const [w, setW] = useState(() => matchMedia(q).matches);
+  useEffect(() => { const m = matchMedia(q); const f = () => setW(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, [q]);
+  return w;
+}
+
+function SetTile({ icon, color }) { return <i className="set-tile" style={{ background: color }}><Icon n={icon} /></i>; }
 
 function SettingsTab({ s, mode, setMode, onLogout, admin }) {
   const [old, setOld] = useState('');
@@ -276,7 +287,11 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
   const secs = SET_SECS.filter(x => admin || !x[2]);
   const [sec0, setSec] = useState(lsGet('rr_set_sec', 'about'));
   const sec = secs.some(x => x[0] === sec0) ? sec0 : secs[0][0];
-  const pick = k => { setSec(k); lsSet('rr_set_sec', k); };
+  const wide = useWide('(min-width: 900px)');
+  const [opened, setOpened] = useState(false);   // phone: list → section → «‹ Настройки»
+  const pick = k => { setSec(k); lsSet('rr_set_sec', k); setOpened(true); window.scrollTo(0, 0); };
+  const meta = secs.find(x => x[0] === sec);
+  const showList = wide || !opened, showPane = wide || opened;
   const change = async () => {
     if (pw !== pw2) { toast('Пароли не совпадают', true); return; }
     setBusy(true);
@@ -286,9 +301,23 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
   };
   const up = s.uptime || 0;
   return (
-    <div className="settings">
-      <div className="page-head"><h2>Настройки</h2></div>
-      <div className="chips">{secs.map(([k, l]) => <button key={k} className={'chip' + (sec === k ? ' on' : '')} onClick={() => pick(k)}>{l}</button>)}</div>
+    <div className={'settings set-split' + (wide ? ' wide' : '')}>
+      {showList && <aside className="set-side">
+        <div className="page-head"><h2>Настройки</h2></div>
+        <button className="set-me" onClick={() => pick('about')}>
+          <img src="/icon.svg" alt="" />
+          <span><b>Rack Rec</b><small>{s.user ? s.user.name + ' · ' + (s.user.role === 'admin' ? 'администратор' : 'зритель') : 'администратор'} · версия {s.version}</small></span>
+          <Icon n="chev" />
+        </button>
+        {[1, 2, 3].map(g => { const items = secs.filter(x => x[5] === g); return items.length ? <div key={g} className="set-group">
+          {items.map(([k, l, , ic, col]) => <button key={k} className={'set-cell' + (wide && sec === k ? ' on' : '')} onClick={() => pick(k)}>
+            <SetTile icon={ic} color={col} /><span>{l}</span><Icon n="chev" />
+          </button>)}
+        </div> : null; })}
+      </aside>}
+      {showPane && <div className="set-pane" key={sec}>
+      {!wide && <button className="nav-back" onClick={() => setOpened(false)}><Icon n="back" />Настройки</button>}
+      <div className="page-head"><h2>{meta ? meta[1] : ''}</h2></div>
       {sec === 'net' && <><NetworkSettings s={s} /><ExtList list={EXT.settings} section="net" s={s} /></>}
       {sec === 'disk' && <><ArchiveSettings s={s} /><SystemPanel s={s} /><ExtList list={EXT.settings} section="disk" s={s} /></>}
       {sec === 'notify' && <><TelegramSettings s={s} /><ExtList list={EXT.settings} section="notify" s={s} /></>}
@@ -323,8 +352,9 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
           <div className="kv"><span>Камер</span><b>{(s.cameras || []).length}</b></div>
         </section>
         {admin && <ExtList list={EXT.settings} section="about" s={s} />}
-        <div className="actions" style={{ justifyContent: 'flex-start' }}><button className="btn danger" onClick={onLogout}><Icon n="logout" /> Выйти</button></div>
+        <button className="btn danger wide-btn" onClick={onLogout}><Icon n="logout" /> Выйти</button>
       </>}
+      </div>}
     </div>
   );
 }
