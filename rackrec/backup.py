@@ -60,9 +60,9 @@ def _load(data):
             addresses.add(clean)
             if cam.get('sub') and ff.normalize(cam['sub'])[0]!=cam['sub']:raise ValueError()
             if 'enabled' in cam and not isinstance(cam['enabled'],bool):raise ValueError()
-            if cam.get('record','off') not in ('off','continuous','motion'):raise ValueError()
+            if cam.get('record','off') not in ('off','continuous','motion','schedule'):raise ValueError()
             if cam.get('transport','tcp') not in ('tcp','udp'):raise ValueError()
-            if cam.get('audio','off') not in ('off','on'):raise ValueError()
+            if cam.get('audio') not in (None,'off','on'):raise ValueError()   # null = the camera stream has no sound
             for key in ('codec','audio_codec'):
                 if cam.get(key) is not None and (not isinstance(cam[key],str) or len(cam[key])>64):raise ValueError()
             for key,maximum in (('width',32768),('height',32768),('fps',240)):

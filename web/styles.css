@@ -317,3 +317,99 @@ select.plain { height: 40px; padding: 0 10px; border: 1px solid var(--line2); ba
 .tl-mhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--red); }
 .tl-win { position: absolute; top: 0; bottom: 0; min-width: 6px; border: 2px solid var(--text); border-radius: 5px; background: color-mix(in srgb, var(--text) 10%, transparent); box-sizing: border-box; pointer-events: none; }
 .tl-help { font-size: 11px; color: var(--text3); margin-top: 6px; }
+
+/* ═══ «Аврора» (из Rack Live, Apple Liquid Glass): стекло только у навигации, содержимое — сплошные карточки на холсте с точками ═══ */
+html[data-look="aurora"] { --r: 14px; --r-lg: 22px; --mono: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif; }
+html[data-look="aurora"][data-theme="light"] {
+  --bg: #ffffff; --bg2: #f2f2f7; --card: #ffffff; --elev: #ffffff; --text: #000; --text2: rgba(60,60,67,.6); --text3: rgba(60,60,67,.36);
+  --line: rgba(60,60,67,.12); --line2: rgba(60,60,67,.2); --fill: rgba(120,120,128,.12); --fill2: rgba(120,120,128,.2); --t-inv: #fff;
+  --accent: #1f6feb; --au-glass: rgba(255,255,255,.55); --au-rim: rgba(255,255,255,.85); --au-dots: rgba(60,60,67,.2); --au-lens: rgba(120,120,128,.16);
+  --au-float: 0 8px 28px rgba(0,0,0,.12), 0 1px 3px rgba(0,0,0,.06); --au-card: 0 0 0 .5px rgba(0,0,0,.06), 0 2px 6px rgba(0,0,0,.04), 0 10px 30px rgba(0,0,0,.05);
+}
+html[data-look="aurora"][data-theme="dark"] {
+  --bg: #000; --bg2: #1c1c1e; --card: #1c1c1e; --elev: #1c1c1e; --text: #fff; --text2: rgba(235,235,245,.6); --text3: rgba(235,235,245,.32);
+  --line: rgba(84,84,88,.55); --line2: rgba(84,84,88,.8); --fill: rgba(118,118,128,.24); --fill2: rgba(118,118,128,.36); --t-inv: #000;
+  --accent: #3d8bff; --au-glass: rgba(40,40,44,.5); --au-rim: rgba(255,255,255,.16); --au-dots: rgba(255,255,255,.11); --au-lens: rgba(255,255,255,.14);
+  --au-float: 0 8px 28px rgba(0,0,0,.5); --au-card: 0 0 0 .5px rgba(255,255,255,.06);
+}
+html[data-look="aurora"] body { background: var(--bg) radial-gradient(var(--au-dots) 1px, transparent 1.2px) 0 0 / 22px 22px fixed; font-size: 15px; }
+html[data-look="aurora"] .mono { letter-spacing: 0; text-transform: none; font-size: 12.5px; }
+html[data-look="aurora"] h3.sec { letter-spacing: -.01em; text-transform: none; font-size: 15px; font-weight: 600; color: var(--text); }
+html[data-look="aurora"] h3.sec span { color: var(--text3); font-weight: 500; }
+html[data-look="aurora"] .field > span { letter-spacing: 0; text-transform: none; font-size: 13px; color: var(--text2); }
+html[data-look="aurora"] .page-head h2 { font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
+/* сплошные системные карточки */
+html[data-look="aurora"] :is(.panel, .tile, .cam-row, .ev-row, .search-bar, .nets, .clip, .locks, .lv-cell.empty) { border: 0; border-radius: var(--r-lg); background: var(--card); box-shadow: var(--au-card); }
+html[data-look="aurora"] .panel { padding: 6px 18px 16px; }
+html[data-look="aurora"] :is(.found-item, .bulk-row, .sched, .user-edit) { border: 0; background: var(--bg2); border-radius: 14px; }
+html[data-look="aurora"] .kv { border-bottom: .5px solid var(--line); }
+/* капсулы и круги */
+html[data-look="aurora"] .btn { border-radius: 999px; letter-spacing: 0; text-transform: none; font-family: inherit; font-size: 15px; font-weight: 500; border: 0; background: var(--fill); }
+html[data-look="aurora"] .btn.sm { font-size: 13.5px; }
+html[data-look="aurora"] .btn.primary { background: var(--accent); color: #fff; }
+html[data-look="aurora"] a.btn.primary { color: #fff; }
+html[data-look="aurora"] .btn.danger { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
+html[data-look="aurora"] .icon-btn { border: 0; border-radius: 50%; background: var(--fill); }
+html[data-look="aurora"] .chip { border: 0; background: var(--fill); font-size: 13.5px; padding: 7px 14px; }
+html[data-look="aurora"] :is(.chip.on, .seg button.on) { background: var(--accent); color: #fff; }
+html[data-look="aurora"] .seg { border: 0; background: var(--fill); border-radius: 999px; padding: 2px; }
+html[data-look="aurora"] .seg button { border-radius: 999px; }
+html[data-look="aurora"] .badge { letter-spacing: 0; text-transform: none; font-family: inherit; font-size: 11.5px; border: 0; background: var(--fill); border-radius: 999px; }
+html[data-look="aurora"] :is(.field input, .field select, input.plain, select.plain) { border: 0; background: var(--fill); border-radius: 12px; }
+html[data-look="aurora"] :is(.field input, .field select, input.plain):focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+html[data-look="aurora"] .switch { border: 0; background: var(--fill2); width: 50px; height: 30px; border-radius: 15px; }
+html[data-look="aurora"] .switch i { width: 26px; height: 26px; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+html[data-look="aurora"] .switch.on { background: #34c759; }
+html[data-look="aurora"] .switch.on i { background: #fff; transform: translateX(20px); }
+html[data-look="aurora"] .note { border: 0; background: var(--bg2); border-radius: 14px; }
+html[data-look="aurora"] .note.bad { background: color-mix(in srgb, var(--red) 12%, var(--bg2)); }
+html[data-look="aurora"] .note.good { background: color-mix(in srgb, #34c759 12%, var(--bg2)); }
+html[data-look="aurora"] .problems { border: 0; background: color-mix(in srgb, var(--red) 12%, var(--card)); border-radius: var(--r-lg); }
+html[data-look="aurora"] .problems b { letter-spacing: 0; text-transform: none; font-family: inherit; font-size: 14px; }
+html[data-look="aurora"] .tile .bar { border-top: 0; }
+html[data-look="aurora"] :is(.live-chip, .rec-chip, .motion-chip) { letter-spacing: .02em; border-radius: 999px; font-family: inherit; font-weight: 600; }
+html[data-look="aurora"] .lv-cell { border: 0; border-radius: 16px; }
+html[data-look="aurora"] .player { border: 0; border-radius: var(--r-lg); }
+html[data-look="aurora"] .tl-bar { border: 0; border-radius: 14px; }
+html[data-look="aurora"] .tl-mini { border: 0; }
+/* стеклянные листы и окна */
+html[data-look="aurora"] .overlay { background: rgba(0,0,0,.32); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+html[data-look="aurora"] .sheet { border: .5px solid var(--au-rim); background: color-mix(in srgb, var(--elev) 82%, transparent); backdrop-filter: blur(30px) saturate(1.8); -webkit-backdrop-filter: blur(30px) saturate(1.8); border-radius: 28px 28px 0 0; box-shadow: 0 24px 70px rgba(0,0,0,.25); }
+@media (min-width: 700px) { html[data-look="aurora"] .sheet { border-radius: 28px; } }
+html[data-look="aurora"] .toast { border-radius: 999px; background: color-mix(in srgb, var(--elev) 70%, transparent); color: var(--text); backdrop-filter: blur(30px) saturate(1.8); -webkit-backdrop-filter: blur(30px) saturate(1.8); box-shadow: var(--au-float); border: .5px solid var(--au-rim); }
+html[data-look="aurora"] .toast.bad { background: var(--red); color: #fff; }
+/* шапка: парящая стеклянная капсула */
+html[data-look="aurora"] .top { margin: calc(8px + var(--sat)) 12px 0; top: calc(8px + var(--sat)); padding: 8px 8px 8px 12px; border: .5px solid var(--au-rim); border-radius: 999px; background: var(--au-glass); backdrop-filter: blur(30px) saturate(1.8); -webkit-backdrop-filter: blur(30px) saturate(1.8); box-shadow: var(--au-float); }
+html[data-look="aurora"] .brand b { letter-spacing: -.01em; text-transform: none; font-family: inherit; font-size: 16px; }
+html[data-look="aurora"] .brand .sub { letter-spacing: 0; text-transform: none; font-family: inherit; font-size: 12px; }
+html[data-look="aurora"] .brand img { border-radius: 50%; }
+html[data-look="aurora"] .tabs { background: var(--fill); border-radius: 999px; padding: 3px; }
+html[data-look="aurora"] .tabs button { letter-spacing: 0; text-transform: none; font-family: inherit; font-size: 14px; border-radius: 999px; border: 0; color: var(--text); }
+html[data-look="aurora"] .tabs button.on { background: var(--card); color: var(--accent); box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+/* ПК: стеклянная боковая панель */
+@media (min-width: 1000px) {
+  html[data-look="aurora"] body { padding-left: 252px; }
+  html[data-look="aurora"] .top { position: fixed; left: 12px; top: 12px; bottom: 12px; width: 228px; margin: 0; z-index: 25; flex-direction: column; align-items: stretch; border-radius: 26px; padding: 18px 12px; gap: 18px; }
+  html[data-look="aurora"] .top .brand { flex: none; }
+  html[data-look="aurora"] .tabs { flex-direction: column; margin: 0; background: none; padding: 0; gap: 2px; flex: 1; }
+  html[data-look="aurora"] .tabs button { height: 40px; justify-content: flex-start; padding: 0 12px; font-size: 15px; }
+  html[data-look="aurora"] .tabs button svg.ic { color: var(--accent); }
+  html[data-look="aurora"] .tabs button.on { background: var(--au-lens); color: var(--text); box-shadow: none; }
+  html[data-look="aurora"] .top > .icon-btn { align-self: flex-start; }
+  html[data-look="aurora"] main { padding-top: 24px; }
+  html[data-look="aurora"] ::-webkit-scrollbar { width: 0; height: 0; }
+  html[data-look="aurora"] * { scrollbar-width: none; }
+}
+/* телефон: стеклянный док по центру, линза едет к открытой вкладке, при прокрутке вниз сжимается */
+@media (max-width: 760px) {
+  html[data-look="aurora"] .top { margin: calc(6px + var(--sat)) 10px 0; top: calc(6px + var(--sat)); }
+  html[data-look="aurora"] .dock { left: 50%; right: auto; transform: translateX(-50%); width: min(calc(100vw - 24px), calc(var(--n) * 70px + 12px)); border: .5px solid var(--au-rim); border-radius: 999px; padding: 6px; gap: 0; background: var(--au-glass); backdrop-filter: blur(30px) saturate(1.8); -webkit-backdrop-filter: blur(30px) saturate(1.8); box-shadow: var(--au-float); transition: width .45s cubic-bezier(.3,1.4,.5,1); overflow: hidden; }
+  html[data-look="aurora"] .dock-lens { position: absolute; top: 6px; bottom: 6px; left: 6px; width: calc((100% - 12px) / var(--n)); border-radius: 999px; background: var(--au-lens); transform: translateX(calc(var(--i) * 100%)); transition: transform .45s cubic-bezier(.3,1.35,.5,1); }
+  html[data-look="aurora"] .dock button { position: relative; border-radius: 999px; letter-spacing: 0; text-transform: none; font-family: inherit; font-size: 10px; font-weight: 500; color: var(--text); transition: transform .2s; }
+  html[data-look="aurora"] .dock button:active { transform: scale(.9); }
+  html[data-look="aurora"] .dock button.on { background: none; color: var(--accent); }
+  html[data-look="aurora"] .dock.mini { width: 70px; }
+  html[data-look="aurora"] .dock.mini .dock-lens { opacity: 0; }
+  html[data-look="aurora"] .dock.mini button:not(.on) { display: none; }
+}
+html:not([data-look="aurora"]) .dock-lens { display: none; }

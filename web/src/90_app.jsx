@@ -45,6 +45,22 @@ const TABS = [
   { id: 'settings', label: 'Настройки', icon: 'gear' },
 ];
 
+// «Аврора» dock: a glass capsule, the highlight lens slides to the open tab; scrolling down shrinks it to the open tab only.
+function AuDock({ tabs, tab, setTab }) {
+  const [mini, setMini] = useState(false);
+  useEffect(() => {
+    let last = scrollY;
+    const on = () => { const y = scrollY; if (Math.abs(y - last) > 12) { setMini(y > last && y > 80); last = y; } };
+    addEventListener('scroll', on, { passive: true }); return () => removeEventListener('scroll', on);
+  }, []);
+  useEffect(() => { setMini(false); }, [tab]);
+  const i = Math.max(0, tabs.findIndex(t => t.id === tab));
+  return <nav className={'dock' + (mini ? ' mini' : '')} style={{ '--i': i, '--n': tabs.length }} onClick={() => mini && setMini(false)}>
+    <i className="dock-lens" />
+    {tabs.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={e => { if (mini) { e.stopPropagation(); setMini(false); return; } setTab(t.id); }}><Icon n={t.icon} /><span>{t.label}</span></button>)}
+  </nav>;
+}
+
 function App() {
   const [s, setS] = useState(null);
   const [theme, toggleTheme, mode, setMode] = useTheme();
@@ -111,7 +127,7 @@ function App() {
         {admin && EXT.tabs.filter(t => t.id === tab).map(t => <ExtGuard key={t.id}><t.Comp s={s} reload={load} /></ExtGuard>)}
         {tab === 'settings' && <SettingsTab s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} />}
       </main>
-      <nav className="dock">{tabs.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}><Icon n={t.icon} /><span>{t.label}</span></button>)}</nav>
+      <AuDock tabs={tabs} tab={tab} setTab={setTab} />
       {adding && <CameraForm onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
       {editCam && <CameraForm cam={editCam} onClose={() => setEditing(null)} onSaved={c => { setEditing(null); if (!c) setViewing(null); load(); }} />}
       {viewCam && <Viewer cam={viewCam} onClose={() => { api('POST', 'cameras/' + viewCam.id + '/live/stop').catch(() => {}); setViewing(null); }} onSettings={admin ? () => setEditing(viewCam.id) : null} />}
