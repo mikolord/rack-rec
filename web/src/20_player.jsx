@@ -11,8 +11,18 @@ function useHls(video, camId, quality, tick, setSt) {
         if (dead) return;
         const v = video.current;
         if (window.Hls && Hls.isSupported()) {
-          hls = new Hls({ lowLatencyMode: false, liveSyncDurationCount: 2, maxLiveSyncPlaybackRate: 1.5, maxBufferLength: 8 });
-          hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && !dead) setSt({ phase: 'error', error: 'Поток прервался' }); });
+          // smooth rather than the lowest delay: a little more buffer, no fast-forward jumps to catch up with live
+          hls = new Hls({ lowLatencyMode: false, liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 8, maxLiveSyncPlaybackRate: 1.05,
+            maxBufferLength: 12, backBufferLength: 10, manifestLoadingMaxRetry: 6, levelLoadingMaxRetry: 6, fragLoadingMaxRetry: 6 });
+          let fixes = 0;
+          hls.on(Hls.Events.FRAG_BUFFERED, () => { fixes = 0; });
+          hls.on(Hls.Events.ERROR, (_, d) => {
+            if (!d.fatal || dead) return;
+            // a dropped segment or a short hiccup of the camera: repair in place, the last frame stays on screen
+            if (fixes++ < 4 && d.type === Hls.ErrorTypes.NETWORK_ERROR) { setTimeout(() => { if (!dead) hls.startLoad(); }, 1000); return; }
+            if (fixes <= 4 && d.type === Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); return; }
+            setSt({ phase: 'error', error: 'Поток прервался' });
+          });
           hls.loadSource(r.url); hls.attachMedia(v);
         } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
           v.src = r.url;

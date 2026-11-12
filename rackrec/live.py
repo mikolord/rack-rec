@@ -4,6 +4,7 @@ from . import ff
 
 IDLE = 30
 MAX_STREAMS = 8
+RESTARTS = 10                      # quick restarts in a row (the stream died again within a minute) before giving up
 
 
 class Live:
@@ -42,9 +43,10 @@ class Live:
                 shutil.rmtree(d, ignore_errors=True)
                 os.makedirs(d, exist_ok=True)
                 err = open(os.path.join(d, 'err.log'), 'wb')
-                proc = subprocess.Popen(ff.live_cmd(cam, d, codec), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                        stderr=err, start_new_session=True)
-                self.s[cid] = {'proc': proc, 'last': time.time(), 'dir': d, 'codec': codec, 'err': err}
+                cmd = ff.live_cmd(cam, d, codec)
+                proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True)
+                self.s[cid] = {'proc': proc, 'last': time.time(), 'dir': d, 'codec': codec, 'err': err, 'cmd': cmd,
+                               'started': time.time(), 'restarts': 0}
         self._wait_ready(cam)
 
     def _wait_ready(self, cam):
@@ -104,5 +106,16 @@ class Live:
             now = time.time()
             with self.lock:
                 for cid, s in list(self.s.items()):
-                    if now - s['last'] > IDLE or s['proc'].poll() is not None and now - s['last'] > 5:
+                    dead = s['proc'].poll() is not None
+                    if now - s['last'] > IDLE or (dead and s.get('restarts', 0) >= RESTARTS):
                         self._drop(cid)
+                    elif dead and s.get('cmd') and now - s.get('started', 0) > 3:
+                        # the camera dropped the stream while someone watches: start ffmpeg again in the same folder,
+                        # segment numbers go on (epoch), the player sees a discontinuity and keeps playing
+                        s['restarts'] = 0 if now - s.get('started', 0) > 60 else s.get('restarts', 0) + 1
+                        try:
+                            s['proc'] = subprocess.Popen(s['cmd'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                                         stderr=s['err'], start_new_session=True)
+                            s['started'] = now
+                        except OSError:
+                            self._drop(cid)

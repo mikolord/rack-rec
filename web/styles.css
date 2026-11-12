@@ -1173,3 +1173,46 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 .qs-user > span { flex: 1; min-width: 0; display: grid; }
 .qs-user + .qs-user { border-top: 1px solid var(--line); }
 @media (min-width: 900px) { .nvr-tools, .nvr-acts { max-width: min(1100px, calc((100dvh - 330px) * 16 / 9)); } }
+/* «Просмотр»: режим настройки окон (долгое нажатие) */
+@keyframes nvr-jiggle { 0% { transform: rotate(-.7deg); } 100% { transform: rotate(.7deg); } }
+.nvr-wall.editing .nvr-cell:not(.drag):not(.drop) { animation: nvr-jiggle .26s ease-in-out infinite alternate; border-radius: 6px; }
+.nvr-wall.editing .nvr-cell:nth-child(2n):not(.drag):not(.drop) { animation-delay: -.13s; animation-duration: .3s; }
+.nvr-wall.editing .nvr-cell { touch-action: none; }
+.nvr-wall.editing .nvr-page { background: #18191b; }
+.nvr-wall.editing .nvr-arrow { opacity: 1; }
+.nvr-dots { pointer-events: auto; top: 6px; bottom: auto; }
+.nvr-dots i { cursor: pointer; }
+.nvr-hide { position: absolute; top: 5px; left: 5px; z-index: 5; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: rgba(60,60,64,.85); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); display: grid; place-items: center; animation: vpanel-in .3s cubic-bezier(.2,1.3,.4,1) both; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+.nvr-hide i { width: 11px; height: 2.5px; border-radius: 2px; background: #fff; }
+.nvr-donebtn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px 0 10px; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font-size: 15px; font-weight: 600; animation: vpanel-in .35s cubic-bezier(.2,1.3,.4,1) both; transition: transform .15s; }
+.nvr-donebtn:active { transform: scale(.94); }
+.nvr-donebtn svg.ic { width: 18px; height: 18px; stroke-width: 2.6; }
+.nvr-card.editing { box-shadow: 0 0 0 2px var(--accent), var(--au-card, 0 0 0 0 transparent); transition: box-shadow .25s; }
+.nvr-edit { display: grid; gap: 10px; padding: 12px 14px 14px; animation: au-in .3s ease both; }
+.ne-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ne-lbl { color: var(--text2); font-size: 14px; white-space: nowrap; }
+.ne-lbl.r { flex: 1; }
+.ne-step { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: var(--fill); }
+.ne-step button { width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); transition: transform .15s, opacity .2s; }
+.ne-step button:active { transform: scale(.88); }
+.ne-step button:disabled { opacity: .35; box-shadow: none; }
+.ne-step svg.ic { width: 17px; height: 17px; stroke-width: 2.4; }
+.ne-step b { min-width: 30px; text-align: center; font-size: 18px; font-weight: 700; animation: au-in .25s ease both; }
+.ne-move { padding-top: 10px; border-top: 1px solid var(--line); }
+.ne-cam { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.ne-cam .cthumb { width: 54px; aspect-ratio: 16/9; border-radius: 6px; background: #000; box-shadow: 0 0 0 2px var(--accent); }
+.ne-cam b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
+.ne-mv { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 34px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--fill); color: var(--accent); font-size: 13.5px; font-weight: 600; white-space: nowrap; transition: transform .15s, opacity .2s; }
+.ne-mv:active { transform: scale(.94); }
+.ne-mv:disabled { opacity: .35; }
+.ne-mv svg.ic { width: 15px; height: 15px; stroke-width: 2.4; }
+.ne-hidden { display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; padding-top: 10px; border-top: 1px solid var(--line); }
+.ne-hidden::-webkit-scrollbar { display: none; }
+.ne-hidden button { position: relative; flex: none; display: grid; gap: 3px; width: 84px; padding: 0; border: 0; background: none; color: var(--text2); font-size: 11.5px; text-align: left; animation: au-in .3s ease both; }
+.ne-hidden .cthumb { width: 100%; aspect-ratio: 16/9; border-radius: 7px; background: #000; opacity: .55; }
+.ne-hidden button i { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: #34c759; color: #fff; }
+.ne-hidden button i svg.ic { width: 14px; height: 14px; stroke-width: 2.8; }
+.ne-hidden button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ne-tip { margin: 0; color: var(--text3); font-size: 12.5px; }
+.nvr-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; color: #9aa1aa; font-size: 14px; text-align: center; }
+@media (max-width: 380px) { .ne-mv { padding: 0 8px; font-size: 12.5px; } .ne-cam .cthumb { display: none; } }
