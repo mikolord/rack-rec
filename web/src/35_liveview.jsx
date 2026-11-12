@@ -1,7 +1,8 @@
-// «Просмотр»: one card of this recorder (its name is set in Настройки → О программе), like Tiandy's app:
-// up to 9 cameras on a page, swipe left/right for the next nine; tap selects a camera (outline in the system colour),
-// double tap opens it alone inside the card (swipe = next camera), double tap again — back to all cameras.
-// Under the card: Стоп / Превью, Архив of the selected camera, «Ещё» — the recorder page with the full toolbar and the channel list.
+// «Просмотр»: one card of this recorder (its name is set in Настройки → О программе), like Tiandy's app.
+// The cameras fill the card without empty windows (rows of 1–3, every window 16:9; the card height follows); more than 9 —
+// pages swiped sideways. Tap selects a camera (outline in the system colour), double tap opens it alone inside the card
+// (swipe = next camera), double tap again — back to all. Press and hold a camera, then drag it onto another to swap them.
+// Under the card: Стоп / Превью, Архив, «Ещё» — the recorder page (the picture stays on top, the archive opens in it).
 
 function useCamOrder(cams) {
   const [order, setOrder] = useState(() => { try { return JSON.parse(lsGet('rr_cam_order', '[]')) || []; } catch (e) { return []; } });
@@ -46,21 +47,6 @@ function SnapImg({ cam }) {
   return <img className="lv-snap" src={`/api/cameras/${cam.id}/snapshot.jpg?t=${t}`} alt="" onError={() => setBad(true)} onLoad={() => setBad(false)} />;
 }
 
-function NvrCell({ cam, sel, live, quality, muted, tick, onDown, onUp }) {
-  const video = useRef(null);
-  const [st, setSt] = useState({ phase: 'starting', error: '' });
-  const [t2, setT2] = useState(0);
-  const off = cam.online === false;
-  return (
-    <div className={'nvr-cell' + (sel ? ' picked' : '') + (off ? ' off' : '')} onPointerDown={onDown} onPointerUp={onUp}>
-      {live ? <LiveVideo key={tick}video={video} cam={cam} st={st} setSt={setSt} tick={t2} setTick={setT2} quality={quality} muted={muted} /> : <SnapImg cam={cam} />}
-      <span className="nvr-label">{cam.rec && cam.rec.state === 'recording' && <i className="nvr-rec" />}{cam.name}</span>
-      {cam.motionState && cam.motionState.moving && <span className="nvr-motion">движение</span>}
-      {off && <span className="nvr-offline">нет связи</span>}
-    </div>
-  );
-}
-
 const NVR_PER = 9;
 function nvrPages(cams, single) {
   if (single) return cams.map(c => [c]);
@@ -68,29 +54,67 @@ function nvrPages(cams, single) {
   for (let i = 0; i < cams.length; i += NVR_PER) out.push(cams.slice(i, i + NVR_PER));
   return out.length ? out : [[]];
 }
+// n cameras → rows (fewer on top): 3 → [1, 2], 5 → [2, 3], 7 → [2, 2, 3]. Each window keeps 16:9, so rows differ in height.
+function nvrRows(n) {
+  if (n <= 1) return [1];
+  const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+  const base = Math.floor(n / rows), extra = n % rows;
+  return Array.from({ length: rows }, (_, i) => base + (i >= rows - extra ? 1 : 0));
+}
+// -> {boxes: [{x, y, w, h}] in fractions of the page, ratio: height / width of the page}
+function nvrLayout(n) {
+  const rows = nvrRows(n), hs = rows.map(k => 1 / k), H = hs.reduce((a, b) => a + b, 0);
+  const boxes = []; let y = 0;
+  rows.forEach((k, i) => { const h = hs[i] / H; for (let j = 0; j < k; j++) boxes.push({ x: j / k, y, w: 1 / k, h }); y += h; });
+  return { boxes, ratio: H * 9 / 16 };
+}
+const pct = v => (v * 100).toFixed(4) + '%';
+
+function NvrCell({ cam, box, sel, drag, live, quality, muted, tick, cellRef, onDown, onUp }) {
+  const video = useRef(null);
+  const [st, setSt] = useState({ phase: 'starting', error: '' });
+  const [t2, setT2] = useState(0);
+  const off = cam.online === false;
+  return (
+    <div ref={cellRef} className={'nvr-cell' + (sel ? ' picked' : '') + (off ? ' off' : '') + (drag ? ' drag' : '')}
+      style={{ left: `calc(${pct(box.x)} + 1px)`, top: `calc(${pct(box.y)} + 1px)`, width: `calc(${pct(box.w)} - 2px)`, height: `calc(${pct(box.h)} - 2px)` }}
+      onPointerDown={onDown} onPointerUp={onUp} onContextMenu={e => e.preventDefault()}>
+      {live ? <LiveVideo key={tick} video={video} cam={cam} st={st} setSt={setSt} tick={t2} setTick={setT2} quality={quality} muted={muted} /> : <SnapImg cam={cam} />}
+      <span className="nvr-label">{cam.rec && cam.rec.state === 'recording' && <i className="nvr-rec" />}{cam.name}</span>
+      {cam.motionState && cam.motionState.moving && <span className="nvr-motion">движение</span>}
+      {off && <span className="nvr-offline">нет связи</span>}
+    </div>
+  );
+}
 
 // The wall of one recorder: pages scroll sideways (scroll-snap), only the visible page plays live.
-function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, tick, wallRef }) {
+function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, tick, wallRef, onSwap }) {
   const box = useRef(null);
+  const pageEls = useRef({});
+  const cellEls = useRef({});
   const pages = nvrPages(cams, single);
-  const cols = single ? 1 : cams.length <= 1 ? 1 : cams.length <= 4 ? 2 : 3;
-  const per = cols * cols;
+  const lays = pages.map(pg => single ? { boxes: [{ x: 0, y: 0, w: 1, h: 1 }], ratio: 9 / 16 } : nvrLayout(pg.length));
+  const ratio = pages.length === 1 ? lays[0].ratio : 9 / 16;
   const at = Math.max(0, cams.findIndex(c => c.id === sel));
   const want = single ? at : Math.floor(at / NVR_PER);
   const [cur, setCur] = useState(want);
   const curRef = useRef(want);
+  const [dragId, setDragId] = useState(null);
+  const drag = useRef(null);
   const go = (i, smooth) => {
     const el = box.current; if (!el) return;
     i = clampV(i, 0, pages.length - 1);
     if (smooth) el.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' }); else el.scrollLeft = i * el.clientWidth;
     curRef.current = i; setCur(i);
   };
-  // switching grid ↔ one camera (or a new camera list): show the page with the selected camera
   React.useLayoutEffect(() => { go(want, false); }, [single, cams.length]);
   useEffect(() => {
     const el = box.current; if (!el || !window.ResizeObserver) return;
     const ro = new ResizeObserver(() => { el.scrollLeft = curRef.current * el.clientWidth; });
-    ro.observe(el); return () => ro.disconnect();
+    ro.observe(el);
+    const tm = e => { if (drag.current) e.preventDefault(); };          // while dragging a camera the page must not scroll
+    el.addEventListener('touchmove', tm, { passive: false });
+    return () => { ro.disconnect(); el.removeEventListener('touchmove', tm); };
   }, []);
   const onScroll = () => {
     const el = box.current; const i = Math.round(el.scrollLeft / Math.max(1, el.clientWidth));
@@ -98,23 +122,70 @@ function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, t
     curRef.current = i; setCur(i);
     if (single && pages[i] && pages[i][0]) setSel(pages[i][0].id);
   };
-  // tap = select, double tap = this camera alone / back to all (own detection: dblclick is unreliable on phones)
+
+  // where a camera sits (layout, without the finger's offset) on its page, in screen pixels
+  const where = useRef({});
+  pages.forEach((pg, i) => pg.forEach((c, k) => { where.current[c.id] = { page: i, box: lays[i].boxes[k] }; }));
+  const slot = id => {
+    const w = where.current[id], pe = w && pageEls.current[w.page]; if (!pe) return null;
+    const r = pe.getBoundingClientRect();
+    return { left: r.left + w.box.x * r.width, top: r.top + w.box.y * r.height, width: w.box.w * r.width, height: w.box.h * r.height, page: r, pageNo: w.page };
+  };
+  const follow = () => {
+    const d = drag.current; if (!d) return;
+    const s = slot(d.id), el = cellEls.current[d.id]; if (!s || !el) return;
+    el.style.transform = `translate(${d.px - d.ox - s.left}px, ${d.py - d.oy - s.top}px) scale(1.06)`;
+  };
+  React.useLayoutEffect(follow);                                          // after a swap the camera stays under the finger
+
+  // tap = select, double tap = this camera alone / back to all; press and hold = drag to swap
   const tap = useRef({ at: 0 });
-  const down = e => { tap.current.x = e.clientX; tap.current.y = e.clientY; };
-  const up = id => e => {
+  const down = id => e => {
     const t = tap.current;
-    if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > 12) return;           // it was a swipe
+    t.x = e.clientX; t.y = e.clientY; t.dragged = false; clearTimeout(t.timer);
+    if (single || !onSwap || cams.length < 2) return;
+    const pid = e.pointerId, target = e.currentTarget;
+    t.timer = setTimeout(() => {
+      const el = cellEls.current[id]; if (!el) return;
+      const r = el.getBoundingClientRect();
+      drag.current = { id, ox: t.x - r.left, oy: t.y - r.top, px: t.x, py: t.y, last: null };
+      t.dragged = true;
+      try { target.setPointerCapture(pid); } catch (x) { }
+      if (navigator.vibrate) navigator.vibrate(12);
+      setSel(id); setDragId(id);
+      const mv = ev => {
+        const d = drag.current; d.px = ev.clientX; d.py = ev.clientY; follow();
+        const s = slot(id); if (!s) return;
+        const fx = (ev.clientX - s.page.left) / s.page.width, fy = (ev.clientY - s.page.top) / s.page.height;
+        const hit = Object.keys(where.current).find(k => { const w = where.current[k]; return k !== id && w.page === s.pageNo && fx >= w.box.x && fx < w.box.x + w.box.w && fy >= w.box.y && fy < w.box.y + w.box.h; });
+        if (!hit) { d.last = null; return; }
+        if (hit !== d.last) { d.last = hit; onSwap(id, hit); if (navigator.vibrate) navigator.vibrate(6); }
+      };
+      const end = () => {
+        removeEventListener('pointermove', mv); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+        const el2 = cellEls.current[id];
+        drag.current = null; setDragId(null);
+        if (el2) { el2.classList.add('drop'); el2.style.transform = ''; setTimeout(() => el2.classList.remove('drop'), 320); }
+      };
+      addEventListener('pointermove', mv); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+    }, 420);
+  };
+  const move = e => { const t = tap.current; if (!drag.current && Math.hypot(e.clientX - t.x, e.clientY - t.y) > 10) clearTimeout(t.timer); };
+  const cancel = () => clearTimeout(tap.current.timer);
+  const up = id => e => {
+    const t = tap.current; clearTimeout(t.timer);
+    if (t.dragged || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 12) return;     // a drag or a swipe
     const now = Date.now();
     if (t.last === id && now - t.at < 330) { t.at = 0; setSel(id); setSingle(!single); return; }
     t.last = id; t.at = now; setSel(id);
   };
   return (
-    <div className={'nvr-wall' + (single ? ' one' : '')} ref={wallRef}>
-      <div className="nvr-pages" ref={box} onScroll={onScroll}>
-        {pages.map((pg, i) => <div key={single ? pg[0].id : 'p' + i} className="nvr-page" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${cols}, 1fr)` }}>
-          {pg.map(c => <NvrCell key={c.id} cam={c} sel={!single && c.id === sel} live={live && i === cur} quality={single ? quality : 'sub'}
-            muted={!(sound && c.id === sel)} tick={tick} onDown={down} onUp={up(c.id)} />)}
-          {!single && Array.from({ length: per - pg.length }).map((_, k) => <div key={'e' + k} className="nvr-cell empty" />)}
+    <div className={'nvr-wall' + (single ? ' one' : '') + (dragId ? ' dragging' : '')} ref={wallRef} style={{ paddingTop: pct(ratio) }}>
+      <div className="nvr-pages" ref={box} onScroll={onScroll} onPointerMove={move} onPointerCancel={cancel}>
+        {pages.map((pg, i) => <div key={single ? pg[0].id : 'p' + i} className="nvr-page" ref={el => { pageEls.current[i] = el; }}>
+          {pg.map((c, k) => <NvrCell key={c.id} cam={c} box={lays[i].boxes[k]} sel={!single && c.id === sel} drag={dragId === c.id}
+            live={live && i === cur} quality={single ? quality : 'sub'} muted={!(sound && c.id === sel)} tick={tick}
+            cellRef={el => { cellEls.current[c.id] = el; }} onDown={down(c.id)} onUp={up(c.id)} />)}
         </div>)}
       </div>
       {pages.length > 1 && <>
@@ -162,26 +233,38 @@ function nvrStatus(cams) {
   return on + ' из ' + cams.length + ' ' + (cams.length % 10 === 1 && cams.length % 100 !== 11 ? 'камеры' : 'камер');
 }
 
-// The recorder page («Ещё»): the same wall, a dark toolbar (звук, сетка / одна, SD / HD, весь экран),
-// the actions of the selected camera and the list of channels (избранное, настройки камеры).
-function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, onClose, onOpen, onEdit, onRecSettings, admin, paused, live }) {
+// leaves with an animation: state goes true → 'out' → false
+function useLeave(ms) {
+  const [v, setV] = useState(false);
+  const open = x => setV(x === undefined ? true : x);
+  const close = () => { setV(o => o ? 'out' : o); setTimeout(() => setV(false), ms); };
+  return [v, open, close];
+}
+
+// The recorder page («Ещё»): the picture, the dark toolbar and the actions stay on top, only the channel list scrolls.
+// «Архив» opens right here: the archive of the selected camera slides in, a strip of cameras switches between them.
+function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, onClose, onEdit, onRecSettings, onSwap, admin, paused, live, start }) {
   const [quality, setQuality] = useState(lsGet('rr_q', 'sub'));
   const [sound, setSound] = useState(false);
-  const [tick, setTick] = useState(0);
   const [panel, setPanel] = useState('');
   const [gallery, setGallery] = useState(false);
   const [flash, setFlash] = useState(0);
   const [shot, setShot] = useState(null);
   const [ptz, setPtz] = useState(null);
+  const [arch, openArch, closeArch] = useLeave(260);
+  const [leaving, setLeaving] = useState(false);
   const hidden = useHidden();
   const wall = useRef(null);
   const cam = cams.find(c => c.id === sel) || cams[0];
+  useEffect(() => { if (start === 'archive') openArch(); }, []);
   useEffect(() => { document.documentElement.classList.add('viewer-open'); return () => document.documentElement.classList.remove('viewer-open'); }, []);
   useEffect(() => { setPtz(null); setPanel(''); if (cam && !cam.demo) api('GET', 'cameras/' + cam.id + '/ptz').then(setPtz).catch(() => setPtz({ ptz: false })); }, [cam && cam.id]);
+  const leave = () => { setLeaving(true); setTimeout(onClose, 240); };
+  const back = () => { if (panel) setPanel(''); else if (arch === true) closeArch(); else leave(); };
   useEffect(() => {
-    const k = e => { if (e.key === 'Escape') { if (panel) setPanel(''); else onClose(); } };
+    const k = e => { if (e.key === 'Escape') back(); };
     document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k);
-  }, [panel]);
+  }, [panel, arch]);
   useEffect(() => { if (!shot) return; const t = setTimeout(() => setShot(null), 6000); return () => clearTimeout(t); }, [shot && shot.n]);
   const take = async () => {
     if (!cam) return; setFlash(Date.now());
@@ -193,56 +276,67 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
     else { const v = el.querySelector('.nvr-cell.picked video, .nvr-wall.one video'); if (v && v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
   };
   const acts = [
-    { id: 'arch', icon: 'film', label: 'Архив', on: () => onOpen(cam.id, 'archive') },
+    { id: 'arch', icon: 'film', label: 'Архив', on: () => { setPanel(''); openArch(); } },
     { id: 'shot', icon: 'camera', label: 'Снимок', on: take },
     { id: 'ptz', icon: 'joy', label: 'Поворот', on: () => setPanel(panel === 'ptz' ? '' : 'ptz'), show: !!(ptz && ptz.ptz), act: panel === 'ptz' },
     { id: 'light', icon: 'bulb', label: 'Свет', on: () => setPanel(panel === 'light' ? '' : 'light'), act: panel === 'light' },
     { id: 'gal', icon: 'photos', label: 'Снимки', on: () => setGallery(true) },
   ].filter(a => a.show !== false);
+  const inArch = !!arch;
   return ReactDOM.createPortal(
-    <div className="nvr-full">
+    <div className={'nvr-full' + (leaving ? ' out' : '')}>
       <div className="nvr-bar">
-        <button className="nvr-back" onClick={onClose} aria-label="Назад"><Icon n="back" /></button>
-        <b>{name}</b>
-        {admin && <button className="nvr-hbtn nvr-bset" onClick={onRecSettings} aria-label="Настройки регистратора"><Icon n="gear" /><span>Настройки</span></button>}
+        <button className="nvr-back" onClick={back} aria-label="Назад"><Icon n="back" /></button>
+        <b key={inArch ? 'a' : 'l'} className="nvr-btitle">{inArch ? <>Архив<small>{cam && cam.name}</small></> : name}</b>
+        {!inArch && admin && <button className="nvr-hbtn nvr-bset" onClick={onRecSettings} aria-label="Настройки регистратора"><Icon n="gear" /><span>Настройки</span></button>}
       </div>
-      <div className="nvr-scroll">
-        <div className="nvr-stage">
-          <NvrWall cams={cams} sel={cam && cam.id} setSel={setSel} single={single} setSingle={setSingle} live={live && !hidden && !paused} quality={quality} sound={sound} tick={tick} wallRef={wall} />
-          {flash > 0 && <i key={flash} className="feed-flash" onAnimationEnd={() => setFlash(0)} />}
-          {shot && <button key={shot.n} className="vshot" onClick={() => { setShot(null); setGallery(true); }} aria-label="Открыть снимки"><img src={shot.url} alt="" /></button>}
+      <div className="nvr-body">
+        <div className={'nvr-live' + (inArch ? ' away' : '')}>
+          <div className="nvr-top">
+            <div className="nvr-stage">
+              <NvrWall cams={cams} sel={cam && cam.id} setSel={setSel} single={single} setSingle={setSingle} live={live && !hidden && !paused && !inArch}
+                quality={quality} sound={sound} tick={0} wallRef={wall} onSwap={onSwap} />
+              {flash > 0 && <i key={flash} className="feed-flash" onAnimationEnd={() => setFlash(0)} />}
+              {shot && <button key={shot.n} className="vshot" onClick={() => { setShot(null); setGallery(true); }} aria-label="Открыть снимки"><img src={shot.url} alt="" /></button>}
+            </div>
+            <div className="nvr-tools">
+              <button onClick={() => setSound(!sound)} aria-label="Звук" className={sound ? 'on' : ''}><Icon n={sound ? 'vol' : 'mute'} /></button>
+              <button onClick={() => setSingle(!single)} aria-label={single ? 'Все камеры' : 'Одна камера'}><Icon n={single ? 'grid' : 'one'} /></button>
+              <button disabled={!single} onClick={() => { const q = quality === 'sub' ? 'main' : 'sub'; setQuality(q); lsSet('rr_q', q); }} className="nvr-q">{quality === 'main' ? 'HD' : 'SD'}</button>
+              <button onClick={full} aria-label="Во весь экран"><Icon n="full" /></button>
+            </div>
+            <div className="nvr-acts" style={{ '--n': acts.length }}>{acts.map(a =>
+              <button key={a.id} className={a.act ? 'on' : ''} onClick={a.on}><Icon n={a.icon} /><span>{a.label}</span></button>)}</div>
+          </div>
+          <div className="nvr-list">{cams.map((c, i) => {
+            const fav = favs.includes(c.id), on = c.id === (cam && cam.id);
+            return <div key={c.id} className={'nvr-row' + (on ? ' on' : '') + (c.online === false ? ' off' : '')} style={{ '--k': i }}
+              onClick={() => { setSel(c.id); if (!single) setSingle(true); }}>
+              <span className="nvr-thumb"><CamThumb id={c.id} />{on && <em><Icon n="play" />Просмотр</em>}</span>
+              <span className="nvr-rname"><b>{c.name}</b><small>{c.online === false ? 'нет связи' : c.rec && c.rec.state === 'recording' ? 'идёт запись' : c.online ? 'на связи' : ''}{c.height ? ' · ' + c.height + 'p' : ''}</small></span>
+              <span className="nvr-rbtns">
+                <button className={'nvr-chip' + (fav ? ' on' : '')} onClick={e => { e.stopPropagation(); toggleFav(c.id); }}><Icon n="star" /><span>Избранное</span></button>
+                {admin && onEdit && <button className="nvr-chip" onClick={e => { e.stopPropagation(); onEdit(c.id); }}><Icon n="gear" /><span>Настройки</span></button>}
+              </span>
+            </div>;
+          })}</div>
         </div>
-        <div className="nvr-tools">
-          <button onClick={() => setSound(!sound)} aria-label="Звук" className={sound ? 'on' : ''}><Icon n={sound ? 'vol' : 'mute'} /></button>
-          <button onClick={() => setSingle(!single)} aria-label={single ? 'Все камеры' : 'Одна камера'}><Icon n={single ? 'grid' : 'one'} /></button>
-          <button disabled={!single} onClick={() => { const q = quality === 'sub' ? 'main' : 'sub'; setQuality(q); lsSet('rr_q', q); }} className="nvr-q">{quality === 'main' ? 'HD' : 'SD'}</button>
-          <button onClick={full} aria-label="Во весь экран"><Icon n="full" /></button>
-        </div>
-        <div className="nvr-acts" style={{ '--n': acts.length }}>{acts.map(a =>
-          <button key={a.id} className={a.act ? 'on' : ''} onClick={a.on}><Icon n={a.icon} /><span>{a.label}</span></button>)}</div>
-        <div className="nvr-list">{cams.map(c => {
-          const fav = favs.includes(c.id);
-          return <div key={c.id} className={'nvr-row' + (c.id === (cam && cam.id) ? ' on' : '') + (c.online === false ? ' off' : '')}
-            onClick={() => { setSel(c.id); if (!single) setSingle(true); }}>
-            <span className="nvr-thumb"><CamThumb id={c.id} />{c.id === (cam && cam.id) && <em><Icon n="play" />Просмотр</em>}</span>
-            <span className="nvr-rname"><b>{c.name}</b><small>{c.online === false ? 'нет связи' : c.rec && c.rec.state === 'recording' ? 'идёт запись' : c.online ? 'на связи' : ''}{c.height ? ' · ' + c.height + 'p' : ''}</small></span>
-            <span className="nvr-rbtns">
-              <button className={'nvr-chip' + (fav ? ' on' : '')} onClick={e => { e.stopPropagation(); toggleFav(c.id); }}><Icon n="star" /><span>Избранное</span></button>
-              {admin && onEdit && <button className="nvr-chip" onClick={e => { e.stopPropagation(); onEdit(c.id); }}><Icon n="gear" /><span>Настройки</span></button>}
-            </span>
-          </div>;
-        })}</div>
+        {arch && cam && <div className={'nvr-arch' + (arch === 'out' ? ' out' : '')}>
+          {cams.length > 1 && <div className="nvr-strip">{cams.map(c =>
+            <button key={c.id} className={c.id === cam.id ? 'on' : ''} onClick={() => setSel(c.id)}><CamThumb id={c.id} /><span>{c.name}</span></button>)}</div>}
+          <div className="nvr-arch-in" key={cam.id}><ArchivePlayer cam={cam} admin={admin} embedded /></div>
+        </div>}
       </div>
       {panel === 'ptz' && ptz && <div className="vpanel nvr-panel">
         <div className="vpanel-head"><b>Поворот · {cam.name}</b><button className="vclose" onClick={() => setPanel('')} aria-label="Закрыть"><Icon n="close" /></button></div>
         <Ptz cam={cam} info={ptz} setInfo={setPtz} />
       </div>}
-      {panel === 'light' && cam && <div className="nvr-panel-wrap"><LightPanel cam={cam} onClose={() => setPanel('')} /></div>}
+      {panel === 'light' && cam && <LightPanel cam={cam} onClose={() => setPanel('')} />}
       {gallery && cam && <SnapGallery cam={cam} admin={admin} onClose={() => setGallery(false)} />}
     </div>, document.body);
 }
 
-function LiveView({ cams: all, onOpen, onEdit, arm, reload, name, admin, paused, onRecSettings, children }) {
+function LiveView({ cams: all, onEdit, arm, reload, name, admin, paused, onRecSettings, children }) {
   const [ordered, saveOrder] = useCamOrder(all);
   const [favs, toggleFav] = useFavs();
   const [only, setOnly] = useState(lsGet('rr_only_fav', '') === '1');
@@ -254,15 +348,20 @@ function LiveView({ cams: all, onOpen, onEdit, arm, reload, name, admin, paused,
   const setSel = id => { setSel0(id); lsSet('rr_sel', id); };
   const [single, setSingle] = useState(false);
   const [ordering, setOrdering] = useState(false);
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState(null);           // null | 'live' | 'archive'
   const [tick, setTick] = useState(0);
   const hidden = useHidden();
   const wall = useRef(null);
   const playing = live && !hidden && !paused && !more;
   const full = () => { const el = wall.current; if (el && el.requestFullscreen) el.requestFullscreen().catch(() => {}); };
   const pickOnly = v => { setOnly(v); lsSet('rr_only_fav', v ? '1' : ''); };
+  const swap = (a, b) => {
+    const ids = ordered.map(c => c.id), i = ids.indexOf(a), j = ids.indexOf(b);
+    if (i < 0 || j < 0) return;
+    ids[i] = b; ids[j] = a; saveOrder(ids);
+  };
   const menu = [
-    { icon: 'grip', label: 'Изменить порядок камер', onClick: () => setOrdering(true) },
+    { icon: 'grip', label: 'Изменить порядок камер', sub: 'или удерживай камеру и перетащи', onClick: () => setOrdering(true) },
     { icon: 'full', label: 'Во весь экран', onClick: full },
   ];
   return (
@@ -289,17 +388,17 @@ function LiveView({ cams: all, onOpen, onEdit, arm, reload, name, admin, paused,
             {admin && <button className="nvr-hbtn" onClick={onRecSettings}><Icon n="gear" /><span>Настройки</span></button>}
           </span>
         </header>
-        {more ? <div className="nvr-wall nvr-wait" /> :
-          <NvrWall cams={cams} sel={sel} setSel={setSel} single={single} setSingle={setSingle} live={playing} quality="sub" sound={false} tick={tick} wallRef={wall} />}
+        {more ? <div className="nvr-wall nvr-wait" style={{ paddingTop: pct(cams.length > NVR_PER || single ? 9 / 16 : nvrLayout(cams.length).ratio) }} /> :
+          <NvrWall cams={cams} sel={sel} setSel={setSel} single={single} setSingle={setSingle} live={playing} quality="sub" sound={false} tick={tick} wallRef={wall} onSwap={swap} />}
         <footer className="nvr-foot">
           <button onClick={() => { setLive(!live); lsSet('rr_live_grid', live ? '0' : '1'); }}><Icon n={live ? 'stopv' : 'prev'} /><span>{live ? 'Стоп' : 'Превью'}</span></button>
-          <button disabled={!sel} onClick={() => onOpen(sel, 'archive')}><Icon n="film" /><span>Архив</span></button>
-          <button onClick={() => setMore(true)}><Icon n="more" /><span>Ещё</span></button>
+          <button disabled={!sel} onClick={() => setMore('archive')}><Icon n="film" /><span>Архив</span></button>
+          <button onClick={() => setMore('live')}><Icon n="more" /><span>Ещё</span></button>
         </footer>
       </article>}
-      {!ordering && <p className="nvr-tip">Нажми — выбрать камеру, нажми дважды — открыть её крупно. Листай вбок, чтобы увидеть другие камеры.</p>}
-      {more && <NvrPage name={name} cams={cams} favs={favs} toggleFav={toggleFav} sel={sel} setSel={setSel} single={single} setSingle={setSingle}
-        onClose={() => setMore(false)} onOpen={onOpen} onEdit={onEdit} onRecSettings={() => { setMore(false); onRecSettings(); }} admin={admin} paused={paused} live={live} />}
+      {!ordering && <p className="nvr-tip">Нажми — выбрать камеру, дважды — открыть крупно, удерживай — поменять местами. Листай вбок, если камер больше девяти.</p>}
+      {more && <NvrPage name={name} cams={cams} favs={favs} toggleFav={toggleFav} sel={sel} setSel={setSel} single={single} setSingle={setSingle} start={more}
+        onClose={() => setMore(null)} onEdit={onEdit} onSwap={swap} onRecSettings={() => { setMore(null); onRecSettings(); }} admin={admin} paused={paused} live={live} />}
     </div>
   );
 }

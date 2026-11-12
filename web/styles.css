@@ -1039,14 +1039,19 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 .nvr-hbtn svg.ic { width: 19px; height: 19px; color: var(--accent); stroke-width: 1.9; }
 @media (max-width: 420px) { .nvr-hacts .nvr-hbtn span { display: none; } .nvr-hbtn { width: 38px; padding: 0; justify-content: center; } }
 
-.nvr-wall { position: relative; aspect-ratio: 16/9; background: #000; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.nvr-wall { position: relative; height: 0; padding-top: 56.25%; background: #000; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: padding-top .45s cubic-bezier(.2,.8,.2,1); }
 .nvr-wall.nvr-wait { background: #0b0b0c; }
-.nvr-wall:fullscreen { aspect-ratio: auto; width: 100%; height: 100%; }
+.nvr-wall:fullscreen { padding-top: 0 !important; height: 100%; width: 100%; }
 .nvr-pages { position: absolute; inset: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; touch-action: pan-x pan-y; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
 .nvr-pages::-webkit-scrollbar { display: none; }
-.nvr-page { flex: 0 0 100%; height: 100%; display: grid; gap: 2px; background: #2a2b2e; scroll-snap-align: start; scroll-snap-stop: always; }
-.nvr-wall.one .nvr-page { gap: 0; background: #000; }
-.nvr-cell { position: relative; overflow: hidden; background: #000; cursor: pointer; min-width: 0; min-height: 0; }
+.nvr-page { position: relative; flex: 0 0 100%; height: 100%; background: #2a2b2e; scroll-snap-align: start; scroll-snap-stop: always; }
+.nvr-wall.one .nvr-page { background: #000; }
+.nvr-cell { position: absolute; overflow: hidden; background: #000; cursor: pointer; transition: left .42s cubic-bezier(.2,.8,.2,1), top .42s cubic-bezier(.2,.8,.2,1), width .42s cubic-bezier(.2,.8,.2,1), height .42s cubic-bezier(.2,.8,.2,1), box-shadow .2s; -webkit-touch-callout: none; }
+.nvr-wall.one .nvr-cell { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; }
+.nvr-cell.drag { z-index: 10; transition: box-shadow .2s; box-shadow: 0 14px 40px rgba(0,0,0,.6); border-radius: 6px; cursor: grabbing; }
+.nvr-cell.drop { z-index: 9; transition: transform .3s cubic-bezier(.2,1.2,.4,1), left .42s, top .42s, width .42s, height .42s; }
+.nvr-wall.dragging .nvr-cell:not(.drag) { filter: brightness(.8); }
+.nvr-wall.dragging .nvr-pages { overflow-x: hidden; }
 .nvr-cell::after { content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 0 var(--accent); transition: box-shadow .18s ease; z-index: 3; }
 .nvr-cell.picked::after { box-shadow: inset 0 0 0 2.5px var(--accent); }
 .nvr-cell.empty { background: #0e0e10; cursor: default; }
@@ -1059,7 +1064,7 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 .nvr-offline { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 12px; pointer-events: none; z-index: 2; }
 .nvr-cell .lv-msg { font-size: 11px; }
 .nvr-cell.off .lv-msg { display: none; }
-.nvr-wall:not(.one) .nvr-page[style*="repeat(3"] .lv-msg svg.ic { width: 18px; height: 18px; }
+
 .nvr-arrow { position: absolute; top: 50%; z-index: 4; width: 34px; height: 34px; margin-top: -17px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(0,0,0,.45); color: #fff; opacity: 0; transition: opacity .2s; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .nvr-arrow.l { left: 8px; } .nvr-arrow.r { right: 8px; }
 .nvr-arrow:disabled { display: none; }
@@ -1081,6 +1086,8 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 
 /* страница регистратора («Ещё») */
 .nvr-full { position: fixed; inset: 0; z-index: 35; display: flex; flex-direction: column; background: var(--bg); color: var(--text); animation: nvr-up .32s cubic-bezier(.2,.9,.3,1) both; }
+.nvr-full.out { animation: nvr-down .24s ease both; }
+@keyframes nvr-down { to { transform: translateY(30px); opacity: 0; } }
 @keyframes nvr-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
 .nvr-bar { display: flex; align-items: center; gap: 6px; padding: calc(8px + var(--sat)) 8px 8px; }
 .nvr-bset { flex: none; }
@@ -1089,8 +1096,26 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 .nvr-back { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--text); }
 .nvr-back:active { background: var(--fill); }
 .nvr-back svg.ic { width: 24px; height: 24px; stroke-width: 2.2; }
-.nvr-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(16px + var(--sab)); }
-.nvr-stage { position: relative; max-width: 1100px; margin: 0 auto; }
+.nvr-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.nvr-live { height: 100%; display: flex; flex-direction: column; transition: transform .35s cubic-bezier(.2,.8,.2,1), opacity .35s; }
+.nvr-live.away { transform: translateX(-18%); opacity: 0; pointer-events: none; }
+.nvr-top { flex: none; }
+.nvr-arch { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--bg); padding: 0 12px calc(20px + var(--sab)); animation: nvr-in .38s cubic-bezier(.2,.85,.25,1) both; }
+.nvr-arch.out { animation: nvr-outr .26s ease both; }
+@keyframes nvr-in { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes nvr-outr { to { transform: translateX(100%); } }
+.nvr-arch-in { max-width: 1100px; margin: 0 auto; animation: au-in .35s ease both; }
+.nvr-strip { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 4px 0 12px; max-width: 1100px; margin: 0 auto; }
+.nvr-strip::-webkit-scrollbar { display: none; }
+.nvr-strip button { flex: none; display: grid; gap: 4px; width: 104px; padding: 0; border: 0; background: none; color: var(--text2); font-size: 12px; text-align: left; transition: transform .15s; }
+.nvr-strip button:active { transform: scale(.95); }
+.nvr-strip .cthumb { width: 100%; aspect-ratio: 16/9; border-radius: 9px; background: #000; box-shadow: 0 0 0 2px transparent; transition: box-shadow .2s; }
+.nvr-strip button.on { color: var(--accent); font-weight: 600; }
+.nvr-strip button.on .cthumb { box-shadow: 0 0 0 2.5px var(--accent); }
+.nvr-strip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nvr-btitle { display: grid; animation: au-in .3s ease both; }
+.nvr-btitle small { font-size: 12.5px; font-weight: 500; color: var(--text2); overflow: hidden; text-overflow: ellipsis; }
+.nvr-stage { position: relative; max-width: min(1100px, calc((100dvh - 330px) * 16 / 9)); margin: 0 auto; }
 .nvr-tools { display: flex; max-width: 1100px; margin: 0 auto; background: #1c1c1e; }
 .nvr-tools button { flex: 1; height: 46px; display: grid; place-items: center; border: 0; background: none; color: #fff; position: relative; transition: background .2s; }
 .nvr-tools button + button::before { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 1px; background: rgba(255,255,255,.14); }
@@ -1104,7 +1129,8 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 .nvr-acts button:active { background: var(--fill); transform: scale(.94); }
 .nvr-acts button.on { color: var(--accent); }
 .nvr-acts svg.ic { width: 28px; height: 28px; stroke-width: 1.5; }
-.nvr-list { max-width: 1100px; margin: 0 auto; background: var(--card); }
+.nvr-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; width: 100%; max-width: 1100px; margin: 0 auto; background: var(--card); padding-bottom: var(--sab); }
+.nvr-row { animation: au-in .35s ease both; animation-delay: calc(min(var(--k), 8) * 35ms); }
 .nvr-row { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-bottom: 1px solid var(--line); cursor: pointer; transition: background .2s; }
 .nvr-row:active { background: var(--fill); }
 .nvr-thumb { position: relative; width: 120px; flex: none; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 2px transparent; transition: box-shadow .2s; }
@@ -1127,4 +1153,4 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 .nvr-full .vpanel { position: fixed; bottom: calc(16px + var(--sab)); color: #fff; z-index: 36; }
 .nvr-full .vshot { bottom: 12px; z-index: 5; }
 .nvr-full .feed-flash { z-index: 6; }
-@media (min-width: 900px) { .nvr-stage, .nvr-tools, .nvr-acts, .nvr-list { border-radius: 0; } .nvr-scroll { padding-top: 4px; } }
+@media (min-width: 900px) { .nvr-tools, .nvr-acts { max-width: min(1100px, calc((100dvh - 330px) * 16 / 9)); } }
