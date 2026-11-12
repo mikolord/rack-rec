@@ -1153,4 +1153,23 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 .nvr-full .vpanel { position: fixed; bottom: calc(16px + var(--sab)); color: #fff; z-index: 36; }
 .nvr-full .vshot { bottom: 12px; z-index: 5; }
 .nvr-full .feed-flash { z-index: 6; }
+/* быстрые настройки регистратора */
+.qs { display: grid; gap: 8px; animation: au-in .3s ease both; }
+.qs-cap { margin: 8px 4px 0; color: var(--text2); font-size: 13px; font-weight: 500; text-transform: uppercase; letter-spacing: .03em; }
+.qs-group { margin: 0; }
+.qs .set-cell > span { display: grid; gap: 1px; text-align: left; }
+.qs .set-cell small, .qs-user small { color: var(--text2); font-size: 12.5px; font-weight: 400; }
+.qs-sub { padding-left: 28px !important; font-size: 15px; animation: au-in .25s ease both; }
+.qs-more { margin-top: 10px; }
+.qs-pw { display: flex; gap: 8px; }
+.qs-pw input { flex: 1; min-width: 0; letter-spacing: .04em; color: var(--text) !important; }
+.qs-done { display: grid; justify-items: center; gap: 12px; text-align: center; animation: au-in .35s ease both; }
+.qs-ok { width: 56px; height: 56px; display: grid; place-items: center; border-radius: 50%; background: #34c759; color: #fff; animation: vpanel-in .45s cubic-bezier(.2,1.3,.4,1) both; }
+.qs-ok svg.ic { width: 30px; height: 30px; stroke-width: 2; }
+.qs-cred { width: 100%; padding: 4px 14px; border-radius: 14px; background: var(--fill); text-align: left; }
+.qs-done .actions { width: 100%; }
+.qs-done .actions .btn { flex: 1; }
+.qs-user { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+.qs-user > span { flex: 1; min-width: 0; display: grid; }
+.qs-user + .qs-user { border-top: 1px solid var(--line); }
 @media (min-width: 900px) { .nvr-tools, .nvr-acts { max-width: min(1100px, calc((100dvh - 330px) * 16 / 9)); } }

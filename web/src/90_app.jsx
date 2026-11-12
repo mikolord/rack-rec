@@ -120,8 +120,8 @@ function App() {
               <p>{cams.length ? 'Включи их во вкладке «Камеры».' : 'Rack Rec уже ищет камеры в сети. Открой вкладку «Камеры», чтобы подключить найденные.'}</p>
               <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
             </div>
-          : <LiveView cams={shown} onOpen={openCam} onEdit={admin ? setEditing : null} arm={(s.settings || {}).arm || 'off'} reload={load} admin={admin}
-              name={(s.settings || {}).name || 'Rack Rec'} paused={!!viewCam} onRecSettings={() => { lsSet('rr_set_sec', 'about'); setTab('settings'); }}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
+          : <LiveView s={s} cams={shown} onOpen={openCam} onEdit={admin ? setEditing : null} arm={(s.settings || {}).arm || 'off'} reload={load} admin={admin}
+              name={(s.settings || {}).name || 'Rack Rec'} paused={!!viewCam} onRecSettings={sec => { lsSet('rr_set_sec', typeof sec === 'string' ? sec : 'about'); lsSet('rr_set_open', '1'); setTab('settings'); }}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
         {tab === 'archive' && <ArchiveTab s={s} onEdit={admin ? setEditing : null} seek={seek} admin={admin} />}
         {tab === 'events' && <EventsTab s={s} onArchive={(cid, t) => { setSeek({ cid, t, n: Date.now() }); setTab('archive'); }} />}
         {tab === 'cameras' && admin && <CamerasTab s={s} reload={load} onView={openCam} onEdit={setEditing} onAdd={() => setAdding(true)} />}

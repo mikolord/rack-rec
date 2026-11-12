@@ -306,7 +306,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
   const [sec0, setSec] = useState(lsGet('rr_set_sec', 'about'));
   const sec = secs.some(x => x[0] === sec0) ? sec0 : secs[0][0];
   const wide = useWide('(min-width: 900px)');
-  const [opened, setOpened] = useState(false);   // phone: list → section → «‹ Настройки»
+  const [opened, setOpened] = useState(() => { const o = lsGet('rr_set_open', '') === '1'; lsSet('rr_set_open', ''); return o; });   // phone: list → section → «‹ Настройки»; quick settings open a section directly
   const pick = k => { setSec(k); lsSet('rr_set_sec', k); setOpened(true); window.scrollTo(0, 0); };
   const meta = secs.find(x => x[0] === sec);
   const showList = wide || !opened, showPane = wide || opened;
