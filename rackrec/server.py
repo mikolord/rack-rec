@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, recorder, share, storage, store, users
 
-VERSION = '0.21.0'
+VERSION = '0.22.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -553,7 +553,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                             'ffmpeg': {'ok': ff.available(), 'version': ff.version()}, 'disk': APP.disk(),
                             'uptime': int(time.time() - APP.started), 'templates': brands.templates(),
                             'problems': [x for x in APP.problems() if (x['cam'] and self.may(x['cam'])) or (not x['cam'] and self.admin())],
-                            'settings': {'searchNets': cfg.data['settings'].get('searchNets', []),
+                            'settings': {'name': cfg.data['settings'].get('name', ''),
+                                         'searchNets': cfg.data['settings'].get('searchNets', []),
                                          'keepDays': int(cfg.data['settings'].get('keepDays', 14)),
                                          'minFreePct': int(cfg.data['settings'].get('minFreePct', 10)),
                                          'eventDays': int(cfg.data['settings'].get('eventDays', 30)),
@@ -649,6 +650,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             return self.send(200, st, headers={'Cache-Control': 'no-store'})
         if p == 'settings' and method == 'PUT':
             d = self.body()
+            if 'name' in d:
+                cfg.data['settings']['name'] = re.sub(r'\s+', ' ', str(d.get('name') or '')).strip()[:40]
             if 'searchNets' in d:
                 nets, err = discover.parse_cidrs(d.get('searchNets') or [])
                 if err:

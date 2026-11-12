@@ -276,6 +276,25 @@ function useWide(q) {
   return w;
 }
 
+// the name of this recorder: shown on the card in «Просмотр» and in the header
+function RecName({ s }) {
+  const saved = (s.settings || {}).name || '';
+  const [v, setV] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setV(saved); }, [saved]);
+  const save = async () => {
+    setBusy(true);
+    try { await api('PUT', 'settings', { name: v }); s.settings.name = v.trim(); toast('Название сохранено'); }
+    catch (e) { toast(e.message, true); }
+    setBusy(false);
+  };
+  return <section className="panel">
+    <h3 className="sec">Название регистратора</h3>
+    <Field label="Как его называть" hint="Видно на карточке в «Просмотре». Пусто — «Rack Rec»."><input value={v} maxLength={40} placeholder="Например, Табачка Сельсовет" onChange={e => setV(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && v !== saved) save(); }} /></Field>
+    <div className="actions"><button className="btn primary" disabled={busy || v.trim() === saved} onClick={save}>Сохранить</button></div>
+  </section>;
+}
+
 function SetTile({ icon, color }) { return <i className="set-tile" style={{ background: color }}><Icon n={icon} /></i>; }
 
 function SettingsTab({ s, mode, setMode, onLogout, admin }) {
@@ -305,7 +324,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
         <div className="page-head"><h2>Настройки</h2></div>
         <button className="set-me" onClick={() => pick('about')}>
           <img src="/icon.svg" alt="" />
-          <span><b>Rack Rec</b><small>{s.user ? s.user.name + ' · ' + (s.user.role === 'admin' ? 'администратор' : 'зритель') : 'администратор'} · версия {s.version}</small></span>
+          <span><b>{(s.settings || {}).name || 'Rack Rec'}</b><small>{s.user ? s.user.name + ' · ' + (s.user.role === 'admin' ? 'администратор' : 'зритель') : 'администратор'} · версия {s.version}</small></span>
           <Icon n="chev" />
         </button>
         {[1, 2, 3].map(g => { const items = secs.filter(x => x[5] === g); return items.length ? <div key={g} className="set-group">
@@ -337,6 +356,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
       {sec === 'update' && <><UpdatePanel s={s} /><ExtList list={EXT.settings} section="update" s={s} /></>}
       {sec === 'ai' && <><AiSettings /><ExtList list={EXT.settings} section="ai" s={s} /></>}
       {sec === 'about' && <>
+        {admin && <RecName s={s} />}
         <section className="panel">
           <h3 className="sec">Оформление</h3>
           <div className="seg">{[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, l]) =>

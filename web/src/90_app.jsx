@@ -105,7 +105,7 @@ function App() {
         <div className="brand">
           <img src="/icon.svg" alt="" />
           <div style={{ minWidth: 0 }}>
-            <b>Rack Rec</b>
+            <b>{(s.settings || {}).name || 'Rack Rec'}</b>
             <div className="sub">{cams.length ? `${online} из ${shown.length} в сети` : 'нет камер'}</div>
           </div>
         </div>
@@ -120,7 +120,8 @@ function App() {
               <p>{cams.length ? 'Включи их во вкладке «Камеры».' : 'Rack Rec уже ищет камеры в сети. Открой вкладку «Камеры», чтобы подключить найденные.'}</p>
               <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
             </div>
-          : <LiveView cams={shown} onOpen={openCam} arm={(s.settings || {}).arm || 'off'} reload={load} sub={`${online} из ${shown.length} в сети`}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
+          : <LiveView cams={shown} onOpen={openCam} onEdit={admin ? setEditing : null} arm={(s.settings || {}).arm || 'off'} reload={load} admin={admin}
+              name={(s.settings || {}).name || 'Rack Rec'} paused={!!viewCam} onRecSettings={() => { lsSet('rr_set_sec', 'about'); setTab('settings'); }}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
         {tab === 'archive' && <ArchiveTab s={s} onEdit={admin ? setEditing : null} seek={seek} admin={admin} />}
         {tab === 'events' && <EventsTab s={s} onArchive={(cid, t) => { setSeek({ cid, t, n: Date.now() }); setTab('archive'); }} />}
         {tab === 'cameras' && admin && <CamerasTab s={s} reload={load} onView={openCam} onEdit={setEditing} onAdd={() => setAdding(true)} />}
