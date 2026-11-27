@@ -232,6 +232,8 @@ class Webhook:
 
 RETRY_WAITS = (0, 3, 9)          # seconds before the second and the third attempt
 
+EVENT_KINDS = ('motion', 'offline', 'system', 'object', 'alarm')
+
 
 def transport(kind, spec, log=print):
     """-> a transport object for one channel, or None if it is not configured."""
@@ -292,37 +294,75 @@ class Notifier:
                 continue
         return False
 
+    # ---- a channel may have its own rule: which events, which cameras, which quiet hours
+    @staticmethod
+    def _wants(rule, notify, kind):
+        """does this channel want this kind of event? its own rule wins over the general one"""
+        events = rule.get('events')
+        if isinstance(events, dict):
+            return bool(events.get(kind, False))
+        if isinstance(events, (list, tuple)):
+            return kind in events
+        return bool(notify.get(kind, kind in ('system', 'object', 'alarm')))
+
+    @staticmethod
+    def _quiet_hours(rule, notify):
+        """its own quiet hours (even an empty list = none), or the general ones"""
+        hours = rule.get('quiet')
+        return hours if isinstance(hours, list) else (notify.get('quiet') or [])
+
+    @staticmethod
+    def _camera_ok(rule, cam_id, kind):
+        """its own list of cameras; empty = all of them. A problem of the recorder has no camera"""
+        cams = rule.get('cameras')
+        if kind == 'system' or not isinstance(cams, list) or not cams:
+            return True
+        return str(cam_id) in {str(c) for c in cams}
+
     def event(self, ev, cam_name='', jpeg=None):
         try:
             settings = copy.deepcopy(self.get_settings())
             notify = settings.get('notify') or {}
+            rules = notify.get('rules') or {}
             kind = ev.get('kind')
-            if kind not in ('motion', 'offline', 'system', 'object', 'alarm') or not notify.get(kind, kind in ('system', 'object', 'alarm')):
+            if kind not in EVENT_KINDS:
                 return
             channels = self.channels(settings)
             if not channels:
                 return
             now = datetime.now()
-            if kind != 'alarm' and self._quiet(notify.get('quiet'), now.hour + now.minute/60):   # an alarm is never silenced
-                return
-            key = (str(ev.get('cam', '')), kind if kind not in ('system', 'object') else kind + ':' + str(ev.get('text', ''))[:60])
+            hour = now.hour + now.minute/60
+            cam_id = str(ev.get('cam', ''))
             label = {'motion': 'Движение', 'offline': 'Камера недоступна', 'system': 'Регистратор', 'object': str(ev.get('text') or 'Объект'), 'alarm': '🚨 Тревога'}[kind]
             text = label + (': ' + str(cam_name) if cam_name else '')
             if ev.get('text') and kind not in ('system', 'object', 'alarm'):
                 text += '\n' + str(ev['text'])
             elif kind == 'system':
                 text = '⚠️ ' + str(ev.get('text', ''))
-            context = {'kind': kind, 'camera': str(cam_name or ''), 'cam': str(ev.get('cam', '')), 'time': int(ev.get('t') or 0)}
+            context = {'kind': kind, 'camera': str(cam_name or ''), 'cam': cam_id, 'time': int(ev.get('t') or 0)}
+            key_kind = kind if kind not in ('system', 'object') else kind + ':' + str(ev.get('text', ''))[:60]
             with self._lock:
                 moment = time.monotonic()
-                if self._closed.is_set() or moment - self._last.get(key, float('-inf')) < 60:
+                if self._closed.is_set():
                     return
-                try:
-                    for kind_name, spec in channels:
-                        self._queue.put_nowait((kind_name, spec, text, jpeg, context))
-                except queue.Full:
-                    return
-                self._last[key] = moment
+                for channel, spec in channels:
+                    rule = rules.get(channel) or {}
+                    if not isinstance(rule, dict):
+                        rule = {}
+                    if not self._wants(rule, notify, kind):
+                        continue
+                    if kind != 'alarm' and self._quiet(self._quiet_hours(rule, notify), hour):   # an alarm is never silenced
+                        continue
+                    if not self._camera_ok(rule, cam_id, kind):
+                        continue
+                    key = (channel, cam_id, key_kind)
+                    if moment - self._last.get(key, float('-inf')) < 60:
+                        continue
+                    try:
+                        self._queue.put_nowait((channel, spec, text, jpeg, context))
+                    except queue.Full:
+                        return
+                    self._last[key] = moment
                 # Bound anti-spam memory when camera ids change over time.
                 self._last = {k: t for k, t in self._last.items() if moment-t < 60}
         except Exception:

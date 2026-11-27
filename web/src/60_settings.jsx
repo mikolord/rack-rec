@@ -145,6 +145,7 @@ function TelegramSettings({ s }) {
   return (
     <section className="panel">
       <h3 className="sec">Уведомления в Telegram</h3>
+      <div className="hint-line">Это общие настройки для всех каналов: движение, пропала камера, объекты, проблемы регистратора. Своё каждому каналу — в разделе «Кому что отправлять» ниже.</div>
       <label className="check"><input type="checkbox" checked={f.enabled} onChange={e => setF({ ...f, enabled: e.target.checked })} /> Присылать уведомления</label>
       <div className="row">
         <Field label="Токен бота" hint="Создай бота у @BotFather и вставь его токен. Сохранённый токен сюда не показывается.">

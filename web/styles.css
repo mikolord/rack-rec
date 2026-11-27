@@ -1233,3 +1233,24 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 .ne-tip { margin: 0; color: var(--text3); font-size: 12.5px; }
 .nvr-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; color: #9aa1aa; font-size: 14px; text-align: center; }
 @media (max-width: 380px) { .ne-mv { padding: 0 8px; font-size: 12.5px; } .ne-cam .cthumb { display: none; } }
+
+/* матрица уведомлений: событие × канал, свои тихие часы, выбор камер */
+.nmx { display: grid; gap: 2px; margin-bottom: 8px; }
+.nmx-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 52px); gap: 8px; align-items: center; padding: 9px 0; border-bottom: .5px solid var(--line); }
+.nmx-row:last-child { border-bottom: 0; }
+.nmx-row.nmx-hd { padding-bottom: 6px; border-bottom: 1px solid var(--line2); }
+.nmx-head { font-family: var(--mono); font-size: 9px; letter-spacing: .04em; text-transform: uppercase; color: var(--text3); text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nmx-row.nmx-hd .nmx-head:first-child { text-align: left; }
+.nmx-lbl { font-size: 14.5px; line-height: 1.25; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.nmx-lbl small { display: block; color: var(--text3); font-size: 12px; margin-top: 2px; }
+.nmx-cell { display: grid; place-items: center; cursor: pointer; }
+.nmx-cell input { -webkit-appearance: none; appearance: none; width: 24px; height: 24px; border-radius: 7px; border: 1.5px solid var(--line2); background: var(--bg2); position: relative; cursor: pointer; transition: background .18s, border-color .18s; }
+.nmx-cell input:checked { background: var(--accent); border-color: var(--accent); }
+.nmx-cell input:checked::after { content: ''; position: absolute; left: 8px; top: 3px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(42deg); }
+.nmx-ch { padding: 12px 0; border-top: .5px solid var(--line); }
+.nmx-ch h4 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.nmx-ch .seg { margin: 4px 0 10px; display: inline-flex; }
+.nmx-ch .seg button { font-size: 12.5px; padding: 8px 12px; }
+.nmx-ch .quiet-row { margin-bottom: 10px; }
+.nmx-ch .chips { margin-bottom: 10px; }
+@media (max-width: 420px) { .nmx-row { grid-template-columns: minmax(0, 1fr) repeat(3, 44px); gap: 6px; } .nmx-lbl { font-size: 13.5px; } .nmx-cell input { width: 22px; height: 22px; } .nmx-cell input:checked::after { left: 7px; top: 2px; } }

@@ -1,13 +1,18 @@
-"""Каналы уведомлений: почта (SMTP) и webhook (HTTP POST), проверка связи и журнал доставок.
+"""Каналы уведомлений: почта (SMTP) и webhook (HTTP POST), проверка связи, журнал доставок, правила.
 
     GET  /api/notify/settings   → настройки каналов без паролей
     PUT  /api/notify/settings   → сохранить настройки каналов
     POST /api/notify/test       → проверить канал
     GET  /api/notify/log        → последние доставки
+    GET  /api/notify/rules      → правила: событие × канал, камеры, тихие часы
+    PUT  /api/notify/rules      → сохранить правила
 """
 import re
 
 from . import ext, notify
+
+CHANNELS = ('telegram', 'email', 'webhook')
+KINDS = ('motion', 'offline', 'system', 'object', 'alarm')
 
 
 def email_fields(d, old):
@@ -138,3 +143,69 @@ def test(h, app, m):
 def log_get(h, app, m):
     notifier = getattr(app.alarms, 'notifier', None)
     return h.send(200, {'deliveries': notifier.recent() if notifier else []})
+
+
+def rules_fields(d):
+    """-> (rules, error). A channel may have its own events, quiet hours and cameras."""
+    if not isinstance(d, dict):
+        return None, 'Неверные правила уведомлений'
+    out = {}
+    for channel, raw in d.items():
+        if channel not in CHANNELS:
+            continue
+        if not isinstance(raw, dict):
+            return None, 'Правило канала: некорректное'
+        rule = {}
+        events = raw.get('events')
+        if events is not None:
+            if not isinstance(events, dict):
+                return None, 'События канала: набор галочек'
+            rule['events'] = {k: bool(v) for k, v in events.items() if k in KINDS}
+        quiet = raw.get('quiet')
+        if quiet is not None:
+            if not isinstance(quiet, list):
+                return None, 'Тихие часы канала: список промежутков'
+            hours = []
+            for item in quiet[:4]:
+                if not isinstance(item, (list, tuple)) or len(item) != 2:
+                    return None, 'Тихие часы канала: время как «с» и «до»'
+                try:
+                    start, end = float(item[0]), float(item[1])
+                except (TypeError, ValueError):
+                    return None, 'Тихие часы канала: время как «с» и «до»'
+                if not (0 <= start <= 24 and 0 <= end <= 24):
+                    return None, 'Тихие часы канала: от 0 до 24'
+                hours.append([start, end])
+            rule['quiet'] = hours
+        cams = raw.get('cameras')
+        if cams is not None:
+            if not isinstance(cams, list):
+                return None, 'Камеры канала: список'
+            rule['cameras'] = [str(c)[:64] for c in cams][:64]
+        out[channel] = rule
+    return out, None
+
+
+@ext.route('GET', r'notify/rules')
+def rules_get(h, app, m):
+    settings = app.cfg.data['settings']
+    rules = (settings.get('notify') or {}).get('rules') or {}
+    cams = [{'id': str(c.get('id') or ''), 'name': str(c.get('name') or '')} for c in app.cfg.cameras]
+    return h.send(200, {'rules': rules, 'cameras': cams})
+
+
+@ext.route('PUT', r'notify/rules')
+def rules_put(h, app, m):
+    d = h.body()
+    rules, err = rules_fields(d.get('rules') if isinstance(d, dict) else None)
+    if err:
+        return h.send(200, {'ok': False, 'error': err})
+    with app.cfg.lock:
+        settings = app.cfg.data['settings']
+        section = settings.get('notify')
+        if not isinstance(section, dict):
+            section = {}
+            settings['notify'] = section
+        section['rules'] = rules
+        app.cfg.save()
+    return h.send(200, {'ok': True, 'rules': rules})
