@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, quota, recorder, share, storage, store, users
 
-VERSION = '0.27.0'
+VERSION = '0.28.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))

@@ -77,7 +77,8 @@ class Alarms:
 
     def notify_settings(self):
         s = self.app.cfg.data['settings']
-        return {'telegram': s.get('telegram', {}), 'notify': dict(DEFAULT_NOTIFY, **(s.get('notify') or {}))}
+        return {'telegram': s.get('telegram', {}), 'notify': dict(DEFAULT_NOTIFY, **(s.get('notify') or {})),
+                'email': s.get('email', {}), 'webhook': s.get('webhook', {})}
 
     # ---- motion
     def on_motion(self, cid, phase, info):

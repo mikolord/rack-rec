@@ -543,11 +543,14 @@ html[data-look="aurora"] .ptz-pad button { border-radius: 50%; }
 
 /* архив: шкала как в «Фото» */
 html[data-look="aurora"] .tl-bar { height: 72px; background: var(--card); box-shadow: var(--au-card); }
-html[data-look="aurora"] .tl-rec { top: 18px; bottom: 18px; border-radius: 6px; background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 85%, #fff), var(--accent)); }
+html[data-look="aurora"] .tl-rec { top: 14px; bottom: 16px; border-radius: 6px; background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 85%, #fff), var(--accent)); }
+html[data-look="aurora"] .tl-rec.file { border-radius: 0; }
 html[data-look="aurora"] .tl-head { width: 3px; margin-left: -1.5px; border-radius: 2px; background: #ff9f0a; box-shadow: none; }
 html[data-look="aurora"] .tl-knob { background: #fff; border: 0; box-shadow: 0 1px 6px rgba(0,0,0,.35); }
 html[data-look="aurora"] .tl-bubble { background: var(--text); color: var(--t-inv); font-family: inherit; font-weight: 600; }
-html[data-look="aurora"] .tl-ev { background: #ff9f0a; height: 5px; border-radius: 3px; bottom: 6px; }
+html[data-look="aurora"] .tl-ev { background: #ff9f0a; height: 8px; border-radius: 4px; bottom: 0; }
+html[data-look="aurora"] .tl-grid i { opacity: .4; }
+html[data-look="aurora"] .tl-clock { font-family: inherit; font-weight: 600; }
 html[data-look="aurora"] .tl-mini { background: var(--fill); height: 24px; border-radius: 8px; }
 html[data-look="aurora"] .tl-win { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 7px; }
 html[data-look="aurora"] .tl-mhead { background: #ff9f0a; }
@@ -916,9 +919,23 @@ html[data-look] .sel.compact.ap-speed { width: 64px; padding: 0 8px 0 12px; font
 .tl-zoom button { height: 30px; min-width: 32px; border: 0; background: none; border-radius: 999px; color: var(--accent); font-size: 18px; font-weight: 600; }
 .tl-zoom button:disabled { color: var(--text3); }
 .tl-zoom .tl-span { font-size: 12.5px; color: var(--text); min-width: 54px; font-variant-numeric: tabular-nums; }
-.tl-ev.alarm { background: #ff3b30; height: 7px; }
-.tl-ev.obj { background: #af52de; }
-.tl-ev.bm { background: var(--accent); top: 0; bottom: auto; height: 5px; }
+
+/* ── шкала архива: аккуратная дорожка с делениями, файлами записи и полосами событий ── */
+.tl-info { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 2px 2px 4px; }
+.tl-clock { font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.tl-range { font-family: var(--mono); font-size: 11px; color: var(--text3); font-variant-numeric: tabular-nums; }
+.tl-grid { position: absolute; inset: 0; pointer-events: none; }
+.tl-grid i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line2); opacity: .55; }
+.tl-rec { position: absolute; top: 14px; bottom: 16px; border-radius: 4px; box-shadow: inset -1px 0 0 rgba(0, 0, 0, .16); }
+.tl-rec.file { border-radius: 0; }
+.tl-evs { position: absolute; left: 0; right: 0; bottom: 3px; height: 11px; pointer-events: none; }
+.tl-ev { position: absolute; bottom: 0; height: 8px; border-radius: 4px; background: var(--amber); }
+.tl-bar .tl-ev.alarm { background: #ff3b30; height: 10px; }
+.tl-bar .tl-ev.obj { background: #af52de; }
+.tl-bar .tl-ev.bm { top: 3px; bottom: auto; height: 9px; background: var(--accent); border-radius: 4px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .45); }
+.tl-lock { position: absolute; top: 0; height: 4px; background: var(--green); border-radius: 0 0 2px 2px; }
+.tl-tick.first { transform: none; }
+.tl-tick.last { transform: translateX(-100%); }
 .tl-sel { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, #ffcc00 22%, transparent); border-top: 3px solid #ffcc00; border-bottom: 3px solid #ffcc00; box-sizing: border-box; z-index: 2; pointer-events: none; }
 .tl-h { position: absolute; top: -3px; bottom: -3px; width: 16px; background: #ffcc00; pointer-events: auto; touch-action: none; cursor: ew-resize; display: grid; place-items: center; }
 .tl-h::after { content: ''; width: 3px; height: 18px; border-radius: 2px; background: rgba(0,0,0,.45); }

@@ -146,12 +146,17 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
 
   const steps = [10, 30, 60, 300, 600, 1800, 3600, 7200, 10800, 21600];
   const step = steps.find(s => w / s <= Math.max(4, pxw / 90)) || 21600;
+  // деления от полуночи дня: всегда круглые минуты, а не «12:04:37»
   const ticks = [];
-  for (let t = Math.ceil(a / step) * step; t <= b; t += step) ticks.push(t);
+  for (let t = data.start + Math.ceil((a - data.start) / step) * step; t <= b; t += step) ticks.push(t);
   const shown = scrub != null ? scrub : cur;
   const headIn = shown != null && shown >= a && shown <= b;
   const seg = (s, e, minW) => ({ left: pos(Math.max(s, a)) + '%', width: Math.max(minW, pos(Math.min(e, b)) - pos(Math.max(s, a))) + '%' });
   const recAt = t => data.timeline.some(s => t >= s.start && t < s.end);
+  // запись: показываем отдельными файлами, когда их в кадре немного (в зуме), иначе — слитной лентой
+  const vis = (data.segments || []).filter(s => s.end > a && s.start < b);
+  const useFiles = vis.length > 0 && vis.length <= 120;
+  const blocks = useFiles ? vis : data.timeline;
   // «кадры»: one frame of the recording every ~84 px along the visible window
   const frames = [];
   if (moments) {
@@ -165,17 +170,28 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
           {f.has && <img loading="lazy" src={`/api/archive/${cid}/thumb?t=${Math.floor(f.t / 60) * 60}`} alt="" onError={e => { e.currentTarget.style.visibility = 'hidden'; }} />}
           <span>{hm5(f.t)}</span>
         </button>)}</div>}
+      <div className="tl-info">
+        <span className="tl-clock">{shown != null ? hms(shown) : '—:—:—'}</span>
+        <span className="tl-range">{hm5(a)} — {b >= data.start + 86400 ? '24:00' : hm5(b)}</span>
+      </div>
       <div className="tl-bar" ref={ref} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
-        {data.timeline.filter(s => s.end > a && s.start < b).map((s, i) => <i key={i} className="tl-rec" style={seg(s.start, s.end, 0.3)} />)}
+        <div className="tl-grid">{ticks.map(t => <i key={t} style={{ left: pos(t) + '%' }} />)}</div>
+        {blocks.filter(s => s.end > a && s.start < b).map((s, i) => <i key={i} className={'tl-rec' + (useFiles ? ' file' : '')} style={seg(s.start, s.end, 0.25)} />)}
         {(locks || []).filter(l => l.to > a && l.from < b).map(l => <i key={l.id} className="tl-lock" title="Закреплено" style={seg(l.from, l.to, 0.4)} />)}
-        {(marks || []).filter(e => e.t < b && (e.end || e.t + 10) > a).map(e => <i key={e.id} className={'tl-ev ' + (e.cls || '')} title={e.label + ' ' + hms(e.t)} style={seg(e.t, e.end || e.t + 10, 0.35)} />)}
+        {(marks || []).filter(e => e.cls === 'bm' && e.t < b && (e.end || e.t + 10) > a).map(e =>
+          <i key={e.id} className="tl-ev bm" title={e.label + ' ' + hms(e.t)} style={seg(e.t, e.end || e.t + 10, 0.35)} />)}
+        <div className="tl-evs">{(marks || []).filter(e => e.cls !== 'bm' && e.t < b && (e.end || e.t + 10) > a).map(e =>
+          <i key={e.id} className={'tl-ev ' + (e.cls || '')} title={e.label + ' ' + hms(e.t)} style={seg(e.t, e.end || e.t + 10, 0.35)} />)}</div>
         {sel && <div className="tl-sel" style={seg(sel[0], sel[1], 0.2)}>
           <span className="tl-h l" onPointerDown={handle(0)} /><span className="tl-h r" onPointerDown={handle(1)} />
         </div>}
         {headIn && <i className={'tl-head' + (scrub != null ? ' drag' : '')} style={{ left: pos(shown) + '%' }}><u className="tl-knob" /></i>}
         {scrub != null && headIn && <span className="tl-bubble" style={{ left: clampN(pos(shown), 8, 92) + '%' }}>{hms(scrub)}</span>}
       </div>
-      <div className="tl-ticks">{ticks.map(t => <span key={t} style={{ left: pos(t) + '%' }}>{step < 60 ? hms(t) : hm5(t)}</span>)}</div>
+      <div className="tl-ticks">{ticks.map(t => {
+        const p = pos(t);
+        return <span key={t} className={(p < 3 ? 'tl-tick first' : p > 97 ? 'tl-tick last' : '')} style={{ left: p + '%' }}>{step < 60 ? hms(t) : hm5(t)}</span>;
+      })}</div>
       <div className="tl-under">
         <div className="tl-mini" ref={miniRef} onPointerDown={miniDown} onPointerMove={miniMove}>
           {data.timeline.map((s, i) => <i key={i} className="tl-mrec" style={{ left: (s.start - data.start) / day * 100 + '%', width: Math.max(0.2, (s.end - s.start) / day * 100) + '%' }} />)}

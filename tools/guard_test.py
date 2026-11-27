@@ -38,7 +38,7 @@ n = notify.Notifier(lambda: {'telegram': {'enabled': True, 'token': 'x', 'chats'
 n._queue.put_nowait = lambda item: sent.append(item)
 n.event({'kind': 'motion', 'cam': 'a'}, 'Двор')
 n.event({'kind': 'alarm', 'cam': 'a', 'text': 'Тревога'}, 'Двор')
-check('тревога идёт и в тихие часы, движение — нет', len(sent) == 1 and 'Тревога' in sent[0][1])
+check('тревога идёт и в тихие часы, движение — нет', len(sent) == 1 and 'Тревога' in sent[0][2])
 n.close(1)
 
 with TestServer() as s:

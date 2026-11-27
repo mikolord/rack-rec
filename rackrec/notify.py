@@ -1,11 +1,16 @@
-"""Telegram transport and a bounded, single-worker notification queue."""
+"""Telegram, email and webhook transports plus a bounded, single-worker notification queue."""
+import base64
+import collections
 import copy
 from datetime import datetime
+import email.message
+import email.utils
 import html
 import http.client
 import json
 import queue
 import re
+import smtplib
 import threading
 import time
 import urllib.error
@@ -87,6 +92,168 @@ class Telegram:
         return success
 
 
+class Email:
+    """SMTP transport: the text and, when given, the event snapshot as a JPEG attachment."""
+
+    def __init__(self, host, port=587, user='', password='', sender='', to=(), secure=False, starttls=True, log=print):
+        self.host = str(host or '').strip()
+        self.port = int(port or 587)
+        self.user = str(user or '')
+        self.password = str(password or '')
+        self.sender = str(sender or self.user or '')
+        self.to = tuple(str(t) for t in (to if isinstance(to, (list, tuple)) else [to]) if str(t).strip())
+        self.secure = bool(secure)
+        self.starttls = bool(starttls) and not self.secure
+        self.log = log
+        if not self.host or not self.to:
+            raise ValueError('Почта: нужен сервер и хотя бы один получатель')
+
+    def _log(self, text):
+        try:
+            self.log(text)
+        except Exception:
+            pass
+
+    def _connect(self):
+        if self.secure:
+            return smtplib.SMTP_SSL(self.host, self.port, timeout=15)
+        client = smtplib.SMTP(self.host, self.port, timeout=15)
+        if self.starttls:
+            try:
+                client.starttls()
+            except smtplib.SMTPException:
+                pass
+        return client
+
+    def _message(self, text, photo=None):
+        msg = email.message.EmailMessage()
+        msg['Subject'] = 'Rack Rec'
+        msg['From'] = self.sender or ('rackrec@' + self.host)
+        msg['To'] = ', '.join(self.to)
+        msg.set_content(str(text)[:4096])
+        if photo:
+            msg.add_attachment(bytes(photo), maintype='image', subtype='jpeg', filename='event.jpg')
+        return msg
+
+    def test(self):
+        try:
+            client = self._connect()
+            try:
+                if self.user:
+                    client.login(self.user, self.password)
+            finally:
+                client.quit()
+            return True, 'Почтовый сервер отвечает'
+        except smtplib.SMTPAuthenticationError:
+            return False, 'Почтовый сервер не принял логин или пароль'
+        except (smtplib.SMTPException, OSError) as exc:
+            return False, 'Почта недоступна: ' + str(exc)[:120]
+
+    def send(self, text, photo=None, context=None):
+        if photo is not None and not isinstance(photo, bytes):
+            raise ValueError('Фото должно быть JPEG в байтах')
+        try:
+            client = self._connect()
+            try:
+                if self.user:
+                    client.login(self.user, self.password)
+                client.send_message(self._message(text, photo))
+            finally:
+                try:
+                    client.quit()
+                except Exception:
+                    pass
+            return True
+        except smtplib.SMTPAuthenticationError:
+            self._log('Почта: сервер не принял логин или пароль')
+        except (smtplib.SMTPException, OSError) as exc:
+            self._log('Почта: не удалось отправить (' + type(exc).__name__ + ')')
+        return False
+
+
+class Webhook:
+    """HTTP transport: a JSON POST with the text, the event fields and an optional snapshot."""
+
+    def __init__(self, url, headers=None, log=print):
+        self.url = str(url or '').strip()
+        parsed = urllib.parse.urlsplit(self.url)
+        if parsed.scheme not in ('http', 'https') or not parsed.netloc or parsed.username or parsed.fragment:
+            raise ValueError('Webhook: нужен полный адрес http:// или https://')
+        self.headers = {}
+        for key, value in (headers if isinstance(headers, dict) else {}).items():
+            key, value = str(key).strip()[:64], str(value)[:512]
+            if key and value and not re.search(r'[\r\n]', key + value):
+                self.headers[key] = value
+        self.log = log
+
+    def _log(self, text):
+        try:
+            self.log(text)
+        except Exception:
+            pass
+
+    def _payload(self, text, photo=None, context=None):
+        data = {'text': str(text)[:4096], 'source': 'rackrec', 'time': datetime.now().isoformat(timespec='seconds')}
+        for key, value in (context or {}).items():
+            if isinstance(value, (str, int, float, bool)) or value is None:
+                data[str(key)[:40]] = value if not isinstance(value, str) else value[:400]
+        if photo:
+            data['photo'] = base64.b64encode(bytes(photo)).decode('ascii')
+        return data
+
+    def test(self):
+        try:
+            request = urllib.request.Request(self.url, data=json.dumps({'text': 'Rack Rec: проверка связи', 'source': 'rackrec'}).encode(),
+                                             headers={'Content-Type': 'application/json', **self.headers}, method='POST')
+            with urllib.request.urlopen(request, timeout=15) as response:
+                response.read(4096)
+            return True, 'Webhook отвечает'
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            exc.close()
+            return False, f'Webhook вернул ошибку {code}'
+        except (urllib.error.URLError, OSError, ValueError):
+            return False, 'Webhook недоступен: нет сети или ответа'
+
+    def send(self, text, photo=None, context=None):
+        try:
+            request = urllib.request.Request(self.url, data=json.dumps(self._payload(text, photo, context)).encode(),
+                                             headers={'Content-Type': 'application/json', **self.headers}, method='POST')
+            with urllib.request.urlopen(request, timeout=15) as response:
+                response.read(4096)
+            return True
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            self._log('Webhook: сервер вернул ошибку')
+        except (urllib.error.URLError, OSError, ValueError):
+            self._log('Webhook: не удалось отправить')
+        return False
+
+
+RETRY_WAITS = (0, 3, 9)          # seconds before the second and the third attempt
+
+
+def transport(kind, spec, log=print):
+    """-> a transport object for one channel, or None if it is not configured."""
+    try:
+        if kind == 'telegram':
+            if not spec.get('token') or not spec.get('chats'):
+                return None
+            return Telegram(spec.get('token'), spec.get('chats'), log=log)
+        if kind == 'email':
+            if not spec.get('host') or not spec.get('to'):
+                return None
+            return Email(spec.get('host'), spec.get('port') or 587, spec.get('user') or '', spec.get('password') or '',
+                         spec.get('sender') or '', spec.get('to') or [], bool(spec.get('secure')), bool(spec.get('starttls', True)), log=log)
+        if kind == 'webhook':
+            if not spec.get('url'):
+                return None
+            return Webhook(spec.get('url'), spec.get('headers') or {}, log=log)
+    except Exception:
+        return None
+    return None
+
+
 class Notifier:
     def __init__(self, get_settings, log=print):
         self.get_settings, self.log = get_settings, log
@@ -94,8 +261,23 @@ class Notifier:
         self._lock = threading.Lock()
         self._last = {}
         self._closed = threading.Event()
+        self.deliveries = collections.deque(maxlen=100)
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
+
+    def channels(self, settings):
+        """the enabled channels: telegram, email, webhook"""
+        out = []
+        telegram = settings.get('telegram') or {}
+        if telegram.get('enabled') and telegram.get('token') and telegram.get('chats'):
+            out.append(('telegram', telegram))
+        email = settings.get('email') or {}
+        if email.get('enabled') and email.get('host') and email.get('to'):
+            out.append(('email', email))
+        webhook = settings.get('webhook') or {}
+        if webhook.get('enabled') and webhook.get('url'):
+            out.append(('webhook', webhook))
+        return out
 
     @staticmethod
     def _quiet(intervals, hour):
@@ -113,11 +295,12 @@ class Notifier:
     def event(self, ev, cam_name='', jpeg=None):
         try:
             settings = copy.deepcopy(self.get_settings())
-            telegram, notify = settings.get('telegram', {}), settings.get('notify', {})
+            notify = settings.get('notify') or {}
             kind = ev.get('kind')
-            if kind not in ('motion', 'offline', 'system', 'object', 'alarm') or not notify.get(kind, kind in ('system', 'object', 'alarm')) or not telegram.get('enabled'):
+            if kind not in ('motion', 'offline', 'system', 'object', 'alarm') or not notify.get(kind, kind in ('system', 'object', 'alarm')):
                 return
-            if not telegram.get('token') or not telegram.get('chats'):
+            channels = self.channels(settings)
+            if not channels:
                 return
             now = datetime.now()
             if kind != 'alarm' and self._quiet(notify.get('quiet'), now.hour + now.minute/60):   # an alarm is never silenced
@@ -129,19 +312,21 @@ class Notifier:
                 text += '\n' + str(ev['text'])
             elif kind == 'system':
                 text = '⚠️ ' + str(ev.get('text', ''))
+            context = {'kind': kind, 'camera': str(cam_name or ''), 'cam': str(ev.get('cam', '')), 'time': int(ev.get('t') or 0)}
             with self._lock:
                 moment = time.monotonic()
                 if self._closed.is_set() or moment - self._last.get(key, float('-inf')) < 60:
                     return
                 try:
-                    self._queue.put_nowait((telegram, text, jpeg))
+                    for kind_name, spec in channels:
+                        self._queue.put_nowait((kind_name, spec, text, jpeg, context))
                 except queue.Full:
                     return
                 self._last[key] = moment
                 # Bound anti-spam memory when camera ids change over time.
                 self._last = {k: t for k, t in self._last.items() if moment-t < 60}
         except Exception:
-            self._log('Telegram: не удалось подготовить уведомление')
+            self._log('Уведомление: не удалось подготовить')
 
     def _log(self, message):
         try:
@@ -152,15 +337,43 @@ class Notifier:
     def _run(self):
         while not self._closed.is_set() or not self._queue.empty():
             try:
-                settings, text, photo = self._queue.get(timeout=.2)
+                channel, spec, text, photo, context = self._queue.get(timeout=.2)
             except queue.Empty:
                 continue
             try:
-                Telegram(settings.get('token'), settings.get('chats'), log=self.log).send(text, photo)
+                self._deliver(channel, spec, text, photo, context)
             except Exception:
-                self._log('Telegram: не удалось отправить уведомление')
+                self._log('Уведомление: ' + channel + ' — сбой отправки')
             finally:
                 self._queue.task_done()
+
+    def _deliver(self, channel, spec, text, photo, context):
+        """one message to one channel, with retries: a failed attempt is not lost"""
+        sender = transport(channel, spec, log=self.log)
+        if sender is None:
+            return
+        ok = False
+        error = ''
+        for attempt, wait in enumerate(RETRY_WAITS):
+            if wait and not self._closed.is_set():
+                time.sleep(wait)
+            try:
+                ok = bool(sender.send(text, photo, context) if channel != 'telegram' else sender.send(text, photo))
+            except Exception as exc:
+                ok, error = False, type(exc).__name__
+            if ok:
+                break
+            error = error or 'не отправлено'
+        entry = {'t': int(time.time()), 'channel': channel, 'ok': bool(ok), 'error': '' if ok else error,
+                 'text': str(text)[:120]}
+        with self._lock:
+            self.deliveries.appendleft(entry)
+        if not ok:
+            self._log('Уведомление: ' + channel + ' — ' + error)
+
+    def recent(self, limit=50):
+        with self._lock:
+            return list(self.deliveries)[:max(1, min(100, int(limit or 50)))]
 
     def flush(self, timeout=15):
         deadline = time.monotonic()+timeout

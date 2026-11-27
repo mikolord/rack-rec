@@ -29,7 +29,11 @@ def export(store,with_passwords=False):
             if cam.get('sub'):
                 cam['sub']=ff.normalize(cam['sub'])[0]
         users=[{k:copy.deepcopy(u.get(k)) for k in ('name','role','cams')} for u in store.data.get('users',[])]
-        data=dict(format=_FORMAT,version=_VERSION,cameras=cameras,settings=store.data.get('settings',{}),users=users)
+        settings=copy.deepcopy(store.data.get('settings',{}))
+        webhook=settings.get('webhook')
+        if isinstance(webhook,dict) and isinstance(webhook.get('headers'),dict):
+            webhook['headers']=list(webhook['headers'].keys())     # header values are secrets: only the names travel
+        data=dict(format=_FORMAT,version=_VERSION,cameras=cameras,settings=settings,users=users)
         return json.dumps(_filtered(data,with_passwords),ensure_ascii=False,allow_nan=False).encode('utf-8')
 
 
@@ -118,6 +122,8 @@ def preview(data):
     creds=sum(bool(c.get('password')) for c in obj['cameras'])
     telegram=obj['settings'].get('telegram',{})
     if isinstance(telegram,dict):creds+=bool(telegram.get('token'))
+    email=obj['settings'].get('email',{})
+    if isinstance(email,dict):creds+=bool(email.get('password'))
     warnings=['Пароли пользователей не входят в копию; новые учётные записи нужно настроить отдельно'] if obj['users'] else []
     if creds:warnings.append('Копия содержит сохранённые пароли или токен Telegram')
     return dict(cameras=len(obj['cameras']),users=len(obj['users']),creds=creds,version=obj['version'],warnings=warnings)
