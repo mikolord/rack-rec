@@ -72,8 +72,10 @@ class Recorder:
             video = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
                      '-g', str(min(30, 15 * self.segment_time)), '-sc_threshold', '0']
         audio = ['-an']
-        if cam.get('audio') == 'on':
-            audio = ['-map', '0:a:0?'] + (['-c:a', 'copy'] if cam.get('audio_codec') == 'aac' else
+        if cam.get('audio_rec') and cam.get('audio'):
+            # 'audio' holds the audio codec name found by the probe; AAC is copied, everything else is converted
+            codec = str(cam.get('audio') or '').lower()
+            audio = ['-map', '0:a:0?'] + (['-c:a', 'copy'] if codec in ('aac', 'mp4a') else
                     ['-c:a', 'aac', '-b:a', '64k', '-ar', '16000'])
         # Use a relative pattern and cwd: percent signs in root/id stay literal.
         return [ff.FFMPEG, '-hide_banner', '-loglevel', 'warning', '-nostdin', '-y'] + ff.input_args(cam) + [
@@ -153,7 +155,7 @@ class Recorder:
                 if cid not in cameras:
                     self._terminate(self._entries.pop(cid))
             for cid, cam in cameras.items():
-                key = (ff.full_url(cam), cam.get('transport', 'tcp'), cam.get('audio'), cam.get('audio_codec'))
+                key = (ff.full_url(cam), cam.get('transport', 'tcp'), cam.get('audio'), cam.get('audio_rec'))
                 wanted = cam.get('enabled', True) and cam.get('record', 'off') == 'continuous'
                 entry = self._entries.get(cid)
                 if entry is None or entry['key'] != key or not wanted:

@@ -41,7 +41,7 @@ function Tile({ cam, onOpen }) {
 // Add / edit a camera. Editing: leave the password blank to keep the saved one.
 function CameraForm({ cam, onClose, onSaved }) {
   const edit = !!cam;
-  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true, record: cam ? cam.record || 'off' : 'off', schedule: cam ? cam.schedule : null, motion: cam && cam.motion ? cam.motion : { source: 'off', sens: 5 }, guard: cam ? cam.guard || 'off' : 'off', zones: cam ? cam.zones || [] : [], light: cam ? cam.light || null : null });
+  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true, record: cam ? cam.record || 'off' : 'off', schedule: cam ? cam.schedule : null, motion: cam && cam.motion ? cam.motion : { source: 'off', sens: 5 }, guard: cam ? cam.guard || 'off' : 'off', zones: cam ? cam.zones || [] : [], light: cam ? cam.light || null : null, audio_rec: cam ? !!cam.audioRec : false, quota_gb: cam && cam.quotaGb ? cam.quotaGb : '' });
   const [busy, setBusy] = useState('');
   const [res, setRes] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -119,6 +119,13 @@ function CameraForm({ cam, onClose, onSaved }) {
             <button key={k} type="button" className={f.record === k ? 'on' : ''} onClick={() => setF({ ...f, record: k, schedule: f.schedule || { default: 'motion', rules: [{ days: [0, 1, 2, 3, 4], from: '08:00', to: '20:00', mode: 'continuous' }] } })}>{l}</button>)}</div>
         </Field>
         {f.record === 'schedule' && <ScheduleEditor v={f.schedule} onChange={v => setF({ ...f, schedule: v })} />}
+        <Field group label="Записывать звук" hint={edit && !cam.hasAudio ? 'У этой камеры звука нет — включать нечего.' : 'Звук пишется в тот же файл, что и видео.'}>
+          <label className="check"><input type="checkbox" disabled={edit && !cam.hasAudio} checked={!!f.audio_rec} onChange={e => setF({ ...f, audio_rec: e.target.checked })} /> Писать звук вместе с видео</label>
+        </Field>
+        <Field label="Квота архива этой камеры, ГБ" hint="Сколько места может занять архив этой камеры. Когда квота превышена, самые старые ролики удаляются. Пусто — общие правила хранения.">
+          <input type="number" min="0.1" step="0.5" inputMode="decimal" value={f.quota_gb} placeholder="например, 100"
+            onChange={e => setF({ ...f, quota_gb: e.target.value })} />
+        </Field>
       </CfGroup>
 
       <CfGroup title="Охрана и движение" icon="shield" color="#34c759" open>

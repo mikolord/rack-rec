@@ -222,14 +222,16 @@ def audio_test(root):
     cam = dict(id='audio', url='demo://test', record='continuous')
     rec = Recorder(root, lambda: [cam], segment_time=5)
     check('audio: по умолчанию выключен', '-an' in rec._command(cam))
-    cam.update(audio='on', audio_codec='aac')
+    cam.update(audio='aac', audio_rec=True)
     command = rec._command(cam)
     check('audio: AAC копируется, map опционален', '0:a:0?' in command and
           command[command.index('-c:a')+1] == 'copy' and '-an' not in command)
-    cam['audio_codec'] = 'pcm_alaw'
+    cam['audio'] = 'pcm_alaw'
     command = rec._command(cam)
     check('audio: G.711 кодируется в AAC', command[command.index('-c:a')+1] == 'aac'
           and '64k' in command and '16000' in command)
+    cam['audio_rec'] = False
+    check('audio: выключенный звук не пишется', '-an' in rec._command(cam))
     with patch.object(ff, 'FFMPEG', 'ffmpeg'), patch('rackrec.recorder.subprocess.Popen', side_effect=lambda *a, **kw: Process()):
         rec.sync()
         old = rec._entries['audio']['proc']
@@ -240,7 +242,8 @@ def audio_test(root):
     if not ff.available():
         print('SKIP ffmpeg/ffprobe: запись AAC')
         return
-    cam['audio'] = 'on'
+    cam['audio'] = 'pcm_s16le'
+    cam['audio_rec'] = True
     rec = Recorder(root, lambda: [cam], segment_time=5)
     inputs = ['-re', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=15[out0];sine=frequency=440:sample_rate=16000[out1]']
     try:

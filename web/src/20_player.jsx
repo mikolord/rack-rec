@@ -43,6 +43,7 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
   const [tick, setTick] = useState(0);
   const [mode, setMode] = useState(start === 'archive' ? 'archive' : 'live');
   const [ui, setUi] = useState(true);
+  const [sound, setSound] = useState(false);
   const [panel, setPanel] = useState('');
   const [ptzInfo, setPtzInfo] = useState(null);
   const [shot, setShot] = useState(null);
@@ -73,7 +74,17 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
   };
   useEffect(() => { if (!shot) return; const t = setTimeout(() => setShot(null), 6000); return () => clearTimeout(t); }, [shot && shot.n]);
 
+  const toggleSound = () => {
+    const next = !sound;
+    const v = video.current;
+    if (v) {
+      v.muted = !next;
+      if (next) v.play().catch(() => {});
+    }
+    setSound(next);
+  };
   const dock = [
+    { id: 'sound', icon: sound ? 'vol' : 'mute', label: 'Звук', on: toggleSound, show: live, act: sound },
     { id: 'shot', icon: 'camera', label: 'Снимок', on: take, show: live },
     { id: 'arch', icon: 'film', label: live ? 'Архив' : 'Эфир', on: () => { setPanel(''); setMode(live ? 'archive' : 'live'); } },
     { id: 'ptz', icon: 'joy', label: 'Поворот', on: () => setPanel(panel === 'ptz' ? '' : 'ptz'), show: !!(live && ptzInfo && ptzInfo.ptz), act: panel === 'ptz' },
@@ -91,7 +102,7 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
       </div>
       {live ? <>
         <div className="vstage" onClick={() => { if (panel) setPanel(''); else setUi(!ui); }}>
-          <video ref={video} playsInline muted autoPlay controls={false} onPlaying={() => setSt({ phase: 'playing', error: '' })} />
+          <video ref={video} playsInline muted={!sound} autoPlay controls={false} onPlaying={() => setSt({ phase: 'playing', error: '' })} />
           {st.phase === 'starting' && <div className="state"><Spinner /><div style={{ color: '#9aa1aa', fontSize: 14 }}>Подключаюсь к камере…</div></div>}
           {st.phase === 'error' && <div className="state" onClick={e => e.stopPropagation()}>
             <div><div style={{ fontSize: 17, marginBottom: 6 }}>Не удалось показать поток</div><div style={{ color: '#9aa1aa' }}>{st.error}</div></div>

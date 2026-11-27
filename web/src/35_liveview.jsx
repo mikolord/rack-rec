@@ -34,7 +34,7 @@ function LiveVideo({ video, cam, st, setSt, tick, setTick, quality, muted }) {
   useEffect(() => { const v = video.current; if (v) { v.muted = muted !== false; if (muted === false) v.play().catch(() => {}); } }, [muted]);
   return <>
     {st.phase !== 'playing' && <SnapImg cam={cam} />}
-    <video ref={video} playsInline muted autoPlay onPlaying={() => setSt({ phase: 'playing', error: '' })} style={{ opacity: st.phase === 'playing' ? 1 : 0 }} />
+    <video ref={video} playsInline muted={muted !== false} autoPlay onPlaying={() => setSt({ phase: 'playing', error: '' })} style={{ opacity: st.phase === 'playing' ? 1 : 0 }} />
   </>;
 }
 
@@ -200,7 +200,7 @@ function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, t
       <div className="nvr-pages" ref={box} onScroll={onScroll} onPointerMove={move} onPointerCancel={cancel}>
         {pages.map((pg, i) => <div key={single ? pg[0].id : 'p' + i} className="nvr-page" ref={el => { pageEls.current[i] = el; }}>
           {pg.map((c, k) => <NvrCell key={c.id} cam={c} box={lays[i].boxes[k]} sel={!single && c.id === sel} drag={dragId === c.id}
-            live={live && i === cur} quality={single ? quality : 'sub'} muted={!(sound && c.id === sel)} tick={tick}
+            live={live && i === cur} quality={sound && c.id === sel ? 'main' : single ? quality : 'sub'} muted={!(sound && c.id === sel)} tick={tick}
             cellRef={el => { cellEls.current[c.id] = el; }} onDown={down(c.id)} onUp={up(c.id)} onHide={editing && onHide ? onHide : null} />)}
         </div>)}
       </div>
@@ -291,6 +291,15 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
     if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
     else { const v = el.querySelector('.nvr-cell.picked video, .nvr-wall.one video'); if (v && v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
   };
+  const toggleSound = () => {
+    const next = !sound;
+    const v = wall.current && wall.current.querySelector('.nvr-cell.picked video, .nvr-wall.one video');
+    if (v) {
+      v.muted = !next;
+      if (next) v.play().catch(() => {});
+    }
+    setSound(next);
+  };
   const acts = [
     { id: 'arch', icon: 'film', label: 'Архив', on: () => { setPanel(''); openArch(); } },
     { id: 'shot', icon: 'camera', label: 'Снимок', on: take },
@@ -316,9 +325,9 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
               {shot && <button key={shot.n} className="vshot" onClick={() => { setShot(null); setGallery(true); }} aria-label="Открыть снимки"><img src={shot.url} alt="" /></button>}
             </div>
             <div className="nvr-tools">
-              <button onClick={() => setSound(!sound)} aria-label="Звук" className={sound ? 'on' : ''}><Icon n={sound ? 'vol' : 'mute'} /></button>
+              <button onClick={toggleSound} aria-label={sound ? "Выключить звук" : "Включить звук"} aria-pressed={sound} className={sound ? 'on' : ''}><Icon n={sound ? 'vol' : 'mute'} /></button>
               <button onClick={() => setSingle(!single)} aria-label={single ? 'Все камеры' : 'Одна камера'}><Icon n={single ? 'grid' : 'one'} /></button>
-              <button disabled={!single} onClick={() => { const q = quality === 'sub' ? 'main' : 'sub'; setQuality(q); lsSet('rr_q', q); }} className="nvr-q">{quality === 'main' ? 'HD' : 'SD'}</button>
+              <button disabled={!single || sound} onClick={() => { const q = quality === 'sub' ? 'main' : 'sub'; setQuality(q); lsSet('rr_q', q); }} className="nvr-q">{sound || quality === 'main' ? 'HD' : 'SD'}</button>
               <button onClick={full} aria-label="Во весь экран"><Icon n="full" /></button>
             </div>
             <div className="nvr-acts" style={{ '--n': acts.length }}>{acts.map(a =>

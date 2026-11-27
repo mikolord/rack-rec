@@ -2,9 +2,9 @@
 import gzip, html, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, recorder, share, storage, store, users
+from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, quota, recorder, share, storage, store, users
 
-VERSION = '0.25.0'
+VERSION = '0.27.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -82,8 +82,14 @@ class App:
 
     def _cleanup(self, **kw):
         s = self.cfg.data['settings']
-        return recorder.Recorder.cleanup(self.recorder, keep_days=int(s.get('keepDays', 14)), min_free_pct=int(s.get('minFreePct', 10)),
-                                         protected=lambda cid, a, b: self.locks.covers(cid, a, b))
+        out = recorder.Recorder.cleanup(self.recorder, keep_days=int(s.get('keepDays', 14)), min_free_pct=int(s.get('minFreePct', 10)),
+                                        protected=lambda cid, a, b: self.locks.covers(cid, a, b))
+        # per-camera quota: the oldest files of that camera go first, locked ones stay
+        try:
+            quota.enforce(self.recorder, list(self.cfg.cameras), protected=lambda cid, a, b: self.locks.covers(cid, a, b))
+        except Exception:
+            traceback.print_exc()
+        return out
 
     def changed(self):
         """cameras changed: let the recorder start/stop ffmpeg now, not in 10 s (in the background: stopping one may take seconds)"""
@@ -223,6 +229,7 @@ class App:
         return {'id': c['id'], 'name': c['name'], 'url': c['url'], 'host': '' if ff.is_demo(c) else self.host(c), 'sub': c.get('sub', ''), 'user': c.get('user', ''), 'hasPassword': bool(c.get('password')),
                 'transport': c.get('transport', 'tcp'), 'enabled': c.get('enabled', True), 'demo': ff.is_demo(c),
                 'codec': c.get('codec'), 'width': c.get('width'), 'height': c.get('height'), 'fps': c.get('fps'),
+                'hasAudio': bool(c.get('audio')), 'audioRec': bool(c.get('audio_rec')), 'quotaGb': c.get('quota_gb'),
                 'online': st.get('online'), 'checked': st.get('checked'), 'error': st.get('error', ''),
                 'record': c.get('record', 'off'), 'rec': self.recorder.status().get(c['id'], {}),
                 'schedule': c.get('schedule'), 'scheduleText': schedule_text(c.get('schedule')),
@@ -1064,6 +1071,20 @@ def camera_fields(d, old):
            'enabled': bool(d.get('enabled', old.get('enabled', True))), 'record': record, 'motion': mo}
     if sch:
         out['schedule'] = sch
+    # write sound with the video (Surveillance Station keeps this per camera too)
+    out['audio_rec'] = bool(d.get('audio_rec', old.get('audio_rec', False)))
+    # archive quota for this camera in GB (None = the global retention rules only)
+    quota_gb = d.get('quota_gb', old.get('quota_gb'))
+    if quota_gb in ('', None):
+        out['quota_gb'] = None
+    else:
+        try:
+            q = float(quota_gb)
+        except (TypeError, ValueError):
+            raise ValueError('Квота архива: число в ГБ или пусто')
+        if not (0 < q <= 100000):
+            raise ValueError('Квота архива: от 0.1 до 100000 ГБ')
+        out['quota_gb'] = round(q, 2)
     # guard: which arm modes watch this camera (perimeter = «Дома» and «Ушёл», inside = only «Ушёл») and the zones where motion counts
     guard = d.get('guard', old.get('guard', 'off'))
     if guard not in ('off', 'perimeter', 'inside'):

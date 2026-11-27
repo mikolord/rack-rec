@@ -62,7 +62,13 @@ def _load(data):
             if 'enabled' in cam and not isinstance(cam['enabled'],bool):raise ValueError()
             if cam.get('record','off') not in ('off','continuous','motion','schedule'):raise ValueError()
             if cam.get('transport','tcp') not in ('tcp','udp'):raise ValueError()
-            if cam.get('audio') not in (None,'off','on'):raise ValueError()   # null = the camera stream has no sound
+            audio=cam.get('audio')
+            if audio is not None and not (audio in ('off','on') or (isinstance(audio,str) and len(audio)<=32)):
+                raise ValueError()   # null = the camera stream has no sound; otherwise the audio codec name
+            if 'audio_rec' in cam and not isinstance(cam['audio_rec'],bool):raise ValueError()
+            quota_gb=cam.get('quota_gb')
+            if quota_gb is not None:
+                if isinstance(quota_gb,bool) or not isinstance(quota_gb,(int,float)) or not math.isfinite(quota_gb) or not 0<quota_gb<=100000:raise ValueError()
             for key in ('codec','audio_codec'):
                 if cam.get(key) is not None and (not isinstance(cam[key],str) or len(cam[key])>64):raise ValueError()
             for key,maximum in (('width',32768),('height',32768),('fps',240)):

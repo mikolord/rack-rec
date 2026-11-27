@@ -45,11 +45,12 @@ def bust_cache():
     """Tag app.js/styles.css with ?v=<VERSION> so a version bump always forces a fresh fetch (iOS home-screen apps cache hard)."""
     ver = re.search(r"VERSION = '([^']+)'", open(os.path.join(ROOT, 'rackrec', 'server.py'), encoding='utf-8').read()).group(1)
     p = os.path.join(WEB, 'index.html')
-    html = open(p, encoding='utf-8').read()
+    # newline='' keeps the file's own line endings: the file is CRLF in the repo and must stay that way (a whole-file diff otherwise)
+    html = open(p, encoding='utf-8', newline='').read()
     new = re.sub(r'(href="/?styles\.css)(\?v=[^"]*)?"', rf'\1?v={ver}"', html)
     new = re.sub(r'(src="/?app\.js)(\?v=[^"]*)?"', rf'\1?v={ver}"', new)
     if new != html:
-        open(p, 'w', encoding='utf-8', newline='\n').write(new)
+        open(p, 'w', encoding='utf-8', newline='').write(new)
         print('cache-bust: ?v=' + ver)
 
 

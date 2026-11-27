@@ -171,7 +171,7 @@ def live_cmd(cam, outdir, codec):
         v = ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-g', '30', '-pix_fmt', 'yuv420p',
              '-vf', "scale=-2:'min(720,ih)'"]
     return [FFMPEG, '-hide_banner', '-loglevel', 'warning'] + input_args(cam) + \
-           ['-map', '0:v:0', '-an'] + v + \
+           ['-map', '0:v:0', '-map', '0:a:0?', '-c:a', 'aac', '-b:a', '64k', '-ar', '16000', '-ac', '1'] + v + \
            ['-f', 'hls', '-hls_time', '2', '-hls_list_size', '6', '-hls_start_number_source', 'epoch',
             '-hls_flags', 'delete_segments+omit_endlist+independent_segments+discont_start',
             '-hls_segment_filename', os.path.join(outdir, 'seg%05d.ts'), os.path.join(outdir, 'index.m3u8')]
