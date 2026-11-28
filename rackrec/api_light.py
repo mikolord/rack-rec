@@ -164,9 +164,11 @@ def guard_post(h, app, m):
         app.cfg.data['settings']['arm'] = mode
         app.cfg.save()
     u = h.current_user() or {}
+    text = GUARD_TEXT[mode] + (' (' + u.get('name') + ')' if u.get('name') else '')
     try:
-        app.alarms.events.add('system', '', GUARD_TEXT[mode] + (' (' + u.get('name') + ')' if u.get('name') else ''))
+        app.alarms.events.add('system', '', text)
     except Exception:
         pass
+    app.alarms.hook('system', '', text)
     app.changed()
     return h.send(200, {'ok': True, 'mode': mode, 'text': GUARD_TEXT[mode]})

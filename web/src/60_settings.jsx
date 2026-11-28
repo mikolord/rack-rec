@@ -266,7 +266,7 @@ function AiSettings() {
 // [id, title, admin only, icon, tile colour, group]
 const SET_SECS = [
   ['net', 'Сеть', true, 'net', '#0a84ff', 1], ['disk', 'Диск и запись', true, 'disk', '#8e8e93', 1],
-  ['notify', 'Уведомления', true, 'bell', '#ff3b30', 2], ['privacy', 'Конфиденциальность', false, 'lock', '#5856d6', 2],
+  ['notify', 'Уведомления', true, 'bell', '#ff3b30', 2], ['rules', 'Правила', true, 'joy', '#ff9f0a', 2], ['privacy', 'Конфиденциальность', false, 'lock', '#5856d6', 2],
   ['share', 'Общий доступ', true, 'share', '#34c759', 2],
   ['update', 'Обновление', true, 'up', '#ff9500', 3], ['ai', 'AI-функции', true, 'spark', '#af52de', 3], ['about', 'О программе', false, 'info', '#636366', 3],
 ];
@@ -340,6 +340,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
       {sec === 'net' && <><NetworkSettings s={s} /><ExtList list={EXT.settings} section="net" s={s} /></>}
       {sec === 'disk' && <><ArchiveSettings s={s} /><SystemPanel s={s} /><ExtList list={EXT.settings} section="disk" s={s} /></>}
       {sec === 'notify' && <><TelegramSettings s={s} /><ExtList list={EXT.settings} section="notify" s={s} /></>}
+      {sec === 'rules' && <ExtList list={EXT.settings} section="rules" s={s} />}
       {sec === 'privacy' && <>
         {admin && <><UsersPanel s={s} /><SavedCreds /></>}
         <section className="panel">

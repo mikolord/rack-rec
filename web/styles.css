@@ -1254,3 +1254,17 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 .nmx-ch .quiet-row { margin-bottom: 10px; }
 .nmx-ch .chips { margin-bottom: 10px; }
 @media (max-width: 420px) { .nmx-row { grid-template-columns: minmax(0, 1fr) repeat(3, 44px); gap: 6px; } .nmx-lbl { font-size: 13.5px; } .nmx-cell input { width: 22px; height: 22px; } .nmx-cell input:checked::after { left: 7px; top: 2px; } }
+
+/* правила действий */
+.act-item { padding: 12px 0; border-bottom: .5px solid var(--line); }
+.act-item:last-of-type { border-bottom: 0; }
+.act-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.act-head b { flex: 1; min-width: 0; font-size: 15.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-list { display: grid; gap: 10px; }
+.act-row { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); display: grid; gap: 8px; }
+.act-row .row { align-items: end; }
+.act-row .row > * { flex: 1 1 150px; }
+.act-row .seg { width: 100%; }
+.act-row .seg button { flex: 1 1 0; min-width: 0; padding: 8px 6px; font-size: 12.5px; }
+.act-row .field { margin-bottom: 0; }
+.act-row .btn { justify-self: start; }

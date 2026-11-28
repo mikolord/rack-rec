@@ -22,6 +22,7 @@ class Alarms:
         self.fails = {}              # camera id -> failed checks in a row
         self.offline = set()
         self.listeners = []          # fn(camera id, 'start'|'end'|'object') — extensions that react to motion
+        self.hooks = []              # fn(kind, camera id, text, data) — rules of action
         self.motion =motion.MotionWatch(self.video_cams, self.on_motion, log=log)
         self.cam_events = onvif_events.CameraEvents(self.camera_cams, self.on_motion, log=log)
         self.motion.start()
@@ -113,6 +114,14 @@ class Alarms:
         except Exception:
             self.log('Движение: не сработало дополнительное действие')
 
+    def hook(self, kind, cid='', text='', data=None):
+        """tell the extensions what happened (the rules of action listen here)"""
+        for fn in list(self.hooks):
+            try:
+                threading.Thread(target=fn, args=(kind, str(cid), str(text), dict(data or {})), daemon=True).start()
+            except Exception:
+                pass
+
     def _start(self, cid, info):
         cam = self.app.cfg.camera(cid)
         if not cam:
@@ -145,6 +154,7 @@ class Alarms:
                 self.open[cid] = ev['id']
         if done:
             self._end(ev['id'])
+        self.hook('alarm' if alarm else 'motion', cid, ev.get('text') or 'Движение', data)
         if alarm:
             self.notifier.event(dict(ev, kind='alarm'), cam.get('name', ''), jpeg)
         else:
@@ -176,6 +186,7 @@ class Alarms:
         except Exception:
             pass
         self.notifier.event({'kind': 'object', 'cam': cid, 'text': self.OBJECT_TEXT[kind]}, cam.get('name', ''), jpeg)
+        self.hook('object', cid, self.OBJECT_TEXT[kind], {'kind': kind})
 
     def _end(self, eid):
         try:
@@ -191,6 +202,7 @@ class Alarms:
             if cid in self.offline:
                 self.offline.discard(cid)
                 self._add('online', cam, 'Камера снова на связи')
+                self.hook('online', cid, 'Камера снова на связи')
             return
         self.fails[cid] = self.fails.get(cid, 0) + 1
         if self.fails[cid] == OFFLINE_AFTER and cid not in self.offline:
@@ -198,6 +210,7 @@ class Alarms:
             ev = self._add('offline', cam, 'Камера не на связи' + (': ' + err if err else ''))
             if ev:
                 self.notifier.event(ev, cam.get('name', ''))
+            self.hook('offline', cid, 'Камера не на связи' + (': ' + err if err else ''))
 
     def _add(self, kind, cam, text):
         try:

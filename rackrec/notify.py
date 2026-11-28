@@ -415,6 +415,26 @@ class Notifier:
         with self._lock:
             return list(self.deliveries)[:max(1, min(100, int(limit or 50)))]
 
+    def send(self, channels, text, photo=None, context=None):
+        """a message of its own (a rule of action): to the given channels only"""
+        try:
+            specs = dict(self.channels(copy.deepcopy(self.get_settings())))
+            sent = 0
+            with self._lock:
+                for channel in channels or []:
+                    spec = specs.get(channel)
+                    if spec is None:
+                        continue
+                    try:
+                        self._queue.put_nowait((channel, spec, str(text)[:4096], photo, dict(context or {})))
+                    except queue.Full:
+                        return False
+                    sent += 1
+            return sent > 0
+        except Exception:
+            self._log('Уведомление: не удалось отправить')
+            return False
+
     def flush(self, timeout=15):
         deadline = time.monotonic()+timeout
         with self._queue.all_tasks_done:
