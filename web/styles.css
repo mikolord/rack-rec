@@ -1314,3 +1314,53 @@ html.pwa input, html.pwa textarea, html.pwa [contenteditable="true"] { -webkit-u
 .tl-head.offscreen { opacity: .72; }
 .tl-knob, html[data-look="aurora"] .tl-knob { background: linear-gradient(160deg, #fff, #e7e9ee); box-shadow: 0 2px 9px #0007, 0 0 0 4px #ffffff25; }
 .tl-head.drag .tl-knob, html[data-look="aurora"] .tl-head.drag .tl-knob { transform: scale(1.18); box-shadow: 0 4px 16px #0009, 0 0 0 7px #ffffff30; }
+
+/* Camera manager: compact rows and a separate discovery panel. */
+.camtab { max-width: 1100px; margin: 0 auto; }
+.cam-section, html[data-look="aurora"] .cam-section { margin: 0 0 14px; padding: 16px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); }
+.cam-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 2px 14px; }
+.cam-section-head h3 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
+.cam-section-head p { margin: 4px 0 0; color: var(--text3); font-size: 12px; line-height: 1.35; }
+.cam-section-count { min-width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; background: var(--fill); color: var(--text2); font-size: 13px; font-weight: 700; }
+.cam-connected-row, html[data-look="aurora"] .cam-connected-row { display: block; padding: 10px; border: 1px solid var(--line); border-radius: 16px; background: var(--fill); box-shadow: none; transition: background .2s ease, border-color .2s ease; }
+html[data-look="aurora"] .cam-connected-row:active { transform: none; }
+.cam-summary { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cam-connected-row .thumb { width: 76px; border-radius: 10px; }
+.cam-connected-row .cam-info b, html[data-look="aurora"] .cam-connected-row .cam-info b { font-size: 14px; }
+.cam-connected-row .cam-info .mono { font-size: 11px; }
+.cam-connected-row .cam-state { margin-top: 4px; gap: 5px; font-size: 11px; white-space: nowrap; overflow: hidden; }
+.cam-connected-row .cam-state .badge { font-size: 10px; padding: 2px 5px; }
+.cam-more { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--card); color: var(--text2); transition: color .2s, background .2s, transform .2s; }
+.cam-more[aria-expanded="true"] { background: var(--accent); color: #fff; }
+.cam-more:active { transform: scale(.9); }
+.cam-action-reveal { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .28s ease, opacity .22s ease; }
+.cam-connected-row.expanded .cam-action-reveal { grid-template-rows: 1fr; opacity: 1; }
+.cam-action-inner { min-height: 0; overflow: hidden; }
+.cam-action-buttons { display: flex; gap: 6px; padding-top: 12px; }
+.cam-action { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 64px; padding: 6px 2px; border: 0; border-radius: 12px; background: var(--card); color: var(--text); font-size: 10px; white-space: nowrap; transition: transform .18s ease, background .18s ease; }
+.cam-action svg { width: 19px; height: 19px; color: var(--accent); }
+.cam-action:active:not(:disabled) { transform: scale(.94); }
+.cam-action:disabled { opacity: .4; }
+.cam-action.warn { color: #ff9f0a; }
+.cam-action .switch { transform: scale(.72); margin: -3px 0; pointer-events: none; }
+.cam-discover-actions { display: flex; gap: 8px; }
+.cam-search-button { flex: 1; justify-content: center; }
+.cam-manual-button { flex: none; }
+.cam-search-status { display: flex; align-items: center; gap: 7px; margin: 12px 2px 0; color: var(--text3); font-size: 12px; }
+.cam-search-status > span:nth-child(2) { flex: 1; }
+.cam-search-status button { padding: 3px; border: 0; background: none; color: var(--accent); font-size: 12px; }
+.cam-search-progress { height: 3px; margin-top: 8px; border-radius: 5px; overflow: hidden; background: var(--fill); }
+.cam-search-progress i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.cam-discovery-group { margin-top: 18px; }
+.cam-discovery-group h4 { margin: 0 2px 9px; font-size: 13px; color: var(--text2); }
+.cam-discovery-group h4 span { margin-left: 4px; color: var(--text3); }
+.cam-section-add .cam-row.found, html[data-look="aurora"] .cam-section-add .cam-row.found { margin: 0; padding: 10px; border-radius: 14px; background: var(--fill); box-shadow: none; }
+.cam-section-add .found .thumb { width: 58px; }
+.cam-section-add .found .cam-info b, html[data-look="aurora"] .cam-section-add .found .cam-info b { font-size: 13px; }
+.cam-section-add .found .cam-info .mono { font-size: 11px; }
+.cam-section-add .found .badge { font-size: 10px; }
+.cam-empty { padding: 16px 12px; border-radius: 14px; background: var(--fill); color: var(--text3); font-size: 13px; text-align: center; }
+.cam-section-add .by-ip { gap: 8px; }
+@media (max-width: 560px) { .cam-section-add .found .cam-actions { width: auto; margin-left: auto; } }
+@media (max-width: 380px) { .cam-section, html[data-look="aurora"] .cam-section { padding: 12px; } .cam-connected-row .thumb { width: 64px; } .cam-action { font-size: 9px; } }
+@media (prefers-reduced-motion: reduce) { .cam-action-reveal, .cam-action, .cam-more { transition: none; } }

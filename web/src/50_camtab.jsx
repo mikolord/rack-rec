@@ -1,5 +1,5 @@
 // Tab «Камеры» — the channel manager of the recorder: connected cameras (manage), found ones to add, new ones to activate.
-// The automatic search runs by itself (server: shortly after start and every 6 h; here: when the tab opens and the last search is old).
+// Discovery is started with a button; previously discovered devices remain visible.
 function ago(t) {
   if (!t) return '';
   const s = Math.max(0, Date.now() / 1000 - t);
@@ -18,6 +18,7 @@ function Thumb({ cam }) {
 
 function CamRow({ cam, onView, onEdit, reload }) {
   const [sure, setSure] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState('');
   const toggle = async () => {
     setBusy('on');
@@ -33,18 +34,23 @@ function CamRow({ cam, onView, onEdit, reload }) {
   };
   const state = !cam.enabled ? ['', 'выключена'] : cam.online === false ? ['off', cam.error || 'нет связи'] : cam.online ? ['on', 'в сети'] : ['', 'проверяю…'];
   return (
-    <div className={'cam-row' + (cam.enabled ? '' : ' disabled')}>
-      <button className="cam-thumb-btn" onClick={() => cam.enabled && onView(cam.id)} aria-label="Смотреть"><Thumb cam={cam} /></button>
-      <div className="cam-info">
-        <b>{cam.name}</b>
-        <div className="mono">{cam.demo ? 'демо' : cam.host}{cam.width ? ` · ${cam.width}×${cam.height}` : ''}{cam.codec ? ' · ' + cam.codec.toUpperCase() : ''}{cam.fps ? ` · ${cam.fps} к/с` : ''}</div>
-        <div className="cam-state"><span className={'dot ' + state[0]} />{state[1]}{cam.sub ? <span className="badge">2 потока</span> : null}{cam.record === 'schedule' && cam.scheduleText ? <span className="badge" title={cam.scheduleText}>расписание</span> : null}{cam.rec && cam.rec.state === 'recording' ? <span className="badge rec">● запись</span> : cam.rec && cam.rec.state === 'error' ? <span className="badge bad" title={cam.rec.error}>запись: ошибка</span> : null}</div>
+    <div className={'cam-row cam-connected-row' + (cam.enabled ? '' : ' disabled') + (expanded ? ' expanded' : '')}>
+      <div className="cam-summary">
+        <button className="cam-thumb-btn" onClick={() => cam.enabled && onView(cam.id)} aria-label={'Смотреть: ' + cam.name}><Thumb cam={cam} /></button>
+        <div className="cam-info">
+          <b>{cam.name}</b>
+          <div className="mono">{cam.demo ? 'демо' : cam.host}{cam.width ? ` · ${cam.width}×${cam.height}` : ''}{cam.codec ? ' · ' + cam.codec.toUpperCase() : ''}{cam.fps ? ` · ${cam.fps} к/с` : ''}</div>
+          <div className="cam-state"><span className={'dot ' + state[0]} />{state[1]}{cam.sub ? <span className="badge">2 потока</span> : null}{cam.record === 'schedule' && cam.scheduleText ? <span className="badge" title={cam.scheduleText}>расписание</span> : null}{cam.rec && cam.rec.state === 'recording' ? <span className="badge rec">● запись</span> : cam.rec && cam.rec.state === 'error' ? <span className="badge bad" title={cam.rec.error}>запись: ошибка</span> : null}</div>
+        </div>
+        <button type="button" className="cam-more" aria-label={'Действия: ' + cam.name} aria-expanded={expanded} aria-controls={'cam-actions-' + cam.id} onClick={() => { setExpanded(x => !x); setSure(false); }}><Icon n="more" /></button>
       </div>
-      <div className="cam-actions">
-        <button className="icon-btn" title="Смотреть" disabled={!cam.enabled} onClick={() => onView(cam.id)}><Icon n="play" /></button>
-        <button className="icon-btn" title="Настройки" onClick={() => onEdit(cam.id)}><Icon n="edit" /></button>
-        {!cam.demo && <button className={'icon-btn' + (sure ? ' warn' : '')} title={sure ? 'Нажми ещё раз — перезагрузить' : 'Перезагрузить камеру'} disabled={!!busy || !cam.enabled} onClick={reboot}><Icon n="refresh" /></button>}
-        <button className={'switch' + (cam.enabled ? ' on' : '')} disabled={!!busy} onClick={toggle} title={cam.enabled ? 'Выключить' : 'Включить'} aria-label="Включена"><i /></button>
+      <div id={'cam-actions-' + cam.id} className="cam-action-reveal" aria-hidden={!expanded}>
+        <div className="cam-action-inner"><div className="cam-action-buttons">
+          <button type="button" className="cam-action" tabIndex={expanded ? 0 : -1} disabled={!cam.enabled} onClick={() => onView(cam.id)}><Icon n="play" /><span>Смотреть</span></button>
+          <button type="button" className="cam-action" tabIndex={expanded ? 0 : -1} onClick={() => onEdit(cam.id)}><Icon n="edit" /><span>Настройки</span></button>
+          {!cam.demo && <button type="button" className={'cam-action' + (sure ? ' warn' : '')} tabIndex={expanded ? 0 : -1} disabled={!!busy || !cam.enabled} onClick={reboot}><Icon n="refresh" /><span>{sure ? 'Подтвердить' : 'Перезагрузка'}</span></button>}
+          <button type="button" className={'cam-action cam-power' + (cam.enabled ? ' on' : '')} tabIndex={expanded ? 0 : -1} disabled={!!busy} onClick={toggle} aria-pressed={!!cam.enabled}><span className={'switch' + (cam.enabled ? ' on' : '')}><i /></span><span>{cam.enabled ? 'Выключить' : 'Включить'}</span></button>
+        </div></div>
       </div>
     </div>
   );
@@ -98,22 +104,18 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
   const [ip, setIp] = useState('');
   const [picked, setPicked] = useState({});
   const [bulk, setBulk] = useState(null);
-  const started = useRef(false);
 
   const load = useCallback(async () => { try { const x = await api('GET', 'discover'); setD(x); return x; } catch (e) { return null; } }, []);
   const search = async () => { const r = await api('POST', 'discover/start', {}).catch(e => ({ ok: false, error: e.message })); if (!r.ok && r.error) toast(r.error, true); load(); };
-  useEffect(() => {
-    load().then(x => {                     // the list is old or empty: refresh it on opening
-      if (x && !x.running && !started.current && (!x.finished || Date.now() / 1000 - x.finished > 600)) { started.current = true; search(); }
-    });
-  }, []);
+  useEffect(() => { load(); }, [load]);
   useEffect(() => { if (d && d.running) { const t = setTimeout(load, 1200); return () => clearTimeout(t); } }, [d]);
 
   const cams = s.cameras || [];
-  const hosts = new Set(cams.map(c => c.host));
+  const hosts = new Set(cams.map(c => String(c.host || '').trim().toLowerCase()).filter(Boolean));
   const items = (d && d.items) || [];
-  const toActivate = items.filter(x => x.activated === false);
-  const toAdd = items.filter(x => x.activated !== false && !hosts.has(x.ip));
+  const isNew = x => !hosts.has(String(x.ip || '').trim().toLowerCase());
+  const toActivate = items.filter(x => x.activated === false && isNew(x));
+  const toAdd = items.filter(x => x.activated !== false && isNew(x));
   const pickedList = toAdd.filter(x => picked[x.ip]);
   const byIp = () => {
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip.trim())) { toast('Введи адрес камеры цифрами, например 192.168.1.50', true); return; }
@@ -123,45 +125,40 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
 
   return (
     <div className="camtab">
-      <div className="page-head">
-        <h2>Камеры</h2>
-        <div className="row" style={{ flex: 'none' }}>
-          <button className="btn sm primary" onClick={onAdd}><Icon n="plus" /> Добавить</button>
-        </div>
-      </div>
+      <div className="page-head"><h2>Камеры</h2></div>
 
-      <div className="search-bar">
-        <span className={'dot' + (d && d.running ? ' on pulse' : '')} />
-        <span className="search-txt">Автопоиск{progress ? ': ' + progress : d && d.finished ? ` · ${ago(d.finished)} · найдено ${items.length}` : ''}</span>
-        {d && d.running && d.total ? <span className="bar-track"><i style={{ width: Math.round(100 * d.done / d.total) + '%' }} /></span> : null}
-        <button className="btn sm" onClick={() => setNetsOpen(o => !o)}>Сети</button>
-        <button className="btn sm" disabled={d && d.running} onClick={search}><Icon n="refresh" /> Искать</button>
-      </div>
-      {netsOpen && d && <SearchNets d={d} saved={(s.settings && s.settings.searchNets) || []} onSaved={async () => { await reload(); setNetsOpen(false); search(); }} />}
-
-      <section>
-        <h3 className="sec">Подключённые <span>{cams.length}</span></h3>
-        {cams.length ? <div className="list">{cams.map(c => <CamRow key={c.id} cam={c} onView={onView} onEdit={onEdit} reload={reload} />)}</div>
-          : <div className="hint-line">Пока ни одной. Подключи найденную ниже или добавь по ссылке.</div>}
+      <section className="cam-section cam-section-connected" aria-label="Подключённые камеры">
+        <div className="cam-section-head"><div><h3>Подключённые</h3><p>Ваши камеры и управление ими</p></div><span className="cam-section-count">{cams.length}</span></div>
+        {cams.length ? <div className="list">{cams.map(c => <CamRow key={c.id} cam={c} onView={onView} onEdit={onEdit} reload={reload} />)}</div> : null}
+        {!cams.length && <div className="cam-empty">Пока нет подключённых камер</div>}
       </section>
 
-      {toActivate.length > 0 && <section>
-        <h3 className="sec warn">Нужно активировать <span>{toActivate.length}</span></h3>
-        <div className="list">{toActivate.map(it => <FoundRow key={it.ip} it={it} action="Активировать" onClick={() => setActivate(it)} />)}</div>
-      </section>}
+      <section className="cam-section cam-section-add" aria-label="Добавить камеры">
+        <div className="cam-section-head"><div><h3>Добавить камеры</h3><p>Найдите устройства в сети или добавьте вручную</p></div></div>
+        <div className="cam-discover-actions">
+          <button type="button" className="btn primary cam-search-button" disabled={d && d.running} onClick={search}><Icon n={d && d.running ? 'refresh' : 'search'} />{d && d.running ? 'Ищем камеры…' : 'Найти камеры'}</button>
+          <button type="button" className="btn cam-manual-button" onClick={onAdd}><Icon n="plus" /> Вручную</button>
+        </div>
+        <div className="cam-search-status" aria-live="polite"><span className={'dot' + (d && d.running ? ' on pulse' : '')} /><span>{progress || (d && d.finished ? 'Поиск ' + ago(d.finished) : 'Нажмите «Найти камеры»')}</span><button type="button" onClick={() => setNetsOpen(o => !o)} aria-expanded={netsOpen}>Сети</button></div>
+        {d && d.running && d.total ? <div className="cam-search-progress"><i style={{ width: Math.round(100 * d.done / d.total) + '%' }} /></div> : null}
+        {netsOpen && d && <SearchNets d={d} saved={(s.settings && s.settings.searchNets) || []} onSaved={async () => { await reload(); setNetsOpen(false); search(); }} />}
 
-      <section>
-        <h3 className="sec">Можно подключить <span>{toAdd.length}</span></h3>
-        {toAdd.length > 1 && <div className="pick-bar">
-          <label className="check"><input type="checkbox" checked={toAdd.every(x => picked[x.ip])} onChange={e => setPicked(e.target.checked ? Object.fromEntries(toAdd.map(x => [x.ip, true])) : {})} /> Выбрать все</label>
-          {pickedList.length > 0 && <button className="btn sm primary" onClick={() => setBulk(pickedList)}>Подключить выбранные: {pickedList.length}</button>}
+        {toActivate.length > 0 && <div className="cam-discovery-group">
+          <h4>Нужно активировать <span>{toActivate.length}</span></h4>
+          <div className="list">{toActivate.map(it => <FoundRow key={it.ip} it={it} action="Активировать" onClick={() => setActivate(it)} />)}</div>
         </div>}
-        {toAdd.length ? <div className="list">{toAdd.map(it => <FoundRow key={it.ip} it={it} action="Подключить" onClick={() => setConnect(it)}
-          checked={picked[it.ip]} onCheck={toAdd.length > 1 ? v => setPicked(p => ({ ...p, [it.ip]: v })) : null} />)}</div>
-          : <div className="hint-line">{d && d.running ? 'Ищу…' : 'Новых камер в сети не видно. Если камеры в отдельной сети, добавь её в «Сети».'}</div>}
+        <div className="cam-discovery-group">
+          <h4>Найденные устройства <span>{toAdd.length}</span></h4>
+          {toAdd.length > 1 && <div className="pick-bar">
+            <label className="check"><input type="checkbox" checked={toAdd.every(x => picked[x.ip])} onChange={e => setPicked(e.target.checked ? Object.fromEntries(toAdd.map(x => [x.ip, true])) : {})} /> Выбрать все</label>
+            {pickedList.length > 0 && <button className="btn sm primary" onClick={() => setBulk(pickedList)}>Подключить выбранные: {pickedList.length}</button>}
+          </div>}
+          {toAdd.length ? <div className="list">{toAdd.map(it => <FoundRow key={it.ip} it={it} action="Подключить" onClick={() => setConnect(it)} checked={picked[it.ip]} onCheck={toAdd.length > 1 ? v => setPicked(p => ({ ...p, [it.ip]: v })) : null} />)}</div>
+            : <div className="cam-empty">{d && d.running ? 'Ищем устройства в сети…' : d && d.finished ? 'Новых камер пока не найдено' : 'Здесь появятся найденные камеры'}</div>}
+        </div>
         <div className="row by-ip">
-          <input className="plain" value={ip} onChange={e => setIp(e.target.value)} placeholder="Подключить по IP: 192.168.1.50" inputMode="decimal" onKeyDown={e => { if (e.key === 'Enter') byIp(); }} />
-          <button className="btn" style={{ flex: 'none' }} onClick={byIp}>Подключить</button>
+          <input className="plain" value={ip} onChange={e => setIp(e.target.value)} placeholder="IP-адрес камеры" inputMode="decimal" onKeyDown={e => { if (e.key === 'Enter') byIp(); }} />
+          <button className="btn" style={{ flex: 'none' }} onClick={byIp}>По IP</button>
         </div>
       </section>
 
