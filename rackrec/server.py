@@ -2,9 +2,9 @@
 import gzip, html, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, mfa, notify, problems, ptz, quota, recorder, share, storage, store, users
+from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, live, locks, mfa, notify, problems, ptz, quota, recorder, share, storage, store, users
 
-VERSION = '0.36.0'
+VERSION = '0.37.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -40,6 +40,7 @@ class App:
         self.fails = {}                # ip -> [times of failed logins]
         self.auth_lock = threading.RLock()
         self.mfa_pending = {}
+        self.fast_archive = fastarchive.FastArchive()
         self.started = time.time()
         threading.Thread(target=self._poll, daemon=True).start()
         threading.Thread(target=self._auto_search, daemon=True).start()
@@ -492,8 +493,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send(200, data, ctype, {'ETag': etag, 'Cache-Control': 'no-cache'})
 
     # ---- archive files (Range: a browser seeks inside a 5-minute file by asking for parts of it)
-    def send_file(self, full, ctype, name=None):
-        size = os.path.getsize(full)
+    def send_file(self, full, ctype, name=None, memory_fd=None):
+        size = os.fstat(memory_fd).st_size if memory_fd is not None else os.path.getsize(full)
         start, end, code = 0, size - 1, 200
         m = re.fullmatch(r'bytes=(\d*)-(\d*)', (self.headers.get('Range') or '').strip())
         if m and (m.group(1) or m.group(2)):
@@ -521,15 +522,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if self.command == 'HEAD':
             return
-        with open(full, 'rb') as f:
-            f.seek(start)
-            left = end - start + 1
-            while left > 0:
-                chunk = f.read(min(262144, left))
+        if memory_fd is not None:
+            pos = start
+            while pos <= end:
+                chunk = os.pread(memory_fd, min(262144, end - pos + 1), pos)
                 if not chunk:
                     break
                 self.wfile.write(chunk)
-                left -= len(chunk)
+                pos += len(chunk)
+        else:
+            with open(full, 'rb') as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(262144, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
 
     def rec_file(self, rel):
         if not self.authed():
@@ -540,7 +550,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         full = APP.recorder.path(rel) if re.fullmatch(r'[0-9a-f]{8}/\d{4}-\d{2}-\d{2}/\d{2}-\d{2}-\d{2}\.mp4', rel) else None
         if not full or not os.path.isfile(full):
             return self.err(404, 'Нет такой записи')
-        self.send_file(full, 'video/mp4')
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        fd = APP.fast_archive.open(full) if query.get('fast') == ['1'] else None
+        try:
+            self.send_file(full, 'video/mp4', memory_fd=fd)
+        finally:
+            if fd is not None:
+                os.close(fd)
 
     # ---- a clip shared by a signed link: no login, only that piece of that camera, until it expires
     def shared(self, rest):

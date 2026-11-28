@@ -338,7 +338,8 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   };
   useEffect(() => {
     const v = video.current; if (!v || !seg) return;
-    v.src = '/rec/' + seg.file; v.playbackRate = rate; startPlayback(v);
+    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    v.src = '/rec/' + seg.file + (ios ? '?fast=1' : ''); v.playbackRate = rate; startPlayback(v);
   }, [seg && seg.file]);
   const onMeta = () => { const v = video.current; if (pending.current) { v.currentTime = Math.min(pending.current, (v.duration || 1e9) - 0.5); pending.current = 0; } v.playbackRate = rate; };
   const onTime = () => { if (seg) setCur(seg.start + video.current.currentTime); };
