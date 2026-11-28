@@ -1,4 +1,4 @@
-"""Archive rail, seeking, zoom and iPhone prewarming in a browser when available."""
+"""Archive timeline, touch gestures and iPhone prewarming in a browser when available."""
 import os
 from pathlib import Path
 import re
@@ -41,7 +41,8 @@ with sync_playwright() as playwright:
         jar = next(h.cookiejar for h in server.op.handlers if hasattr(h, 'cookiejar'))
         cookie = next(iter(jar))
         context.add_cookies([{'name': cookie.name, 'value': cookie.value, 'url': server.base}])
-        context.add_init_script("""Object.defineProperty(HTMLMediaElement.prototype, 'readyState', { get() { return 4; } });
+        context.add_init_script("""Object.defineProperty(navigator, 'standalone', { value: true });
+            Object.defineProperty(HTMLMediaElement.prototype, 'readyState', { get() { return 4; } });
             Object.defineProperty(HTMLMediaElement.prototype, 'paused', { get() { return false; } });
             HTMLMediaElement.prototype.play = function() { return Promise.resolve(); };""")
         page = context.new_page()
@@ -54,37 +55,52 @@ with sync_playwright() as playwright:
 
         page.route('**/rec/**', media)
         page.goto(server.base + '/#archive')
-        page.get_by_role('button', name='Открыть шкалу времени').wait_for()
+        bar = page.get_by_role('slider', name='Время записи')
+        bar.wait_for()
         page.wait_for_timeout(600)
         check('latest recording is prepared before playback', any('18-00-00' in u and r == 'bytes=0-0' for u, r in requests))
-        check('old blue timeline is hidden', not page.locator('.tl-bar').is_visible())
-        page.get_by_role('button', name='Открыть шкалу времени').click()
-        rail = page.get_by_role('slider', name='Время записи')
-        check('side scale opens', rail.is_visible())
-        rail.focus()
-        before = rail.get_attribute('aria-valuenow')
-        page.keyboard.press('ArrowUp')
-        check('keyboard changes position', before != rail.get_attribute('aria-valuenow'))
-        rect = rail.bounding_box()
-        page.mouse.move(rect['x'] + 20, rect['y'] + rect['height'] * .26)
+        check('horizontal timeline is visible', bar.is_visible() and page.locator('.ar-edge').count() == 0)
+        rect = bar.bounding_box()
+        y = rect['y'] + rect['height'] / 2
+        page.mouse.move(rect['x'] + rect['width'] * .25, y)
         page.mouse.down()
-        page.mouse.move(rect['x'] + 20, rect['y'] + rect['height'] * .2705)
+        page.mouse.move(rect['x'] + rect['width'] * .2705, y)
         page.mouse.up()
         page.wait_for_timeout(2400)
-        check('drag selects the expected recording', any('06-00-00' in u and r != 'bytes=0-0' for u, r in requests))
+        check('drag selects expected recording', any('06-00-00' in u and r != 'bytes=0-0' for u, r in requests))
         check('next recording prepared after playback starts', any('12-00-00' in u and r == 'bytes=0-0' for u, r in requests))
-        check('scale closes after selection', page.locator('.ar-overlay').count() == 0)
-        edge = page.get_by_role('button', name='Открыть шкалу времени').bounding_box()
-        x, y = edge['x'] + edge['width'] / 2, edge['y'] + edge['height'] / 2
-        page.mouse.move(x, y)
-        page.mouse.down()
-        page.mouse.move(x - 25, y)
-        check('swipe from edge opens scale', page.locator('.ar-overlay').is_visible())
-        page.mouse.up()
-        page.keyboard.press('Escape')
-        check('escape closes scale', page.locator('.ar-overlay').count() == 0)
-        page.get_by_role('button', name='Крупнее').first.click()
-        check('zoom works', page.locator('.ar-rail-controls .tl-span').inner_text() == '12 ч')
+        count = len([r for r in requests if r[1] != 'bytes=0-0'])
+        # Synthetic pointer sequences exercise two independent touches without a remote debugging port.
+        bar.evaluate("el => { el.setPointerCapture = () => {}; }")
+        def pointer(kind, ident, fraction):
+            bar.evaluate("""(el, v) => { const r = el.getBoundingClientRect();
+                el.dispatchEvent(new PointerEvent(v.kind, {bubbles:true, pointerId:v.id, pointerType:'touch',
+                    clientX:r.left+r.width*v.x, clientY:r.top+r.height/2, button:0, buttons:v.kind === 'pointerup' ? 0 : 1})); }""",
+                {'kind': kind, 'id': ident, 'x': fraction})
+        pointer('pointerdown', 11, .35)
+        pointer('pointerdown', 12, .65)
+        pointer('pointermove', 11, .15)
+        pointer('pointermove', 12, .85)
+        pointer('pointerup', 11, .15)
+        pointer('pointerup', 12, .85)
+        check('pinch zooms in', page.locator('.tl-under .tl-span').inner_text() != 'день')
+        check('pinch does not seek', len([r for r in requests if r[1] != 'bytes=0-0']) == count)
+        before = page.locator('.tl-under .tl-span').inner_text()
+        pointer('pointerdown', 21, .15)
+        pointer('pointerdown', 22, .85)
+        pointer('pointermove', 21, .35)
+        pointer('pointermove', 22, .65)
+        pointer('pointerup', 21, .35)
+        pointer('pointerup', 22, .65)
+        check('pinch zooms out', page.locator('.tl-under .tl-span').inner_text() != before)
+        page.get_by_role('button', name='Крупнее').click()
+        check('zoom buttons work', page.locator('.tl-under .tl-span').inner_text() != 'день')
+        check('PWA disables text selection', page.evaluate("getComputedStyle(document.body).userSelect") == 'none')
+        check('PWA preserves input selection', page.evaluate("""() => { const input=document.createElement('input');
+            document.body.appendChild(input); const style=getComputedStyle(input).userSelect; input.remove(); return style; }""") == 'text')
+        check('PWA suppresses context menu outside inputs', page.evaluate("""() => !document.body.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true}))"""))
+        check('PWA preserves input context menu', page.evaluate("""() => { const input=document.createElement('input'); document.body.appendChild(input);
+            const allowed=input.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true})); input.remove(); return allowed; }"""))
         page.locator('button.ap-more').click()
         page.get_by_role('menuitem', name=re.compile('Выделить отрезок')).click()
         check('range handles remain available', page.locator('.tl-sel').is_visible() and page.locator('.tl-h').count() == 2)

@@ -32,80 +32,12 @@ const KINDS_ARCH = [
 const evObjects = e => ((e.data && e.data.objects) || []);
 const evLabel = e => e.data && e.data.alarm ? 'Тревога' : evObjects(e).length ? evObjects(e).map(o => ({ human: 'Человек', vehicle: 'Машина', animal: 'Животное' })[o]).filter(Boolean).join(', ') : 'Движение';
 
-// Lumi-inspired date rail: the pointer follows the finger; only the final position starts video.
-function ArchiveTimeRail({ data, cur, a, b, onSeek, zoomTo, marks }) {
-  const [open, setOpen] = useState(false);
-  const [preview, setPreview] = useState(null);
-  const track = useRef(null);
-  const dragging = useRef(false);
-  const edgeStart = useRef(null);
-  const proposed = useRef(null);
-  const span = b - a;
-  const last = data.timeline.length ? data.timeline[data.timeline.length - 1] : null;
-  const value = preview != null ? preview : clampN(cur != null ? cur : last ? Math.max(last.start, last.end - 60) : a, a, b - 1);
-  const ratio = clampN((value - a) / span, 0, 1);
-  const hasRecord = t => data.timeline.some(s => t >= s.start && t < s.end);
-  useEffect(() => { setOpen(false); setPreview(null); }, [data.day]);
-  useEffect(() => {
-    if (!open) return;
-    const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOpen(false); setPreview(null); } };
-    document.addEventListener('keydown', key, true);
-    return () => document.removeEventListener('keydown', key, true);
-  }, [open]);
-  const at = y => {
-    const rect = track.current.getBoundingClientRect();
-    return a + clampN((y - rect.top) / Math.max(1, rect.height), 0, 1) * Math.max(0, span - 1);
-  };
-  const update = y => { const t = at(y); proposed.current = t; setPreview(t); };
-  const down = e => {
-    if (e.button > 0) return;
-    e.preventDefault(); e.stopPropagation(); dragging.current = true; e.currentTarget.setPointerCapture(e.pointerId); update(e.clientY);
-  };
-  const move = e => { if (dragging.current) { e.preventDefault(); update(e.clientY); } };
-  const up = e => {
-    if (!dragging.current) return;
-    e.preventDefault(); e.stopPropagation(); update(e.clientY); dragging.current = false;
-    const t = proposed.current; setOpen(false); setPreview(null); if (t != null) onSeek(t);
-  };
-  const key = e => {
-    if (!['ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter', ' '].includes(e.key)) return;
-    e.preventDefault();
-    if (e.key === 'Enter' || e.key === ' ') { setOpen(false); setPreview(null); onSeek(value); return; }
-    const t = e.key === 'Home' ? a : e.key === 'End' ? b - 1 : clampN(value + (e.key === 'ArrowDown' ? 1 : -1) * Math.max(1, span / 120), a, b - 1);
-    setPreview(t);
-  };
-  const show = () => { setPreview(null); setOpen(true); };
-  const edgeDown = e => { edgeStart.current = { x: e.clientX, y: e.clientY }; e.currentTarget.setPointerCapture(e.pointerId); };
-  const edgeMove = e => {
-    const start = edgeStart.current;
-    if (start && start.x - e.clientX > 18 && Math.abs(e.clientY - start.y) < 70) { edgeStart.current = null; show(); }
-  };
-  return <>
-    <div className="ar-rail-controls">
-      <button type="button" className="ar-rail-open" onClick={show}><Icon n="clock" /><span><b>{cur == null ? 'Выбрать время' : hms(cur)}</b><small>{hm5(a)} — {b >= data.start + 86400 ? '24:00' : hm5(b)}</small></span><Icon n="chev" /></button>
-      <div className="tl-zoom"><button type="button" onClick={() => zoomTo(span * 2)} disabled={span >= data.end - data.start - 1} aria-label="Мельче">−</button><button type="button" className="tl-span" onClick={show}>{spanTxt(span)}</button><button type="button" onClick={() => zoomTo(span / 2)} disabled={span <= 31} aria-label="Крупнее">+</button></div>
-    </div>
-    {ReactDOM.createPortal(<>
-      {!open && <button type="button" className="ar-edge" aria-label="Открыть шкалу времени" onClick={show} onPointerDown={edgeDown} onPointerMove={edgeMove} onPointerCancel={() => { edgeStart.current = null; }}><span /><span /><span /><span /><span /></button>}
-      {open && <div className="ar-overlay">
-        <button type="button" className="ar-backdrop" aria-label="Закрыть шкалу" onClick={() => { setOpen(false); setPreview(null); }} />
-        <div className="ar-rail" ref={track} role="slider" tabIndex={0} aria-label="Время записи" aria-orientation="vertical" aria-valuemin={Math.floor(a)} aria-valuemax={Math.floor(b - 1)} aria-valuenow={Math.floor(value)} aria-valuetext={hms(value)} onKeyDown={key} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { dragging.current = false; setPreview(null); }}>
-          <span className="ar-rail-label" style={{ top: clampN(ratio * 100, 3, 97) + '%' }}>{hms(value)}</span>
-          {Array.from({ length: 41 }, (_, i) => { const r = i / 40, strength = Math.exp(-Math.abs(r - ratio) * 17), recorded = hasRecord(a + r * Math.max(0, span - 1)); return <i key={i} className={'ar-rail-tick' + (recorded ? ' recorded' : '')} style={{ top: r * 100 + '%', width: (10 + 20 * strength) + 'px', opacity: recorded ? .35 + .6 * strength : .12 + .2 * strength }} />; })}
-          {(marks || []).filter(m => m.t >= a && m.t < b).slice(0, 100).map(m => <i key={m.id} className="ar-rail-mark" style={{ top: (m.t - a) / span * 100 + '%' }} />)}
-          <i className="ar-rail-head" style={{ top: ratio * 100 + '%' }} />
-        </div>
-        <span className="ar-rail-end top">{hm5(a)}</span><span className="ar-rail-end bottom">{b >= data.start + 86400 ? '24:00' : hm5(b)}</span>
-      </div>}
-    </>, document.body)}
-  </>;
-}
-
 // ── the timeline: pan with a finger, pinch / wheel / − + to zoom, drag the round knob to scrub, «кадры» strip, range selection
 function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, focus }) {
   const ref = useRef(null), miniRef = useRef(null), stripRef = useRef(null);
   const ptrs = useRef(new Map());
   const g = useRef(null);
+  const multi = useRef(false);
   const [view, setViewState] = useState([data.start, data.end]);
   const viewR = useRef(view); viewR.current = view;
   const [follow, setFollow] = useState(true);
@@ -156,19 +88,22 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
   const startGesture = () => {
     const pts = [...ptrs.current.values()], [va, vb] = viewR.current, r = rect();
     if (pts.length >= 2) {
+      multi.current = true;
+      setScrub(null);
       const [p, q] = pts, mid = (p.x + q.x) / 2;
       g.current = { mode: 'pinch', dist: Math.max(20, Math.abs(p.x - q.x)), va, vb, t0: va + clampN((mid - r.left) / r.width, 0, 1) * (vb - va), moved: true };
     } else if (pts.length === 1) {
       const x = pts[0].x, head = cur != null && cur >= va && cur <= vb ? r.left + (cur - va) / (vb - va) * r.width : -1e9;
-      g.current = { mode: Math.abs(x - head) < 24 ? 'scrub' : 'pan', x0: x, va, vb, moved: false };
+      g.current = { mode: (vb - va >= day - 1 || Math.abs(x - head) < 30) ? 'scrub' : 'pan', x0: x, va, vb, moved: false };
     } else g.current = null;
   };
   const down = e => {
     if (e.button > 0) return;
+    if (!ptrs.current.size) multi.current = false;
     ref.current.setPointerCapture(e.pointerId);
     ptrs.current.set(e.pointerId, { x: e.clientX });
     startGesture();
-    if (g.current && g.current.mode === 'scrub') setScrub(timeAt(e.clientX));
+    if (!multi.current && g.current && g.current.mode === 'scrub') setScrub(timeAt(e.clientX));
   };
   const move = e => {
     const p = ptrs.current.get(e.pointerId); if (!p || !g.current) return;
@@ -192,6 +127,7 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
     ptrs.current.delete(e.pointerId);
     if (ptrs.current.size > 0) { startGesture(); return; }
     g.current = null;
+    if (multi.current) { multi.current = false; setScrub(null); return; }
     if (!G) return;
     if (G.mode === 'scrub') { const t = timeAt(e.clientX); setScrub(null); setFollow(true); onSeek(t); }
     else if (G.mode === 'pan' && !G.moved) { setFollow(true); onSeek(timeAt(e.clientX)); }
@@ -242,7 +178,6 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
   }, [moments, a, b, pxw, data]);
   return (
     <div className={'tl' + (sel ? ' selecting' : '')}>
-      <ArchiveTimeRail data={data} cur={cur} a={a} b={b} onSeek={onSeek} zoomTo={zoomTo} marks={marks} />
       {moments && <div className="tl-strip" ref={stripRef}>{frames.map((f, i) =>
         <button key={i} type="button" className={'tl-frame' + (f.has ? '' : ' none')} onClick={() => f.has && onSeek(f.t)} title={hms(f.t)}>
           {f.has && <img loading="lazy" src={`/api/archive/${cid}/thumb?t=${Math.floor(f.t / 60) * 60}`} alt="" onError={e => { e.currentTarget.style.visibility = 'hidden'; }} />}
@@ -252,7 +187,12 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
         <span className="tl-clock">{shown != null ? hms(shown) : '—:—:—'}</span>
         <span className="tl-range">{hm5(a)} — {b >= data.start + 86400 ? '24:00' : hm5(b)}</span>
       </div>
-      <div className="tl-bar" ref={ref} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
+      <div className="tl-bar" ref={ref} role="slider" tabIndex={0} aria-label="Время записи" aria-valuemin={Math.floor(data.start)} aria-valuemax={Math.floor(data.end - 1)} aria-valuenow={Math.floor(shown != null ? shown : a)} aria-valuetext={shown != null ? hms(shown) : 'Время не выбрано'} onKeyDown={e => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+        e.preventDefault();
+        const t = e.key === 'Home' ? data.start : e.key === 'End' ? data.end - 1 : clampN((shown != null ? shown : a) + (e.key === 'ArrowRight' ? 1 : -1) * Math.max(1, w / 100), data.start, data.end - 1);
+        setFollow(true); onSeek(t);
+      }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
         <div className="tl-grid">{ticks.map(t => <i key={t} style={{ left: pos(t) + '%' }} />)}</div>
         {blocks.filter(s => s.end > a && s.start < b).map((s, i) => <i key={i} className={'tl-rec' + (useFiles ? ' file' : '')} style={seg(s.start, s.end, 0.25)} />)}
         {(locks || []).filter(l => l.to > a && l.from < b).map(l => <i key={l.id} className="tl-lock" title="Закреплено" style={seg(l.from, l.to, 0.4)} />)}
