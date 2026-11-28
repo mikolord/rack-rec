@@ -14,7 +14,14 @@ def _marker(app):
 
 
 def _say(app, text):
-    app.alarms.notifier.event({'kind': 'system', 'text': text})
+    try:
+        app.alarms.notifier.event({'kind': 'system', 'text': text})
+    except Exception:
+        pass
+    try:
+        app.alarms.hook('system', '', str(text)[:200])       # the journal of actions
+    except Exception:
+        pass
 
 
 @ext.on_start
@@ -45,8 +52,9 @@ def start(app):
                         _say(app, text)
                 for k in [k for k, t in _sent.items() if now - t > REPEAT * 2]:
                     del _sent[k]
-            except Exception:
-                pass
+            except Exception as exc:
+                # the recorder may be stopping right now: no traceback, just a line in the log
+                print('Проблемы регистратора: ' + type(exc).__name__, flush=True)
             time.sleep(60)
     threading.Thread(target=loop, daemon=True).start()
 

@@ -129,6 +129,11 @@ class Actions:
                  'camName': str((cam or {}).get('name') or ''), 'text': str(text)[:140], 'actions': results}
         with self.lock:
             self.history.appendleft(entry)
+        journal = getattr(self.app, 'journal', None)
+        if journal is not None:
+            done = '; '.join(str(r.get('text') or '') for r in results)
+            journal.add('action', 'Правило «' + entry['rule'] + '»: ' + (done or 'сработало'), cid, 'info',
+                        {'trigger': kind, 'actions': results})
 
     def do_action(self, act, kind, cid, text, cam):
         what = act.get('type')

@@ -264,6 +264,7 @@ class Notifier:
         self._last = {}
         self._closed = threading.Event()
         self.deliveries = collections.deque(maxlen=100)
+        self.on_delivery = None          # the journal of actions listens here
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
@@ -405,9 +406,14 @@ class Notifier:
                 break
             error = error or 'не отправлено'
         entry = {'t': int(time.time()), 'channel': channel, 'ok': bool(ok), 'error': '' if ok else error,
-                 'text': str(text)[:120]}
+                 'text': str(text)[:120], 'cam': str((context or {}).get('cam') or '')}
         with self._lock:
             self.deliveries.appendleft(entry)
+        if self.on_delivery:
+            try:
+                self.on_delivery(dict(entry))
+            except Exception:
+                pass
         if not ok:
             self._log('Уведомление: ' + channel + ' — ' + error)
 

@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, quota, recorder, share, storage, store, users
 
-VERSION = '0.31.0'
+VERSION = '0.32.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -38,9 +38,8 @@ class App:
         self.started = time.time()
         threading.Thread(target=self._poll, daemon=True).start()
         threading.Thread(target=self._auto_search, daemon=True).start()
-        log = lambda s: print(s, flush=True)
-        self.recorder = recorder.Recorder(REC, lambda: self.alarms.recorder_cams(), log=log)
-        self.alarms = alarms.Alarms(self, os.path.join(DATA, 'events'), log=log)
+        self.recorder = recorder.Recorder(REC, lambda: self.alarms.recorder_cams(), log=self._log)
+        self.alarms = alarms.Alarms(self, os.path.join(DATA, 'events'), log=self._log)
         self.recorder.cleanup = self._cleanup          # the recorder's own thread calls cleanup(): use the owner's settings
         self.locks = locks.Locks(os.path.join(DATA, 'locks.json'))
         self.shares = share.Shares(os.path.join(DATA, 'shares.json'), self.cfg.data['secret'] + ':share')
@@ -49,6 +48,16 @@ class App:
         self.sys = {}
         self.recorder.start()
         threading.Thread(target=self._sys_loop, daemon=True).start()
+
+    def _log(self, text):
+        """what the recorder and the alarms say goes to the log and to the journal of actions"""
+        print(text, flush=True)
+        journal = getattr(self, 'journal', None)
+        if journal is None:
+            return
+        s = str(text)
+        if s.startswith('Запись'):
+            journal.add('record', s, level='error')
 
     def _sys_loop(self):
         """health and the disk forecast take a second or more to measure: refresh them in the background"""
@@ -591,6 +600,9 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             if not rec or not rec.get('auth') or not auth.check_password(pw, rec['auth']):
                 APP.fails.setdefault(ip, []).append(time.time())
                 return self.err(401, 'Неверное имя или пароль')
+            journal = getattr(APP, 'journal', None)
+            if journal is not None:
+                journal.add('user', 'Вход: ' + str(rec.get('name') or ''), level='info')
             return self.send(200, {'ok': True}, headers=self.session_headers(rec))
 
         if p == 'logout' and method == 'POST':
@@ -675,6 +687,23 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 if not 1 <= v <= 365:
                     return self.send(200, {'ok': False, 'error': 'Хранить события: от 1 до 365 дней'})
                 cfg.data['settings']['eventDays'] = v
+            if 'journalDays' in d:
+                v = int(d['journalDays'])
+                if not 1 <= v <= 365:
+                    return self.send(200, {'ok': False, 'error': 'Хранить журнал: от 1 до 365 дней'})
+                cfg.data['settings']['journalDays'] = v
+            if 'journalMaxMb' in d:
+                v = int(d['journalMaxMb'])
+                if not 1 <= v <= 2048:
+                    return self.send(200, {'ok': False, 'error': 'Предел журнала: от 1 до 2048 МБ'})
+                cfg.data['settings']['journalMaxMb'] = v
+            journal = getattr(APP, 'journal', None)
+            if journal is not None:
+                try:
+                    journal.cleanup(keep_days=int(cfg.data['settings'].get('journalDays', 30)),
+                                    max_mb=int(cfg.data['settings'].get('journalMaxMb', 64)))
+                except Exception:
+                    pass
             if 'telegram' in d:
                 tg, err = telegram_fields(d['telegram'], cfg.data['settings'].get('telegram') or {})
                 if err:
