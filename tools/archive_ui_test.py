@@ -54,12 +54,41 @@ with sync_playwright() as playwright:
                           'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4'})
 
         page.route('**/rec/**', media)
+
+        def archive_day(route):
+            response = route.fetch()
+            payload = response.json()
+            start = time.mktime(time.strptime(day + ' 18:20:00', '%Y-%m-%d %H:%M:%S'))
+            payload['events'] = [
+                {'id': 'motion1', 't': start, 'end': start + 120, 'data': {}},
+                {'id': 'alarm1', 't': start + 300, 'end': start + 330, 'data': {'alarm': True}},
+            ]
+            route.fulfill(response=response, json=payload)
+
+        page.route(re.compile(r'/api/archive/[0-9a-f]{8}\?day='), archive_day)
         page.goto(server.base + '/#archive')
         bar = page.get_by_role('slider', name='Время записи')
         bar.wait_for()
         page.wait_for_timeout(600)
         check('latest recording is prepared before playback', any('18-00-00' in u and r == 'bytes=0-0' for u, r in requests))
         check('horizontal timeline is visible', bar.is_visible() and page.locator('.ar-edge').count() == 0)
+        check('initial window is 15 minutes', page.locator('.tl-under .tl-span').inner_text() == '15 мин')
+        check('initial view ends with the last recording', page.locator('.tl-range').inner_text().endswith('18:30'))
+        check('motion time is shown above the track', page.locator('.tl-event-chip.motion').inner_text() == 'Движение · 18:20:00')
+        check('alarm time is shown above the track', page.locator('.tl-event-chip.alarm').inner_text() == 'Тревога · 18:25:00')
+        motion_width = page.locator('.tl-evs .motion').bounding_box()['width']
+        alarm_width = page.locator('.tl-evs .alarm').bounding_box()['width']
+        check('event blocks reflect duration', motion_width > alarm_width and alarm_width >= 4)
+        check('motion and alarm have different colors', page.locator('.tl-evs .motion').evaluate('(el) => getComputedStyle(el).backgroundColor') != page.locator('.tl-evs .alarm').evaluate('(el) => getComputedStyle(el).backgroundColor'))
+        page.locator('.tl-event-chip.motion').click()
+        page.wait_for_timeout(300)
+        check('event button seeks to its recording', any('18-00-00' in u and r != 'bytes=0-0' for u, r in requests))
+        for _ in range(7):
+            button = page.get_by_role('button', name='Мельче')
+            if not button.is_enabled():
+                break
+            button.click()
+        check('zoom out reaches the full day', page.locator('.tl-under .tl-span').inner_text() == 'день')
         rect = bar.bounding_box()
         y = rect['y'] + rect['height'] / 2
         page.mouse.move(rect['x'] + rect['width'] * .25, y)

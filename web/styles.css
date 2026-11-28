@@ -1296,3 +1296,13 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 @media (display-mode: standalone) { html, body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; } }
 html.pwa, html.pwa body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 html.pwa input, html.pwa textarea, html.pwa [contenteditable="true"] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+
+/* Visible event intervals and their times above the archive track. */
+.tl-events { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 6px 0 8px; padding: 1px 0; }
+.tl-events::-webkit-scrollbar { display: none; }
+.tl-event-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 5px 10px; border: 1px solid color-mix(in srgb, #ffbf44 30%, transparent); border-radius: 10px; background: color-mix(in srgb, #ffbf44 12%, var(--fill)); color: var(--text); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tl-event-chip i { width: 7px; height: 7px; flex: none; border-radius: 2px; background: #ffbf44; }
+.tl-event-chip.alarm i, .tl-event-chip.obj i { background: #ff8a26; }
+.tl-bar .tl-evs { inset: 17px 0; height: auto; z-index: 1; overflow: hidden; }
+.tl-bar .tl-evs .tl-ev, html[data-look="aurora"] .tl-bar .tl-evs .tl-ev { top: 0; bottom: 0; height: auto; min-width: 4px; border-radius: 3px; background: #ffc13e; box-shadow: inset 0 1px 0 #fff8, 0 0 0 1px #5e3a0080; }
+.tl-bar .tl-evs .tl-ev.alarm, .tl-bar .tl-evs .tl-ev.obj, html[data-look="aurora"] .tl-bar .tl-evs .tl-ev.alarm, html[data-look="aurora"] .tl-bar .tl-evs .tl-ev.obj { background: #ff8a26; }
