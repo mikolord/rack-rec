@@ -60,6 +60,7 @@ with sync_playwright() as playwright:
             payload = response.json()
             start = time.mktime(time.strptime(day + ' 18:20:00', '%Y-%m-%d %H:%M:%S'))
             payload['events'] = [
+                {'id': 'early1', 't': start - 12 * 3600, 'end': start - 12 * 3600 + 30, 'data': {}},
                 {'id': 'motion1', 't': start, 'end': start + 120, 'data': {}},
                 {'id': 'alarm1', 't': start + 300, 'end': start + 330, 'data': {'alarm': True}},
             ]
@@ -73,22 +74,34 @@ with sync_playwright() as playwright:
         check('latest recording is prepared before playback', any('18-00-00' in u and r == 'bytes=0-0' for u, r in requests))
         check('horizontal timeline is visible', bar.is_visible() and page.locator('.ar-edge').count() == 0)
         check('initial window is 15 minutes', page.locator('.tl-under .tl-span').inner_text() == '15 мин')
-        check('initial view ends with the last recording', page.locator('.tl-range').inner_text().endswith('18:30'))
-        check('motion time is shown above the track', page.locator('.tl-event-chip.motion').inner_text() == 'Движение · 18:20:00')
-        check('alarm time is shown above the track', page.locator('.tl-event-chip.alarm').inner_text() == 'Тревога · 18:25:00')
+        check('initial view leaves a little space after recording', page.locator('.tl-range').inner_text().endswith('18:31'))
+        head_ratio = bar.locator('.tl-head').evaluate("el => parseFloat(el.style.left)")
+        check('initial playhead is near the recorded end', 80 < head_ratio < 92)
+        check('initial time agrees with playhead', page.locator('.tl-clock').inner_text() == '18:29:00')
+        check('motion time is shown above the track', '18:20:00' in page.locator('.tl-event-frame.motion').inner_text())
+        check('alarm time is shown above the track', '18:25:00' in page.locator('.tl-event-frame.alarm').inner_text())
+        check('only events in the visible interval appear above', page.locator('.tl-event-frame').count() == 2)
+        check('daily list includes all day events', page.locator('.ap-list .ap-ev').count() == 3)
+        check('event cards show images', page.locator('.tl-event-frame img').count() == 2)
         motion_width = page.locator('.tl-evs .motion').bounding_box()['width']
         alarm_width = page.locator('.tl-evs .alarm').bounding_box()['width']
         check('event blocks reflect duration', motion_width > alarm_width and alarm_width >= 4)
         check('motion and alarm have different colors', page.locator('.tl-evs .motion').evaluate('(el) => getComputedStyle(el).backgroundColor') != page.locator('.tl-evs .alarm').evaluate('(el) => getComputedStyle(el).backgroundColor'))
-        page.locator('.tl-event-chip.motion').click()
+        page.locator('.tl-event-frame.motion').click()
         page.wait_for_timeout(300)
         check('event button seeks to its recording', any('18-00-00' in u and r != 'bytes=0-0' for u, r in requests))
+        page.locator('.tl-mini').evaluate("""el => { el.setPointerCapture = () => {}; const r = el.getBoundingClientRect();
+            el.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:30, pointerType:'touch',
+                clientX:r.left+r.width/2, clientY:r.top+r.height/2, button:0})); }""")
+        check('moving view updates event images', page.locator('.tl-event-frame').count() == 0 and page.locator('.tl-no-events').is_visible())
+        check('daily event list is unchanged', page.locator('.ap-list .ap-ev').count() == 3)
         for _ in range(7):
             button = page.get_by_role('button', name='Мельче')
             if not button.is_enabled():
                 break
             button.click()
         check('zoom out reaches the full day', page.locator('.tl-under .tl-span').inner_text() == 'день')
+        check('wider view includes earlier event', page.locator('.tl-event-frame').count() == 3)
         rect = bar.bounding_box()
         y = rect['y'] + rect['height'] / 2
         page.mouse.move(rect['x'] + rect['width'] * .25, y)

@@ -1298,11 +1298,13 @@ html.pwa, html.pwa body { -webkit-user-select: none; user-select: none; -webkit-
 html.pwa input, html.pwa textarea, html.pwa [contenteditable="true"] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 
 /* Visible event intervals and their times above the archive track. */
-.tl-events { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 6px 0 8px; padding: 1px 0; }
-.tl-events::-webkit-scrollbar { display: none; }
-.tl-event-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 5px 10px; border: 1px solid color-mix(in srgb, #ffbf44 30%, transparent); border-radius: 10px; background: color-mix(in srgb, #ffbf44 12%, var(--fill)); color: var(--text); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.tl-event-chip i { width: 7px; height: 7px; flex: none; border-radius: 2px; background: #ffbf44; }
-.tl-event-chip.alarm i, .tl-event-chip.obj i { background: #ff8a26; }
+ .tl-event-strip { overflow-x: auto; scrollbar-width: none; gap: 6px; height: 70px; }
+.tl-event-strip::-webkit-scrollbar { display: none; }
+.tl-event-frame { flex: 0 0 112px; border: 1px solid #ffbf4480; }
+.tl-event-frame.alarm, .tl-event-frame.obj { border-color: #ff8a26; }
+.tl-event-frame span { right: 0; left: 0; bottom: 0; padding: 13px 6px 4px; background: linear-gradient(transparent, #000c); font-size: 11px; }
+.tl-event-frame small { display: block; font-size: 10px; color: #ffcf66; }
+.tl-no-events { flex: 1; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: var(--fill); color: var(--text3); font-size: 12px; }
 .tl-bar .tl-evs { inset: 17px 0; height: auto; z-index: 1; overflow: hidden; }
 .tl-bar .tl-evs .tl-ev, html[data-look="aurora"] .tl-bar .tl-evs .tl-ev { top: 0; bottom: 0; height: auto; min-width: 4px; border-radius: 3px; background: #ffc13e; box-shadow: inset 0 1px 0 #fff8, 0 0 0 1px #5e3a0080; }
 .tl-bar .tl-evs .tl-ev.alarm, .tl-bar .tl-evs .tl-ev.obj, html[data-look="aurora"] .tl-bar .tl-evs .tl-ev.alarm, html[data-look="aurora"] .tl-bar .tl-evs .tl-ev.obj { background: #ff8a26; }

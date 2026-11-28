@@ -33,8 +33,8 @@ const evObjects = e => ((e.data && e.data.objects) || []);
 const evLabel = e => e.data && e.data.alarm ? 'Тревога' : evObjects(e).length ? evObjects(e).map(o => ({ human: 'Человек', vehicle: 'Машина', animal: 'Животное' })[o]).filter(Boolean).join(', ') : 'Движение';
 
 // ── the timeline: pan with a finger, pinch / wheel / − + to zoom, drag the round knob to scrub, «кадры» strip, range selection
-function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, focus }) {
-  const ref = useRef(null), miniRef = useRef(null), stripRef = useRef(null);
+function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, focus }) {
+  const ref = useRef(null), miniRef = useRef(null);
   const ptrs = useRef(new Map());
   const g = useRef(null);
   const multi = useRef(false);
@@ -55,9 +55,9 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
     const key = cid + ':' + data.day;
     if (initialDay.current === key) return;
     const last = data.timeline[data.timeline.length - 1];
-    if (!last) { setView(data.start, data.end); setFollow(true); return; }
+    if (!last) { initialDay.current = null; setView(data.start, data.end); setFollow(true); return; }
     const span = Math.min(900, Math.max(MIN, last.end - last.start));
-    setView(last.end - span, last.end); setFollow(true); initialDay.current = key;
+    setView(last.end - span * .92, last.end + span * .08); setFollow(true); initialDay.current = key;
   }, [cid, data.day, data.timeline]);
   useEffect(() => { if (focus) { const pad = Math.max(30, (focus.b - focus.a) * .8); setView(focus.a - pad, focus.b + pad); setFollow(false); } }, [focus && focus.n]);   // a new selection: zoom to it
   useEffect(() => {
@@ -72,11 +72,14 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
     return () => ro.disconnect();
   }, []);
   const [a, b] = view, w = b - a;
+  const lastRecorded = data.timeline[data.timeline.length - 1];
+  const initialTime = lastRecorded ? Math.max(lastRecorded.start, lastRecorded.end - 60) : null;
+  const cursor = cur != null ? cur : initialTime;
   const pos = t => ((t - a) / w) * 100;
   const rect = () => ref.current.getBoundingClientRect();
   const timeAt = x => { const r = rect(); return a + clampN((x - r.left) / r.width, 0, 1) * w; };
   const zoomTo = (span, center) => {
-    const c = center != null ? center : (cur && cur >= a && cur <= b ? cur : (a + b) / 2);
+    const c = center != null ? center : (cursor != null && cursor >= a && cursor <= b ? cursor : (a + b) / 2);
     const ns = clampN(span, Math.min(MIN, day), day), k = (c - a) / w;
     setView(c - k * ns, c - k * ns + ns);
   };
@@ -101,7 +104,7 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
       const [p, q] = pts, mid = (p.x + q.x) / 2;
       g.current = { mode: 'pinch', dist: Math.max(20, Math.abs(p.x - q.x)), va, vb, t0: va + clampN((mid - r.left) / r.width, 0, 1) * (vb - va), moved: true };
     } else if (pts.length === 1) {
-      const x = pts[0].x, head = cur != null && cur >= va && cur <= vb ? r.left + (cur - va) / (vb - va) * r.width : -1e9;
+      const x = pts[0].x, head = cursor != null && cursor >= va && cursor <= vb ? r.left + (cursor - va) / (vb - va) * r.width : -1e9;
       g.current = { mode: (vb - va >= day - 1 || Math.abs(x - head) < 30) ? 'scrub' : 'pan', x0: x, va, vb, moved: false };
     } else g.current = null;
   };
@@ -163,37 +166,24 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
   // деления от полуночи дня: всегда круглые минуты, а не «12:04:37»
   const ticks = [];
   for (let t = data.start + Math.ceil((a - data.start) / step) * step; t <= b; t += step) ticks.push(t);
-  const shown = scrub != null ? scrub : cur;
+  const shown = scrub != null ? scrub : cursor;
   const headIn = shown != null && shown >= a && shown <= b;
   const seg = (s, e, minW) => ({ left: pos(Math.max(s, a)) + '%', width: Math.max(minW, pos(Math.min(e, b)) - pos(Math.max(s, a))) + '%' });
-  const recAt = t => data.timeline.some(s => t >= s.start && t < s.end);
   // запись: показываем отдельными файлами, когда их в кадре немного (в зуме), иначе — слитной лентой
   const vis = (data.segments || []).filter(s => s.end > a && s.start < b);
   const useFiles = vis.length > 0 && vis.length <= 120;
   const blocks = useFiles ? vis : data.timeline;
-  const visibleEvents = (marks || []).filter(e => e.cls !== 'bm' && e.t < b && (e.end || e.t + 10) > a);
-  // «кадры»: one frame of the recording every ~84 px along the visible window.
-  // The frames are drawn only when the scale stops moving: every frame costs an ffmpeg on the NAS.
-  const [frames, setFrames] = useState([]);
-  useEffect(() => {
-    if (!moments) { setFrames([]); return; }
-    const id = setTimeout(() => {
-      const n = Math.max(3, Math.floor(pxw / 84));
-      const out = [];
-      for (let i = 0; i < n; i++) { const t = a + (i + .5) * w / n; out.push({ t, has: recAt(t) }); }
-      setFrames(out);
-    }, 350);
-    return () => clearTimeout(id);
-  }, [moments, a, b, pxw, data]);
+  const visibleEvents = (events || []).filter(e => e.t >= a && e.t < b).sort((x, y) => x.t - y.t);
+  const eventBlocks = (events || []).filter(e => e.t < b && (e.end || e.t + 10) > a);
   return (
     <div className={'tl' + (sel ? ' selecting' : '')}>
-      {moments && <div className="tl-strip" ref={stripRef}>{frames.map((f, i) =>
-        <button key={i} type="button" className={'tl-frame' + (f.has ? '' : ' none')} onClick={() => f.has && onSeek(f.t)} title={hms(f.t)}>
-          {f.has && <img loading="lazy" src={`/api/archive/${cid}/thumb?t=${Math.floor(f.t / 60) * 60}`} alt="" onError={e => { e.currentTarget.style.visibility = 'hidden'; }} />}
-          <span>{hm5(f.t)}</span>
-        </button>)}</div>}
-      {visibleEvents.length > 0 && <div className="tl-events" aria-label="События на шкале">{visibleEvents.slice(0, 40).map(e =>
-        <button type="button" key={e.id} className={'tl-event-chip ' + (e.cls || 'motion')} onClick={() => onSeek(e.t)} title={e.label + ' ' + hms(e.t)}><i />{e.label} · {hms(e.t)}</button>)}</div>}
+      <div className="tl-strip tl-event-strip" aria-label="Движение на выбранном участке">
+        {visibleEvents.length ? visibleEvents.slice(0, 40).map(e =>
+          <button key={e.id} type="button" className={'tl-frame tl-event-frame ' + (e.cls || 'motion')} onClick={() => onSeek(e.t)} title={e.label + ' ' + hms(e.t)}>
+            <img loading="lazy" src={e.snap || `/api/archive/${cid}/thumb?t=${Math.floor(e.t)}`} alt="" onError={ev => { ev.currentTarget.style.visibility = 'hidden'; }} />
+            <span>{hms(e.t)}<small>{e.label}</small></span>
+          </button>) : <div className="tl-no-events">На этом участке движения нет</div>}
+      </div>
       <div className="tl-info">
         <span className="tl-clock">{shown != null ? hms(shown) : '—:—:—'}</span>
         <span className="tl-range">{hm5(a)} — {b >= data.start + 86400 ? '24:00' : hm5(b)}</span>
@@ -209,7 +199,7 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
         {(locks || []).filter(l => l.to > a && l.from < b).map(l => <i key={l.id} className="tl-lock" title="Закреплено" style={seg(l.from, l.to, 0.4)} />)}
         {(marks || []).filter(e => e.cls === 'bm' && e.t < b && (e.end || e.t + 10) > a).map(e =>
           <i key={e.id} className="tl-ev bm" title={e.label + ' ' + hms(e.t)} style={seg(e.t, e.end || e.t + 10, 0.35)} />)}
-        <div className="tl-evs">{visibleEvents.map(e =>
+        <div className="tl-evs">{eventBlocks.map(e =>
           <i key={e.id} className={'tl-ev ' + (e.cls || 'motion')} title={e.label + ' ' + hms(e.t)} style={seg(e.t, e.end || e.t + 10, 0.35)} />)}</div>
         {sel && <div className="tl-sel" style={seg(sel[0], sel[1], 0.2)}>
           <span className="tl-h l" onPointerDown={handle(0)} /><span className="tl-h r" onPointerDown={handle(1)} />
@@ -224,7 +214,7 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
       <div className="tl-under">
         <div className="tl-mini" ref={miniRef} onPointerDown={miniDown} onPointerMove={miniMove}>
           {data.timeline.map((s, i) => <i key={i} className="tl-mrec" style={{ left: (s.start - data.start) / day * 100 + '%', width: Math.max(0.2, (s.end - s.start) / day * 100) + '%' }} />)}
-          {cur != null && <i className="tl-mhead" style={{ left: (cur - data.start) / day * 100 + '%' }} />}
+          {cursor != null && <i className="tl-mhead" style={{ left: (cursor - data.start) / day * 100 + '%' }} />}
           <i className={'tl-win' + (w >= day - 1 ? ' all' : '')} style={{ left: (a - data.start) / day * 100 + '%', width: w / day * 100 + '%' }} />
         </div>
         <div className="tl-zoom">
@@ -295,7 +285,6 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   const [locks, setLocks] = useState([]);
   const [bms, setBms] = useState([]);
   const [kind, setKind] = useState(() => lsGet('rr_arch_kind', 'all'));
-  const [moments, setMoments] = useState(lsGet('rr_moments', '0') === '1');
   const [sel, setSel] = useState(null);
   const [focus, setFocus] = useState(null);
   const [sheet, setSheet] = useState('');
@@ -438,6 +427,7 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   const d0 = data ? data.start : 0;
   const dayBms = bms.filter(x => x.t >= d0 && x.t < d0 + 86400);
   const evs = (data && data.events) || [];
+  const timelineEvents = evs.map(e => ({ id: e.id, t: e.t, end: e.end, label: evLabel(e), cls: e.data && e.data.alarm ? 'alarm' : evObjects(e).length ? 'obj' : '', snap: e.snap ? `/api/events/${e.id}/snap.jpg` : '' }));
   const list = kind === 'bm' ? dayBms.map(x => ({ id: 'b' + x.id, t: x.t, label: x.text || 'Закладка', cls: 'bm', bm: x }))
     : evs.filter(e => kind === 'all' || kind === 'motion' || (kind === 'alarm' && e.data && e.data.alarm) || (kind === 'obj' && evObjects(e).length))
         .map(e => ({ id: e.id, t: e.t, end: e.end, label: evLabel(e), cls: e.data && e.data.alarm ? 'alarm' : evObjects(e).length ? 'obj' : '', snap: e.snap ? `/api/events/${e.id}/snap.jpg` : '' }));
@@ -450,8 +440,6 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
     { icon: 'search', label: 'Умный поиск', sub: 'движение в записи вокруг этого места', onClick: () => setSheet('search'), disabled: !data || !data.timeline.length },
     { icon: 'play', label: 'Таймлапс дня', sub: 'весь день коротким роликом', onClick: () => setSheet('tl'), disabled: !data || !data.timeline.length },
     admin && { icon: 'lock', label: 'Закреплённые отрезки' + (locks.length ? ' · ' + locks.length : ''), onClick: () => setSheet('locks') },
-    { sep: true },
-    { icon: 'photos', label: 'Кадры на шкале', sub: 'показывать моменты записи над шкалой', on: moments, onClick: () => { setMoments(!moments); lsSet('rr_moments', moments ? '0' : '1'); } },
   ];
 
   return (
@@ -489,7 +477,7 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
         <span className="ap-total">{total ? 'записано ' + durTxt2(total) : ''}</span>
       </div>
 
-      {data && <Timeline data={data} cur={cur} onSeek={t => { play(t); }} locks={locks} cid={cid} moments={moments}
+      {data && <Timeline data={data} cur={cur} onSeek={t => { play(t); }} locks={locks} cid={cid} events={timelineEvents}
         marks={kind === 'all' || kind === 'bm' ? list.concat(kind === 'all' ? dayBms.map(x => ({ id: 'b' + x.id, t: x.t, label: x.text, cls: 'bm' })) : []) : list}
         sel={sel} setSel={setSel} focus={focus} />}
 
