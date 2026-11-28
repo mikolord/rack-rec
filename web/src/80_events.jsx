@@ -52,7 +52,7 @@ function EventsTab({ s, onArchive }) {
           </div>
         </React.Fragment>;
       })}</div>
-      {big && ReactDOM.createPortal(<div className="overlay" onMouseDown={() => setBig(null)}><img className="ev-big" src={`/api/events/${big.id}/snap.jpg`} alt="" /></div>, document.body)}
+      {big && ReactDOM.createPortal(<div className="overlay" onPointerDown={e => { if (e.target === e.currentTarget) { e.preventDefault(); setBig(null); } }}><img className="ev-big" src={`/api/events/${big.id}/snap.jpg`} alt="" /></div>, document.body)}
     </div>
   );
 }

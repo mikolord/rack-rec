@@ -44,7 +44,7 @@ function Pop({ anchor, onClose, children, title, minWidth, foot }) {
   }, []);
   const stop = e => e.stopPropagation();
   if (phone) return ReactDOM.createPortal(
-    <div className="pop-dim" onPointerDown={e => { if (e.target === e.currentTarget) onClose(); }} onClick={stop} onMouseDown={stop}>
+    <div className="pop-dim" onPointerDown={e => { if (e.target === e.currentTarget) { e.preventDefault(); onClose(); } }} onClick={stop} onMouseDown={stop}>
       <div className="pop phone" ref={ref} role="dialog">
         {title && <div className="pop-title">{title}</div>}
         <div className="pop-body">{children}</div>
@@ -342,5 +342,29 @@ function askText(title, value, opts) {
     const root = ReactDOM.createRoot(host);
     const done = v => { root.unmount(); host.remove(); res(v); };
     root.render(<AskDlg title={title} value={value} {...(opts || {})} onDone={done} />);
+  });
+}
+
+// The password to confirm a dangerous action: it is never kept in the browser.
+function SecretDlg({ title, hint, onDone }) {
+  const [v, setV] = useState('');
+  const inp = useRef(null);
+  useEffect(() => { setTimeout(() => { if (inp.current) inp.current.focus(); }, 60); }, []);
+  return <Sheet title={title} onClose={() => onDone(null)}>
+    <form onSubmit={e => { e.preventDefault(); if (v) onDone(v); }}>
+      <Field label="Пароль" hint={hint}><input ref={inp} type="password" value={v} onChange={e => setV(e.target.value)} autoComplete="current-password" /></Field>
+      <div className="actions">
+        <button type="button" className="btn" onClick={() => onDone(null)}>Отмена</button>
+        <button className="btn primary" disabled={!v}>Подтвердить</button>
+      </div>
+    </form>
+  </Sheet>;
+}
+function askSecret(title, hint) {
+  return new Promise(res => {
+    const host = document.createElement('div'); document.body.appendChild(host);
+    const root = ReactDOM.createRoot(host);
+    const done = v => { root.unmount(); host.remove(); res(v || null); };
+    root.render(<SecretDlg title={title} hint={hint} onDone={done} />);
   });
 }

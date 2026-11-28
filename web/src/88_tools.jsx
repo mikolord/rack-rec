@@ -129,9 +129,13 @@ function BackupPanel() {
   const [file, setFile] = useState(null);
   const [pre, setPre] = useState(null);
   const [replace, setReplace] = useState(false);
-  const send = async (path, data) => {
-    const r = await fetch('/api/' + path, { method: 'POST', body: data, headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin' });
-    return r.json();
+  const send = async (path, data, confirm) => {
+    const headers = { 'Content-Type': 'application/json' };
+    if (confirm) headers['X-RR-Confirm'] = confirm;
+    const r = await fetch('/api/' + path, { method: 'POST', body: data, headers, credentials: 'same-origin' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok && j.needPassword) { const e = new Error(j.error || 'Нужен пароль'); e.needPassword = true; throw e; }
+    return j;
   };
   const pick = async f => {
     setFile(f); setPre(null);
@@ -140,7 +144,16 @@ function BackupPanel() {
     r.ok ? setPre(r) : toast(r.error, true);
   };
   const restore = async () => {
-    const r = await send('backup/restore' + (replace ? '?replace=1' : ''), await file.arrayBuffer()).catch(() => ({ ok: false, error: 'Ошибка' }));
+    const path = 'backup/restore' + (replace ? '?replace=1' : '');
+    let r;
+    try { r = await send(path, await file.arrayBuffer()); }
+    catch (e) {
+      if (!e.needPassword) { toast(e.message || 'Ошибка', true); return; }
+      const pw = await askSecret('Подтверди действие', 'Введите пароль, чтобы восстановить настройки');
+      if (!pw) return;
+      try { r = await send(path, await file.arrayBuffer(), pw); }
+      catch (e2) { toast(e2.message || 'Ошибка', true); return; }
+    }
     r.ok ? toast(`Восстановлено: добавлено камер ${r.added}, пропущено ${r.skipped}`) : toast(r.error, true);
     setPre(null); setFile(null);
   };

@@ -9,5 +9,6 @@ start_session.ps1
 deploy_*.log
 resume_session.ps1
 web/_*_harness.html
+web/_*.html
 /jr_panel*.png
 /jr_patrol*.png

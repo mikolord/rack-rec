@@ -39,7 +39,7 @@ def _list(app, cid):
 def snap_take(h, app, m):
     cid = m.group(1)
     cam = app.cfg.camera(cid)
-    if not cam or not h.may(cid):
+    if not cam or not h.may(cid, 'manage'):
         return h.err(404, 'Камера не найдена')
     try:
         jpg = ff.snapshot(cam, 0)                 # the main stream at its real size

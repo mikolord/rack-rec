@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, quota, recorder, share, storage, store, users
 
-VERSION = '0.33.0'
+VERSION = '0.34.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -377,10 +377,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         u = self.current_user()
         return bool(u) and u['role'] == 'admin'
 
-    def may(self, cid):
-        """may this session see camera cid (live, archive, events)"""
+    def may(self, cid, action='view'):
+        """may this session do `action` with the camera: view (live, events), archive (records), manage (turn, light)"""
         u = self.current_user()
-        return bool(u) and APP.users.can(u, 'view', cid)
+        return bool(u) and APP.users.can(u, action, cid)
+
+    def rights(self, cid=None):
+        """the rights of this session for the camera (or for all of them)"""
+        u = self.current_user()
+        return sorted(APP.users.rights_of(u, cid)) if u else []
+
+    def confirm(self, d=None, what=''):
+        """Dual authentication: a dangerous action asks for the password once more.
+        The password comes in the body ('password') or in the header 'X-RR-Confirm'.
+        Returns True when the action is refused — the answer has already been sent."""
+        if not APP.cfg.data['settings'].get('dualAuth'):
+            return False
+        u = self.current_user()
+        rec = APP.user_rec(u['name']) if u else None
+        pw = str((d or {}).get('password') or self.headers.get('X-RR-Confirm') or '')
+        if rec and pw and auth.check_password(pw, rec.get('auth')):
+            return False
+        self.send(403, {'error': 'Подтверди действие паролем' + (': ' + what if what else ''),
+                        'needPassword': True}, headers={'Cache-Control': 'no-store'})
+        return True
 
     def session_headers(self, rec):
         return {'Set-Cookie': f'{COOKIE}={auth.make_token(APP.cfg, rec)}; Path=/; HttpOnly; SameSite=Lax; Max-Age={auth.SESSION_DAYS * 86400}'}
@@ -498,8 +518,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.authed():
             return self.err(401, 'Нужен вход')
         rel = urllib.parse.unquote(rel)
-        if not self.may(rel[:8]):
-            return self.err(403, 'Нет доступа к этой камере')
+        if not self.may(rel[:8], 'archive'):
+            return self.err(403, 'Нет доступа к записям этой камеры')
         full = APP.recorder.path(rel) if re.fullmatch(r'[0-9a-f]{8}/\d{4}-\d{2}-\d{2}/\d{2}-\d{2}-\d{2}\.mp4', rel) else None
         if not full or not os.path.isfile(full):
             return self.err(404, 'Нет такой записи')
@@ -565,8 +585,10 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             out = {'version': VERSION, 'setupNeeded': not cfg.data['users'], 'authed': self.authed()}
             if out['authed']:
                 u = self.current_user()
-                mine = [c for c in cfg.cameras if self.may(c['id'])]
-                out.update({'user': {'name': u['name'], 'role': u['role']}, 'cameras': [APP.public(c) for c in mine],
+                mine = [c for c in cfg.cameras if self.may(c['id']) or self.may(c['id'], 'archive')]
+                out.update({'user': {'name': u['name'], 'role': u['role'],
+                                     'rights': sorted(APP.users.rights_of(u))},
+                            'cameras': [dict(APP.public(c), rights=sorted(APP.users.rights_of(u, c['id']))) for c in mine],
                             'ffmpeg': {'ok': ff.available(), 'version': ff.version()}, 'disk': APP.disk(),
                             'uptime': int(time.time() - APP.started), 'templates': brands.templates(),
                             'problems': [x for x in APP.problems() if (x['cam'] and self.may(x['cam'])) or (not x['cam'] and self.admin())],
@@ -575,6 +597,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                                          'keepDays': int(cfg.data['settings'].get('keepDays', 14)),
                                          'minFreePct': int(cfg.data['settings'].get('minFreePct', 10)),
                                          'eventDays': int(cfg.data['settings'].get('eventDays', 30)),
+                                         'dualAuth': bool(cfg.data['settings'].get('dualAuth')),
                                          'arm': APP.alarms.arm_mode(),
                                          'telegram': telegram_public(cfg.data['settings'].get('telegram') or {}),
                                          'notify': dict(alarms.DEFAULT_NOTIFY, **(cfg.data['settings'].get('notify') or {}))}})
@@ -617,6 +640,15 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
         if not self.admin() and not self.viewer_may(method, p):
             return self.err(403, 'Это может только администратор')
 
+        if p == 'clientlog' and method == 'POST':
+            # the browser reports that a tap was delivered to another element than the one under the finger
+            d = self.body()
+            journal = getattr(APP, 'journal', None)
+            if journal is not None:
+                journal.add('system', 'Клиент: ' + str(d.get('msg') or '')[:200], level='warn',
+                            data={'x': d.get('x'), 'y': d.get('y'), 'where': str(d.get('where') or '')[:80]})
+            return self.send(200, {'ok': True})
+
         if p == 'ext' and method == 'GET':
             return self.send(200, {'loaded': ext.LOADED, 'failed': ext.FAILED, 'routes': [f'{a} /api/{b.pattern} ({r})' for a, b, _, _, r in ext.ROUTES]})
 
@@ -635,7 +667,11 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             return self.send(200, {'users': APP.users.list()})
         if p == 'users' and method == 'POST':
             d = self.body()
-            u = APP.users.add(str(d.get('name') or '').strip(), str(d.get('password') or ''), str(d.get('role') or 'viewer'), self.cams_of(d))
+            try:
+                u = APP.users.add(str(d.get('name') or '').strip(), str(d.get('password') or ''), str(d.get('role') or 'viewer'),
+                                  self.cams_of(d), self.perms_of(d))
+            except ValueError as e:
+                return self.err(400, str(e))
             return self.send(200, {'ok': True, 'user': u})
         m = re.fullmatch(r'users/([^/]{2,32})', p)
         if m and method in ('PUT', 'DELETE'):
@@ -646,18 +682,26 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             if method == 'DELETE':
                 if rec['name'] == self.current_user()['name']:
                     return self.err(400, 'Себя удалить нельзя')
+                need = self.confirm(self.body(), 'удаление пользователя')
+                if need:
+                    return
                 APP.users.remove(rec['name'])
                 return self.send(200, {'ok': True})
             d = self.body()
-            if 'role' in d:
-                APP.users.set_role(rec['name'], str(d['role']))
-            if 'cams' in d:
-                APP.users.set_cams(rec['name'], self.cams_of(d))
-            if d.get('password'):
-                APP.users.set_password(rec['name'], str(d['password']))
-                with cfg.lock:
-                    rec['epoch'] = int(rec.get('epoch', 1)) + 1
-                    cfg.save()
+            try:
+                if 'role' in d:
+                    APP.users.set_role(rec['name'], str(d['role']))
+                if 'perms' in d:
+                    APP.users.set_perms(rec['name'], self.perms_of(d))
+                elif 'cams' in d:
+                    APP.users.set_cams(rec['name'], self.cams_of(d))
+                if d.get('password'):
+                    APP.users.set_password(rec['name'], str(d['password']))
+                    with cfg.lock:
+                        rec['epoch'] = int(rec.get('epoch', 1)) + 1
+                        cfg.save()
+            except ValueError as e:
+                return self.err(400, str(e))
             return self.send(200, {'ok': True, 'users': APP.users.list()})
 
         if p == 'discover' and method == 'GET':
@@ -672,6 +716,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             d = self.body()
             if 'name' in d:
                 cfg.data['settings']['name'] = re.sub(r'\s+', ' ', str(d.get('name') or '')).strip()[:40]
+            if 'dualAuth' in d:
+                cfg.data['settings']['dualAuth'] = bool(d.get('dualAuth'))
             if 'searchNets' in d:
                 nets, err = discover.parse_cidrs(d.get('searchNets') or [])
                 if err:
@@ -807,8 +853,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             d = self.body()
             if not cfg.camera(str(d.get('cam') or '')):
                 return self.err(404, 'Камера не найдена')
-            if not self.may(str(d['cam'])):
-                return self.err(403, 'Нет доступа к этой камере')
+            if not self.may(str(d['cam']), 'archive'):
+                return self.err(403, 'Нет доступа к записям этой камеры')
             r = APP.shares.create(str(d['cam']), d.get('from'), d.get('to'), d.get('hours', 24), str(d.get('note') or ''))
             return self.send(200, {'ok': True, 'url': '/s/' + r['token'], 'expires': r['expires']})
         if p == 'creds' and method == 'GET':
@@ -866,6 +912,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
         m = re.fullmatch(r'archive/([0-9a-f]{8})(?:/(days|clip))?', p)
         if m and method == 'GET':
             cid, sub = m.groups()
+            if not self.may(cid, 'archive'):
+                return self.err(403, 'Нет доступа к записям этой камеры')
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             if sub == 'days':
                 return self.send(200, {'days': APP.recorder.days(cid)}, headers={'Cache-Control': 'no-store'})
@@ -902,7 +950,11 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
         m = re.fullmatch(r'cameras/([0-9a-f]{8})/ptz', p)
         if m:
             cam = cfg.camera(m.group(1))
-            if not cam or ff.is_demo(cam):
+            if not cam:
+                return self.err(404, 'Камера не найдена')
+            if method != 'GET' and not self.may(cam['id'], 'manage'):
+                return self.err(403, 'Нет права управлять этой камерой')
+            if ff.is_demo(cam):
                 return self.send(200, {'ptz': False})
             host, user, pw = APP.host(cam), cam.get('user', ''), cam.get('password', '')
             try:
@@ -954,6 +1006,9 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 APP.changed()
                 return self.send(200, {'ok': True, 'camera': APP.public(cam)})
             if sub is None and method == 'DELETE':
+                need = self.confirm(self.body(), 'удаление камеры')
+                if need:
+                    return
                 APP.live.stop(cid)
                 with cfg.lock:
                     cfg.data['cameras'] = [c for c in cfg.cameras if c['id'] != cid]
@@ -1009,25 +1064,29 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             return fn(self, APP, m)
         return self.err(404, 'Не найдено')
 
+    # what a viewer may do: (method, route, right) — the right is checked for the camera in the route
     VIEWER_ROUTES = [
-        ('GET', r'events'), ('GET', r'events/([0-9a-f]{12})/snap\.jpg'), ('POST', r'password'),
-        ('GET', r'archive/([0-9a-f]{8})(?:/(?:days|clip))?'), ('POST', r'shares'),
-        ('GET', r'cameras/([0-9a-f]{8})/snapshot\.jpg'), ('POST', r'cameras/([0-9a-f]{8})/live(?:/stop)?'), ('GET', r'cameras/([0-9a-f]{8})/ptz'),
-        ('POST', r'cameras/([0-9a-f]{8})/ptz'),
+        ('GET', r'events', 'view'), ('GET', r'events/([0-9a-f]{12})/snap\.jpg', 'view'), ('POST', r'password', None),
+        ('GET', r'archive/([0-9a-f]{8})(?:/(?:days|clip))?', 'archive'), ('POST', r'shares', 'archive'),
+        ('GET', r'cameras/([0-9a-f]{8})/snapshot\.jpg', 'view'), ('POST', r'cameras/([0-9a-f]{8})/live(?:/stop)?', 'view'),
+        ('GET', r'cameras/([0-9a-f]{8})/ptz', 'view'), ('POST', r'cameras/([0-9a-f]{8})/ptz', 'manage'),
+        ('POST', r'clientlog', None),
     ]
 
     def viewer_may(self, method, p):
-        """a viewer: own password, and only seeing (live, archive, events, sharing a piece) of the cameras given to him"""
+        """a viewer: own password, and only what his rights allow (live, archive, events, sharing a piece)"""
         if ext.find(method, p, False)[2] == 'viewer':
             return True
-        for meth, rx in self.VIEWER_ROUTES:
+        for meth, rx, right in self.VIEWER_ROUTES:
             m = re.fullmatch(rx, p) if meth == method else None
             if m:
+                if right is None:
+                    return True
                 if m.groups() and m.group(1) and len(m.group(1)) == 8:
-                    return self.may(m.group(1))
+                    return self.may(m.group(1), right)
                 if p.startswith('events/'):
                     ev = next((e for e in APP.alarms.events.query(limit=100000) if e['id'] == m.group(1)), None)
-                    return bool(ev) and self.may(ev.get('cam'))
+                    return bool(ev) and self.may(ev.get('cam'), right)
                 return True
         return False
 
@@ -1038,6 +1097,25 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
         if not isinstance(cams, list):
             raise ValueError('Камеры передаются списком')
         return [c for c in cams if isinstance(c, str) and APP.cfg.camera(c)]
+
+    def perms_of(self, d):
+        """{camera id (or '*'): ['view','archive','manage']} from a request; unknown cameras are dropped"""
+        perms = d.get('perms')
+        if perms is None:
+            return None
+        if not isinstance(perms, dict):
+            raise ValueError('Права по камерам — списком')
+        out = {}
+        for cid, rights in list(perms.items())[:200]:
+            cid = str(cid)[:64]
+            if cid != users.ALL_CAMS and not APP.cfg.camera(cid):
+                continue
+            if not isinstance(rights, (list, tuple)):
+                raise ValueError('Права по камерам — списком')
+            picked = [str(r) for r in rights if str(r) in users.RIGHTS]
+            if picked:
+                out[cid] = list(dict.fromkeys(picked))
+        return out
 
     def cam_from(self, d, old):
         return camera_fields(d, old)

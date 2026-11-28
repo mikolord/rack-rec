@@ -1,7 +1,25 @@
-"""Named users and camera-scoped roles stored in the shared config."""
+"""Named users and camera-scoped rights stored in the shared config.
+
+A user has a role (admin | viewer) and rights per camera:
+    view    — live picture and events
+    archive — the recordings of that camera
+    manage  — turn, light, snapshot, bookmarks
+
+Rights are nested: «управлять» includes «архив», «архив» includes «смотреть».
+They are stored per camera: {camera id: ['view', 'archive', 'manage']}; the key '*'
+means the default for every camera (including the ones connected later).
+Older accounts (a list of camera ids without rights) keep the old behaviour:
+they see the cameras given to them and their archive, but never manage them.
+"""
 import copy
 
 from . import auth
+
+RIGHTS = ('view', 'archive', 'manage')
+RIGHT_TEXT = {'view': 'Смотреть', 'archive': 'Архив', 'manage': 'Управлять'}
+ALL_CAMS = '*'
+# what each right includes
+IMPLIES = {'view': (), 'archive': ('view',), 'manage': ('view', 'archive')}
 
 
 class Users:
@@ -42,8 +60,90 @@ class Users:
         return list(dict.fromkeys(cams))
 
     @staticmethod
+    def _perms(perms):
+        """{camera id (or '*'): ['view', 'archive', 'manage']}"""
+        if perms is None:
+            return None
+        if not isinstance(perms, dict):
+            raise ValueError('Права по камерам — список')
+        out = {}
+        for cid, rights in list(perms.items())[:200]:
+            cid = str(cid)[:64]
+            if not isinstance(rights, (list, tuple)):
+                raise ValueError('Права по камерам — списком')
+            picked = [str(r) for r in rights if str(r) in RIGHTS]
+            if picked:
+                out[cid] = list(dict.fromkeys(picked))
+        return out
+
+    @staticmethod
     def _public(user):
-        return {key: copy.deepcopy(user.get(key)) for key in ('name', 'role', 'cams')}
+        out = {key: copy.deepcopy(user.get(key)) for key in ('name', 'role', 'cams')}
+        out['perms'] = copy.deepcopy(user.get('perms')) if isinstance(user.get('perms'), dict) else None
+        return out
+
+    @staticmethod
+    def _expand(rights):
+        """«управлять» brings «архив» and «смотреть» with it"""
+        out = set()
+        for r in rights or ():
+            r = str(r)
+            if r in IMPLIES:
+                out.add(r)
+                out.update(IMPLIES[r])
+        return out
+
+    def rights_of(self, user, cam_id=None):
+        """-> set of rights this user has for the camera.
+        The rights of the camera itself win over the default for all cameras ('*')."""
+        if not isinstance(user, dict):
+            return set()
+        with self.lock:
+            current = self._find(user.get('name'))
+            if current is None:
+                return set()
+            if current['role'] == 'admin':
+                return set(RIGHTS)
+            if current['role'] != 'viewer':
+                return set()
+            perms = current.get('perms')
+            if isinstance(perms, dict) and perms:
+                if cam_id is not None and cam_id in perms:
+                    return self._expand(perms[cam_id])
+                if cam_id is None:
+                    out = set()
+                    for rights in perms.values():
+                        out |= self._expand(rights)
+                    return out
+                return self._expand(perms.get(ALL_CAMS) or [])
+            # an old account: a list of camera ids without rights — it sees them and their archive
+            cams = current.get('cams')
+            if cams is None:
+                return {'view', 'archive'}
+            return {'view', 'archive'} if cam_id in cams else set()
+
+    def cameras_of(self, user):
+        """-> the camera ids this user may see at all (None = all cameras)"""
+        if not isinstance(user, dict):
+            return []
+        with self.lock:
+            current = self._find(user.get('name'))
+            if current is None:
+                return []
+            if current['role'] == 'admin':
+                return None                      # all cameras
+            perms = current.get('perms')
+            if isinstance(perms, dict) and perms:
+                star = self._expand(perms.get(ALL_CAMS) or [])
+                if star & {'view', 'archive'}:
+                    return None                  # the default covers every camera
+                out = set()
+                for cid, rights in perms.items():
+                    if cid != ALL_CAMS and self._expand(rights) & {'view', 'archive'}:
+                        out.add(cid)
+                return sorted(out)
+            cams = current.get('cams')
+            return None if cams is None else list(cams)
 
     def _find(self, name):
         if not isinstance(name, str):
@@ -75,13 +175,16 @@ class Users:
         with self.lock:
             return [self._public(u) for u in self.store.data['users']]
 
-    def add(self, name, password, role='viewer', cams=None):
+    def add(self, name, password, role='viewer', cams=None, perms=None):
         name, record, role, cams = self._name(name), self._password(password), self._role(role), self._cams(cams)
+        perms = self._perms(perms)
 
         def update():
             if self._find(name):
                 raise ValueError('Такое имя уже есть')
             user = dict(name=name, auth=record, role=role, cams=cams)
+            if perms:
+                user['perms'] = perms
             self.store.data['users'].append(user)
             return self._public(user)
         return self._change(update)
@@ -104,6 +207,19 @@ class Users:
         cams = self._cams(cams)
         return self._change(lambda: self._required(name).__setitem__('cams', cams))
 
+    def set_perms(self, name, perms):
+        """rights per camera: {camera id (or '*'): ['view','archive','manage']}"""
+        perms = self._perms(perms)
+
+        def update():
+            user = self._required(name)
+            if perms:
+                user['perms'] = perms
+                user.pop('cams', None)              # the rights speak for themselves now
+            else:
+                user.pop('perms', None)
+        return self._change(update)
+
     def remove(self, name):
         def update():
             user = self._required(name)
@@ -121,16 +237,7 @@ class Users:
         return None
 
     def can(self, user, action, cam_id=None):
-        if action not in ('view', 'archive', 'manage') or not isinstance(user, dict):
+        """may this user do `action` with the camera? admin: everything; viewer: by the rights"""
+        if action not in RIGHTS or not isinstance(user, dict):
             return False
-        with self.lock:
-            # Resolve current permissions; a stale login record cannot retain admin rights.
-            current = self._find(user.get('name'))
-            if current is None:
-                return False
-            if current['role'] == 'admin':
-                return True
-            if current['role'] != 'viewer' or action == 'manage':
-                return False
-            cams = current.get('cams')
-            return cams is None or (cam_id is not None and cam_id in cams)
+        return action in self.rights_of(user, cam_id)

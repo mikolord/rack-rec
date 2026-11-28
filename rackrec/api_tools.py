@@ -29,15 +29,15 @@ def _ss(app):
     return _SS['x']
 
 
-def _cam(h, app, cid):
+def _cam(h, app, cid, action='view'):
     cam = app.cfg.camera(cid)
-    return cam if cam and h.may(cid) else None
+    return cam if cam and h.may(cid, action) else None
 
 
 # ---- timelapse
 @ext.route('POST', r'cameras/([0-9a-f]{8})/timelapse', role='viewer')
 def tl_start(h, app, m):
-    if not _cam(h, app, m.group(1)):
+    if not _cam(h, app, m.group(1), 'archive'):
         return h.err(404, 'Камера не найдена')
     b = h.body()
     try:
@@ -69,7 +69,7 @@ def tl_file(h, app, m):
 # ---- smart search
 @ext.route('POST', r'cameras/([0-9a-f]{8})/search', role='viewer')
 def ss_start(h, app, m):
-    if not _cam(h, app, m.group(1)):
+    if not _cam(h, app, m.group(1), 'archive'):
         return h.err(404, 'Камера не найдена')
     b = h.body()
     try:
@@ -121,7 +121,7 @@ def _bm(app):
 @ext.route('GET', r'bookmarks', role='viewer')
 def bm_list(h, app, m):
     cam = (_q(h).get('cam') or [None])[0]
-    rows = [b for b in _bm(app) if h.may(b['cam']) and (not cam or b['cam'] == cam)]
+    rows = [b for b in _bm(app) if h.may(b['cam'], 'archive') and (not cam or b['cam'] == cam)]
     return h.send(200, {'bookmarks': sorted(rows, key=lambda b: -b['t'])}, headers={'Cache-Control': 'no-store'})
 
 
@@ -129,7 +129,7 @@ def bm_list(h, app, m):
 def bm_add(h, app, m):
     b = h.body()
     cid, t, text = str(b.get('cam') or ''), b.get('t'), str(b.get('text') or '').strip()[:120]
-    if not _cam(h, app, cid):
+    if not _cam(h, app, cid, 'manage'):
         return h.err(404, 'Камера не найдена')
     if not isinstance(t, (int, float)) or not 0 < t < 4e9:
         return h.err(400, 'Неверное время')
@@ -149,7 +149,7 @@ def bm_del(h, app, m):
     with app.cfg.lock:
         rows = _bm(app)
         row = next((b for b in rows if b['id'] == m.group(1)), None)
-        if not row or not h.may(row['cam']):
+        if not row or not h.may(row['cam'], 'manage'):
             return h.err(404, 'Закладка не найдена')
         rows.remove(row)
         app.cfg.save()
@@ -184,8 +184,13 @@ def bk_preview(h, app, m):
 @ext.route('POST', r'backup/restore')
 def bk_restore(h, app, m):
     replace = (_q(h).get('replace') or ['0'])[0] == '1'
+    raw = _raw(h)
+    # a dangerous action: the owner may ask for the password once more
+    need = h.confirm({}, 'восстановление настроек')
+    if need:
+        return
     try:
-        r = backup.restore(app.cfg, _raw(h), replace=replace)
+        r = backup.restore(app.cfg, raw, replace=replace)
     except ValueError:
         return h.send(200, {'ok': False, 'error': 'Это не файл настроек Rack Rec'})
     app.changed()

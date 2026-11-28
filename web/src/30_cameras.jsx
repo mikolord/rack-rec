@@ -65,7 +65,11 @@ function CameraForm({ cam, onClose, onSaved }) {
   };
   const del = async () => {
     setBusy('del');
-    try { await api('DELETE', 'cameras/' + cam.id); toast('Камера удалена'); onSaved(null); }
+    try {
+      // a dangerous action: with the second password on, the server asks for it once more
+      await apiConfirm('DELETE', 'cameras/' + cam.id, null, 'Введите пароль, чтобы удалить камеру');
+      toast('Камера удалена'); onSaved(null);
+    }
     catch (e) { toast(e.message, true); setBusy(''); }
   };
 

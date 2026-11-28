@@ -25,7 +25,7 @@ def start(app):
 @ext.route('GET', r'archive/([0-9a-f]{8})/thumb', role='viewer')
 def thumb(h, app, m):
     cid = m.group(1)
-    if not app.cfg.camera(cid) or not h.may(cid):
+    if not app.cfg.camera(cid) or not h.may(cid, 'archive'):
         return h.err(404, 'Камера не найдена')
     q = re.search(r'[?&]t=(\d{9,11}(?:\.\d+)?)', h.path)
     th = _t.get('th')

@@ -3,8 +3,11 @@ function Sheet({ title, onClose, children }) {
     const k = e => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k);
   }, []);
+  // The backdrop closes the sheet on pointerdown with preventDefault: otherwise iOS sends the
+  // compatibility click after the sheet is already gone, and that click presses the button under the
+  // finger (the bottom dock) — «жму верхний ряд — срабатывает нижний».
   return ReactDOM.createPortal(
-    <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="overlay" onPointerDown={e => { if (e.target === e.currentTarget) { e.preventDefault(); onClose(); } }}>
       <div className="sheet" role="dialog" aria-label={title}>
         <h3><span>{title}</span><button className="icon-btn" onClick={onClose} aria-label="Закрыть"><Icon n="close" /></button></h3>
         {children}

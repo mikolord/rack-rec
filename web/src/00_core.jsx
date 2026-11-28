@@ -3,16 +3,118 @@ const { useState, useEffect, useRef, useCallback, useMemo } = React;
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 
-async function api(method, path, body) {
+// The installed app (PWA) caches the files on its own: a service worker keeps them in step with the version,
+// so a new build never mixes an old script with a new stylesheet. A new version reloads the page once.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').then(reg => {
+    reg.addEventListener('updatefound', () => {
+      const sw = reg.installing;
+      if (!sw) return;
+      sw.addEventListener('statechange', () => {
+        if (sw.state === 'installed' && navigator.serviceWorker.controller) location.reload();
+      });
+    });
+  }).catch(() => {});
+}
+
+// iOS in the installed app ignores "user-scalable=no": the page can stay zoomed, and then a tap
+// lands on a different button than the one under the finger. We take the pinch away and undo a zoom.
+if (document.addEventListener && (matchMedia('(pointer: coarse)').matches || (matchMedia('(display-mode: standalone)').matches || navigator.standalone))) {
+  document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
+  document.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
+}
+const unzoom = () => {
+  const vv = window.visualViewport;
+  if (!vv || vv.scale <= 1.02) return;
+  const m = document.querySelector('meta[name=viewport]');
+  if (!m) return;
+  const was = m.content;
+  m.content = 'width=device-width, initial-scale=1';
+  try { vv.offsetLeft = 0; vv.offsetTop = 0; } catch (e) {}
+  setTimeout(() => { m.content = was; }, 250);
+};
+addEventListener('resize', unzoom);
+addEventListener('orientationchange', unzoom);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', unzoom);
+
+// Sometimes a tap is delivered to another element than the one under the finger (iOS, when the page is
+// scrolled or the header has a blur). The tap is sent to the element under the finger, and the mismatch
+// is written to the server log: the next time it happens, the journal shows which button was pressed.
+if (window.PointerEvent) {
+  let down = null, redirect = null, lastMiss = '';
+  const name = x => ((x.getAttribute && (x.getAttribute('aria-label') || x.getAttribute('title'))) || x.textContent || x.className || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; }, true);
+  addEventListener('pointerup', e => {
+    try {
+      const moved = down ? Math.hypot(e.clientX - down.x, e.clientY - down.y) : 0;
+      down = null;
+      if (moved > 12) return;                                   // it was a scroll or a drag, not a tap
+      const tgt = e.target;
+      if (!tgt || !tgt.closest) return;
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (!el || el === tgt || el.contains(tgt) || tgt.contains(el)) return;
+      const btn = el.closest('button,a,[role="button"],summary,input,select,textarea,label');
+      if (!btn) return;
+      redirect = btn;
+      const msg = 'Тап мимо: «' + name(tgt) + '» → «' + name(el) + '»';
+      if (msg !== lastMiss) {
+        lastMiss = msg;
+        const vv = window.visualViewport;
+        fetch('/api/clientlog', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ msg: msg, x: Math.round(e.clientX), y: Math.round(e.clientY), scrollY: Math.round(scrollY),
+            scale: vv ? Math.round(vv.scale * 100) / 100 : 0, where: location.hash || location.pathname }) }).catch(() => {});
+      }
+    } catch (x) {}
+  }, true);
+  // the click the browser sends to the wrong element is swallowed; the right one gets it
+  addEventListener('click', e => {
+    if (!redirect) return;
+    const b = redirect; redirect = null;
+    e.stopPropagation(); e.preventDefault();
+    try { b.click(); } catch (x) {}
+  }, true);
+}
+
+// The phone may keep an old copy of the app. The version of the build must be the version of the server:
+// if they differ, the page is reloaded once, so an old script never works with a new stylesheet.
+(async () => {
+  try {
+    const r = await fetch('/api/state', { credentials: 'same-origin' });
+    if (!r.ok) return;
+    const d = await r.json();
+    const build = window.RR_BUILD;
+    if (!build || !d.version || d.version === build) return;
+    if (sessionStorage.getItem('rr_verfix') === d.version) return;      // already reloaded once for this version
+    sessionStorage.setItem('rr_verfix', d.version);
+    location.reload();
+  } catch (e) {}
+})();
+
+async function api(method, path, body, opts) {
+  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  if (opts && opts.confirm) headers['X-RR-Confirm'] = opts.confirm;
   const r = await fetch('/api/' + path, {
     method, credentials: 'same-origin',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: Object.keys(headers).length ? headers : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
   let data = {};
   try { data = await r.json(); } catch (e) {}
-  if (!r.ok) { const e = new Error(data.error || ('Ошибка ' + r.status)); e.status = r.status; throw e; }
+  if (!r.ok) { const e = new Error(data.error || ('Ошибка ' + r.status)); e.status = r.status; e.needPassword = !!data.needPassword; throw e; }
   return data;
+}
+
+// A dangerous action may ask for the password once more (dual authentication).
+// The client asks for it and repeats the request with the password in the header.
+async function apiConfirm(method, path, body, what) {
+  try {
+    return await api(method, path, body);
+  } catch (e) {
+    if (!e.needPassword) throw e;
+    const pw = await askSecret('Подтверди действие', what || 'Введите пароль администратора');
+    if (!pw) throw e;
+    return api(method, path, body, { confirm: pw });
+  }
 }
 
 // toasts
@@ -87,6 +189,10 @@ const ICONS = {
   stopv: 'M3 5h18v12H3zM9 21h6M9.5 8.5l5 5M14.5 8.5l-5 5',
   prev: 'M3 5h18v12H3zM9 21h6M10 8.5v5l4.5-2.5z',
 };
+// what this user may do with the camera: 'view' | 'archive' | 'manage'.
+// The server sends the rights with every camera; without them (no camera chosen) nothing is hidden.
+const canRight = (cam, right) => !cam || !Array.isArray(cam.rights) || cam.rights.indexOf(right) >= 0;
+
 function Icon({ n }) {
   return <svg className="ic" viewBox="0 0 24 24"><path d={ICONS[n] || ''} /></svg>;
 }

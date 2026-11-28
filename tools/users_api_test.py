@@ -36,7 +36,8 @@ def session(s):
 
 with TestServer() as s:
     st = s.call('GET', '/api/state')[1]
-    check('первый вход — администратор admin', st['user'] == {'name': 'admin', 'role': 'admin'}, str(st.get('user')))
+    check('первый вход — администратор admin', st['user'].get('name') == 'admin' and st['user'].get('role') == 'admin', str(st.get('user')))
+    check('у администратора все права', st['user'].get('rights') == ['archive', 'manage', 'view'], str(st.get('user')))
     a = s.call('POST', '/api/cameras', {'name': 'Двор', 'url': 'demo://test', 'force': True})[1]['camera']['id']
     b = s.call('POST', '/api/cameras', {'name': 'Склад', 'url': 'rtsp://192.0.2.5:554/s', 'force': True})[1]['camera']['id']
     check('короткий пароль пользователя отклонён', s.call('POST', '/api/users', {'name': 'vera', 'password': '123', 'role': 'viewer'})[0] == 400)

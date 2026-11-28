@@ -36,7 +36,7 @@ class H:
     def __init__(self, path='', may=True):
         self.path, self._may, self.out, self.files = path, may, None, []
 
-    def may(self, cid):
+    def may(self, cid, action='view'):
         return self._may
 
     def send(self, code, body=b'', ctype='application/json', headers=None):

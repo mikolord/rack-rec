@@ -32,17 +32,78 @@ function SavedCreds() {
   );
 }
 
+// Второй пароль для опасных действий: удаление камеры, удаление пользователя, восстановление из копии.
+function DualAuthPanel({ s }) {
+  const saved = !!(s.settings || {}).dualAuth;
+  const [v, setV] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setV(saved); }, [saved]);
+  const save = async val => {
+    setBusy(true);
+    try { await api('PUT', 'settings', { dualAuth: val }); s.settings.dualAuth = val; toast(val ? 'Второй пароль включён' : 'Второй пароль выключен'); }
+    catch (e) { setV(saved); toast(e.message, true); }
+    setBusy(false);
+  };
+  return <section className="panel">
+    <h3 className="sec">Второй пароль</h3>
+    <label className="check"><input type="checkbox" checked={v} disabled={busy} onChange={e => { setV(e.target.checked); save(e.target.checked); }} /> Опасные действия спрашивают пароль ещё раз</label>
+    <div className="hint-line" style={{ paddingTop: 0 }}>Удаление камеры, удаление пользователя и восстановление из резервной копии спросят пароль повторно, даже если ты уже вошёл.</div>
+  </section>;
+}
+
+// Права по камерам: три действия на каждую камеру — смотреть, архив, управлять.
+// «Управлять» включает остальные; звёздочка — умолчание для всех камер (и будущих).
+const RIGHT_TXT = { view: 'Смотреть', archive: 'Архив', manage: 'Управлять' };
+const RIGHT_ORDER = ['view', 'archive', 'manage'];
+function permsList(perms) {
+  const out = {};
+  Object.keys(perms || {}).forEach(cid => {
+    const set = new Set(perms[cid] || []);
+    if (set.has('manage')) { set.add('view'); set.add('archive'); }
+    if (set.has('archive')) set.add('view');
+    out[cid] = RIGHT_ORDER.filter(r => set.has(r));
+  });
+  return out;
+}
+function PermsEditor({ cams, value, onChange }) {
+  const perms = permsList(value);
+  const star = perms['*'] || [];
+  const toggle = (cid, right) => {
+    const next = { ...perms };
+    const cur = new Set(next[cid] || []);
+    const on = cur.has(right);
+    if (on) cur.delete(right);
+    else { cur.add(right); if (right === 'archive') cur.add('view'); if (right === 'manage') { cur.add('archive'); cur.add('view'); } }
+    if (right === 'view' && on) { cur.delete('archive'); cur.delete('manage'); }
+    next[cid] = RIGHT_ORDER.filter(r => cur.has(r));
+    onChange(next);
+  };
+  const row = (cid, label, sub) => {
+    const cur = perms[cid] || [];
+    return <div className="perm-row" key={cid}>
+      <span className="perm-lbl">{label}{sub ? <small>{sub}</small> : null}</span>
+      <span className="perm-chips">{RIGHT_ORDER.map(r =>
+        <button key={r} type="button" className={'chip' + (cur.includes(r) ? ' on' : '')} onClick={() => toggle(cid, r)}>{RIGHT_TXT[r]}</button>)}</span>
+    </div>;
+  };
+  return <div className="perms">
+    <div className="hint-line" style={{ paddingTop: 0 }}>«Смотреть» — живое видео и события. «Архив» — записи. «Управлять» — поворот, свет, снимки и закладки (включает остальные).</div>
+    {row('*', 'Все камеры', 'и те, что подключишь потом')}
+    {cams.map(c => row(c.id, c.name, c.online === false ? 'нет связи' : ''))}
+  </div>;
+}
+
 function UsersPanel({ s }) {
   const [list, setList] = useState(null);
-  const [f, setF] = useState({ name: '', password: '', role: 'viewer', all: true, cams: [] });
+  const [f, setF] = useState({ name: '', password: '', role: 'viewer', perms: { '*': ['view', 'archive'] } });
   const [edit, setEdit] = useState(null);
   const cams = s.cameras || [];
   const load = () => api('GET', 'users').then(r => setList(r.users)).catch(() => setList([]));
   useEffect(() => { load(); }, []);
   const add = async () => {
-    const r = await api('POST', 'users', { name: f.name, password: f.password, role: f.role, cams: f.all ? null : f.cams }).catch(e => ({ ok: false, error: e.message }));
+    const r = await api('POST', 'users', { name: f.name, password: f.password, role: f.role, perms: f.role === 'viewer' ? f.perms : undefined }).catch(e => ({ ok: false, error: e.message }));
     if (!r.ok) { toast(r.error, true); return; }
-    toast('Пользователь добавлен'); setF({ name: '', password: '', role: 'viewer', all: true, cams: [] }); load();
+    toast('Пользователь добавлен'); setF({ name: '', password: '', role: 'viewer', perms: { '*': ['view', 'archive'] } }); load();
   };
   const put = async (name, body) => {
     const r = await api('PUT', 'users/' + encodeURIComponent(name), body).catch(e => ({ ok: false, error: e.message }));
@@ -50,16 +111,26 @@ function UsersPanel({ s }) {
   };
   const del = async name => {
     if (edit !== 'del:' + name) { setEdit('del:' + name); setTimeout(() => setEdit(null), 4000); return; }
-    const r = await api('DELETE', 'users/' + encodeURIComponent(name)).catch(e => ({ ok: false, error: e.message }));
+    const r = await apiConfirm('DELETE', 'users/' + encodeURIComponent(name)).catch(e => ({ ok: false, error: e.message }));
     r.ok ? load() : toast(r.error, true);
+  };
+  const rightsText = u => {
+    const perms = permsList(u.perms);
+    const names = Object.keys(perms).filter(cid => perms[cid].length).map(cid => {
+      const cam = cams.find(c => c.id === cid);
+      const t = perms[cid].map(r => RIGHT_TXT[r]).join('+');
+      return cid === '*' ? 'все: ' + t : (cam ? cam.name : cid) + ': ' + t;
+    });
+    if (names.length) return names.join(', ');
+    return u.cams == null ? 'все камеры · смотреть и архив' : (u.cams.map(id => (cams.find(c => c.id === id) || {}).name).filter(Boolean).join(', ') || 'нет камер') + ' · смотреть и архив';
   };
   return (
     <section className="panel">
       <h3 className="sec">Пользователи <span>{list ? list.length : ''}</span></h3>
-      <div className="hint-line" style={{ paddingTop: 0 }}>Администратор управляет всем. Зритель только смотрит назначенные камеры: живое видео, архив, события, ссылки на отрезки.</div>
+      <div className="hint-line" style={{ paddingTop: 0 }}>Администратор управляет всем. Зритель смотрит те камеры, к которым даны права, — и не может ничего менять в регистраторе.</div>
       {list && list.map(u => <div key={u.name} className="user-row">
         <div className="cam-info"><b>{u.name}{s.user && s.user.name === u.name ? ' (это ты)' : ''}</b>
-          <div className="mono">{u.role === 'admin' ? 'администратор' : 'зритель · ' + (u.cams == null ? 'все камеры' : u.cams.map(id => (cams.find(c => c.id === id) || {}).name).filter(Boolean).join(', ') || 'нет камер')}</div></div>
+          <div className="mono">{u.role === 'admin' ? 'администратор' : 'зритель · ' + rightsText(u)}</div></div>
         <div className="row" style={{ flex: 'none', gap: 6 }}>
           <button className="btn sm" onClick={() => setEdit(edit === u.name ? null : u.name)}>Изменить</button>
           {!(s.user && s.user.name === u.name) && <button className={'btn sm' + (edit === 'del:' + u.name ? ' danger' : '')} onClick={() => del(u.name)}>{edit === 'del:' + u.name ? 'Точно удалить' : 'Удалить'}</button>}
@@ -72,9 +143,7 @@ function UsersPanel({ s }) {
         <Field label="Пароль" hint="Не короче 8 знаков"><input type="password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} autoComplete="new-password" /></Field>
       </div>
       <div className="seg" style={{ marginBottom: 10 }}>{[['viewer', 'Зритель'], ['admin', 'Администратор']].map(([k, l]) => <button key={k} type="button" className={f.role === k ? 'on' : ''} onClick={() => setF({ ...f, role: k })}>{l}</button>)}</div>
-      {f.role === 'viewer' && <>
-        <Field group label="Какие камеры видит"><CamsPicker cams={cams} value={f.all ? null : f.cams} onChange={v => setF({ ...f, all: v == null, cams: v || [] })} /></Field>
-      </>}
+      {f.role === 'viewer' && <Field group label="Права по камерам"><PermsEditor cams={cams} value={f.perms} onChange={p => setF({ ...f, perms: p })} /></Field>}
       <div className="actions"><button className="btn sm primary" disabled={!f.name || !f.password} onClick={add}>Добавить</button></div>
     </section>
   );
@@ -82,15 +151,14 @@ function UsersPanel({ s }) {
 
 function UserEdit({ u, cams, onSave }) {
   const [role, setRole] = useState(u.role);
-  const [all, setAll] = useState(u.cams == null);
-  const [sel, setSel] = useState(u.cams || []);
+  const [perms, setPerms] = useState(u.perms || { '*': ['view', 'archive'] });
   const [pw, setPw] = useState('');
   return (
     <div className="user-edit">
       <div className="seg" style={{ marginBottom: 10 }}>{[['viewer', 'Зритель'], ['admin', 'Администратор']].map(([k, l]) => <button key={k} type="button" className={role === k ? 'on' : ''} onClick={() => setRole(k)}>{l}</button>)}</div>
-      {role === 'viewer' && <Field group label="Какие камеры видит"><CamsPicker cams={cams} value={all ? null : sel} onChange={v => { setAll(v == null); setSel(v || []); }} /></Field>}
+      {role === 'viewer' && <Field group label="Права по камерам"><PermsEditor cams={cams} value={perms} onChange={setPerms} /></Field>}
       <Field label="Новый пароль" hint="Пусто — не менять. После смены пользователь выйдет на всех устройствах."><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" /></Field>
-      <div className="actions"><button className="btn sm primary" onClick={() => onSave({ role, cams: role === 'admin' || all ? null : sel, ...(pw ? { password: pw } : {}) })}>Сохранить</button></div>
+      <div className="actions"><button className="btn sm primary" onClick={() => onSave({ role, perms: role === 'viewer' ? perms : undefined, ...(pw ? { password: pw } : {}) })}>Сохранить</button></div>
     </div>
   );
 }
@@ -345,7 +413,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
       {sec === 'journal' && <ExtList list={EXT.settings} section="journal" s={s} />}
       {sec === 'ptz' && <ExtList list={EXT.settings} section="ptz" s={s} />}
       {sec === 'privacy' && <>
-        {admin && <><UsersPanel s={s} /><SavedCreds /></>}
+        {admin && <><UsersPanel s={s} /><DualAuthPanel s={s} /><SavedCreds /></>}
         <section className="panel">
           <h3 className="sec">Мой пароль{s.user ? ' · ' + s.user.name : ''}</h3>
           <Field label="Текущий пароль"><input type="password" value={old} onChange={e => setOld(e.target.value)} autoComplete="current-password" /></Field>

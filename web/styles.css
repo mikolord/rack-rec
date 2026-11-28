@@ -1268,3 +1268,13 @@ html[data-look="aurora"][data-theme="dark"] .cf-body :is(.sel, .stp, .field inpu
 .act-row .seg button { flex: 1 1 0; min-width: 0; padding: 8px 6px; font-size: 12.5px; }
 .act-row .field { margin-bottom: 0; }
 .act-row .btn { justify-self: start; }
+
+/* права по камерам: три действия на каждую камеру */
+.perms { display: grid; gap: 8px; }
+.perm-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.perm-row:last-child { border-bottom: 0; }
+.perm-lbl { flex: 1; min-width: 120px; display: grid; gap: 2px; font-size: 14.5px; }
+.perm-lbl small { font-size: 12px; color: var(--text3); }
+.perm-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.perm-chips .chip { font-size: 12px; padding: 5px 11px; }
+.perm-chips .chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }

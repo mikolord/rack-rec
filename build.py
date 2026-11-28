@@ -52,6 +52,29 @@ def bust_cache():
     if new != html:
         open(p, 'w', encoding='utf-8', newline='').write(new)
         print('cache-bust: ?v=' + ver)
+    bust_sw(ver)
+    stamp_build(ver)
+
+
+def stamp_build(ver):
+    """the version of the build goes into the bundle: the client compares it with the server and reloads if they differ"""
+    p = os.path.join(WEB, 'app.js')
+    js = open(p, encoding='utf-8', newline='').read()
+    js = re.sub(r"^window\.RR_BUILD='[^']*';?\n", '', js)
+    open(p, 'w', encoding='utf-8', newline='').write("window.RR_BUILD='" + ver + "';\n" + js)
+    print('build: version ' + ver)
+
+
+def bust_sw(ver):
+    """the service worker keeps the cache under the version name: it must know the current one"""
+    p = os.path.join(WEB, 'sw.js')
+    if not os.path.exists(p):
+        return
+    js = open(p, encoding='utf-8', newline='').read()
+    new = re.sub(r"const VERSION = '[^']*'", "const VERSION = '" + ver + "'", js)
+    if new != js:
+        open(p, 'w', encoding='utf-8', newline='').write(new)
+        print('sw.js: version ' + ver)
 
 
 if __name__ == '__main__':

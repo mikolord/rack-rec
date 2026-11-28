@@ -24,9 +24,9 @@ def _creds(app, cam):
     return host, cam.get('user') or '', cam.get('password') or ''
 
 
-def _cam(h, app, cid):
+def _cam(h, app, cid, action='view'):
     cam = app.cfg.camera(cid)
-    return cam if cam and h.may(cid) else None
+    return cam if cam and h.may(cid, action) else None
 
 
 @ext.route('GET', r'cameras/([0-9a-f]{8})/light', role='viewer')
@@ -64,7 +64,7 @@ def switch(app, cam, on):
 
 @ext.route('POST', r'cameras/([0-9a-f]{8})/light', role='viewer')
 def light_post(h, app, m):
-    cam = _cam(h, app, m.group(1))
+    cam = _cam(h, app, m.group(1), 'manage')
     if not cam:
         return h.err(404, 'Камера не найдена')
     d = h.body()
