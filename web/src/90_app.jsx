@@ -4,11 +4,18 @@ function AuthScreen({ setup, onDone }) {
   const [pw2, setPw2] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [needCode, setNeedCode] = useState(false);
+  const [codeOnly, setCodeOnly] = useState(false);
+  const [code, setCode] = useState('');
   const submit = async e => {
     e.preventDefault(); setErr('');
     if (setup && pw !== pw2) { setErr('Пароли не совпадают'); return; }
     setBusy(true);
-    try { await api('POST', setup ? 'setup' : 'login', setup ? { password: pw } : { name, password: pw }); lsSet('rr_last_name', name); onDone(); }
+    try {
+      const r = await api('POST', setup ? 'setup' : 'login', setup ? { password: pw } : { name, password: pw, code, codeOnly });
+      if (r.needCode) { setNeedCode(true); setBusy(false); return; }
+      lsSet('rr_last_name', name); onDone();
+    }
     catch (x) { setErr(x.message); setBusy(false); }
   };
   return (
@@ -17,10 +24,13 @@ function AuthScreen({ setup, onDone }) {
       <h1>{setup ? 'Первый запуск' : 'Rack Rec'}</h1>
       <p>{setup ? 'Придумай пароль администратора. Он нужен, чтобы никто чужой не смотрел камеры.' : 'Введи пароль, чтобы смотреть камеры.'}</p>
       {!setup && <Field label="Имя"><input value={name} onChange={e => setName(e.target.value)} autoCapitalize="off" autoCorrect="off" autoComplete="username" /></Field>}
-      <Field label="Пароль"><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoFocus autoComplete={setup ? 'new-password' : 'current-password'} /></Field>
+      {!codeOnly && <Field label="Пароль"><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoFocus autoComplete={setup ? 'new-password' : 'current-password'} /></Field>}
       {setup && <Field label="Ещё раз" hint="Не короче 8 знаков"><input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" /></Field>}
+      {(needCode || codeOnly) && <Field label={codeOnly ? 'Код из приложения или запасной код' : 'Код второго фактора'}><input value={code} onChange={e => setCode(e.target.value)} autoComplete="one-time-code" autoCapitalize="off" /></Field>}
       {err && <div className="note bad">{err}</div>}
-      <button className="btn primary" disabled={busy || !pw}>{setup ? 'Создать' : 'Войти'}</button>
+      <button className="btn primary" disabled={busy || (!codeOnly && !pw) || ((needCode || codeOnly) && !code)}>{setup ? 'Создать' : 'Войти'}</button>
+      {!setup && <button type="button" className="btn" onClick={() => { setCodeOnly(!codeOnly); setNeedCode(false); setCode(''); setErr(''); }}>{codeOnly ? 'Войти с паролем' : 'Забыл пароль · войти по коду'}</button>}
+      {!setup && codeOnly && <p>Используй код приложения или запасной код, настроенный заранее для этого пользователя.</p>}
     </form>
   );
 }

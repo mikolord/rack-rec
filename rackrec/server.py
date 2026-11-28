@@ -2,9 +2,9 @@
 import gzip, html, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, quota, recorder, share, storage, store, users
+from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, mfa, notify, problems, ptz, quota, recorder, share, storage, store, users
 
-VERSION = '0.35.0'
+VERSION = '0.36.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -38,6 +38,8 @@ class App:
         self.snap_locks = {}
         self.snap_sem = threading.BoundedSemaphore(2)     # not more than two previews from ffmpeg at a time
         self.fails = {}                # ip -> [times of failed logins]
+        self.auth_lock = threading.RLock()
+        self.mfa_pending = {}
         self.started = time.time()
         threading.Thread(target=self._poll, daemon=True).start()
         threading.Thread(target=self._auto_search, daemon=True).start()
@@ -630,18 +632,43 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             return self.send(200, {'ok': True}, headers=self.session_headers(APP.user_rec('admin')))
 
         if p == 'login' and method == 'POST':
-            if APP.throttle(ip):
-                return self.err(429, 'Слишком много попыток, подожди несколько минут')
             d = self.body()
-            name, pw = str(d.get('name') or 'admin').strip(), str(d.get('password') or '')
-            rec = APP.user_rec(name)
-            if not rec or not rec.get('auth') or not auth.check_password(pw, rec['auth']):
-                APP.fails.setdefault(ip, []).append(time.time())
-                return self.err(401, 'Неверное имя или пароль')
+            name = str(d.get('name') or 'admin').strip()
+            pw = str(d.get('password') or '')
+            code = str(d.get('code') or '')
+            code_only = d.get('codeOnly') is True
+            # Serialize attempts and enforce a per-account limit as well as the IP limit.
+            with APP.auth_lock:
+                account_key = 'account:' + name.casefold()
+                if APP.throttle(ip) or APP.throttle(account_key):
+                    return self.err(429, 'Слишком много попыток, подожди несколько минут')
+                with cfg.lock:
+                    rec = APP.user_rec(name)
+                    valid_password = bool(rec and rec.get('auth') and auth.check_password(pw, rec['auth']))
+                    factor = rec.get('mfa') if rec else None
+                    if not code_only and valid_password and factor and not code:
+                        return self.send(200, {'ok': False, 'needCode': True})
+                    factor_before = dict(factor, recovery=list(factor.get('recovery') or [])) if factor else None
+                    valid_factor = bool(factor and code and mfa.verify(factor, code)) if (code_only or valid_password) else False
+                    valid = bool(rec and rec.get('auth') and ((code_only and valid_factor) or
+                                 (not code_only and valid_password and (not factor or valid_factor))))
+                    if not valid:
+                        now = time.time()
+                        APP.fails.setdefault(ip, []).append(now)
+                        APP.fails.setdefault(account_key, []).append(now)
+                        return self.err(401, 'Неверное имя, пароль или код')
+                    if factor:
+                        try:
+                            cfg.save()
+                        except Exception:
+                            rec['mfa'] = factor_before
+                            raise
+                    headers = self.session_headers(rec)
+                APP.fails.pop(account_key, None)
             journal = getattr(APP, 'journal', None)
             if journal is not None:
                 journal.add('user', 'Вход: ' + str(rec.get('name') or ''), level='info')
-            return self.send(200, {'ok': True}, headers=self.session_headers(rec))
+            return self.send(200, {'ok': True}, headers=headers)
 
         if p == 'logout' and method == 'POST':
             return self.send(200, {'ok': True}, headers={'Set-Cookie': f'{COOKIE}=; Path=/; HttpOnly; Max-Age=0'})
@@ -666,6 +693,88 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
 
         if p == 'ext' and method == 'GET':
             return self.send(200, {'loaded': ext.LOADED, 'failed': ext.FAILED, 'routes': [f'{a} /api/{b.pattern} ({r})' for a, b, _, _, r in ext.ROUTES]})
+
+        if p == 'mfa' and method == 'GET':
+            rec = APP.user_rec(self.current_user()['name'])
+            with cfg.lock:
+                factor = rec.get('mfa') or {}
+                return self.send(200, {'enabled': bool(factor.get('secret')), 'remaining': len(factor.get('recovery') or [])},
+                                 headers={'Cache-Control': 'no-store'})
+
+        if p == 'mfa/start' and method == 'POST':
+            d = self.body()
+            rec = APP.user_rec(self.current_user()['name'])
+            with APP.auth_lock:
+                if APP.throttle(ip):
+                    return self.err(429, 'Слишком много попыток, подожди несколько минут')
+                with cfg.lock:
+                    if not auth.check_password(str(d.get('password') or ''), rec.get('auth')):
+                        APP.fails.setdefault(ip, []).append(time.time())
+                        return self.err(403, 'Неверный пароль')
+                    if rec.get('mfa'):
+                        return self.err(409, 'Защита уже включена')
+                    secret = mfa.secret_new()
+                    APP.mfa_pending = {k: v for k, v in APP.mfa_pending.items() if time.time() - v['at'] < 300}
+                    APP.mfa_pending[self.cookie()] = {'secret': secret, 'name': rec['name'], 'at': time.time()}
+                return self.send(200, {'secret': secret, 'uri': mfa.uri(secret, rec['name'])}, headers={'Cache-Control': 'no-store'})
+
+        if p == 'mfa/confirm' and method == 'POST':
+            d = self.body()
+            with APP.auth_lock:
+                if APP.throttle(ip):
+                    return self.err(429, 'Слишком много попыток, подожди несколько минут')
+                pending = APP.mfa_pending.get(self.cookie())
+                rec = APP.user_rec(self.current_user()['name'])
+                if not pending or pending['name'] != rec['name'] or time.time() - pending['at'] >= 300:
+                    return self.err(400, 'Настройка устарела, начни заново')
+                step = mfa.match_step(pending['secret'], d.get('code'))
+                if step is None:
+                    APP.fails.setdefault(ip, []).append(time.time())
+                    return self.err(400, 'Неверный код')
+                plain, hashes = mfa.recovery_new()
+                with cfg.lock:
+                    if rec.get('mfa'):
+                        return self.err(409, 'Защита уже включена')
+                    previous_epoch = int(rec.get('epoch', 1))
+                    rec['mfa'] = {'secret': pending['secret'], 'last': step, 'recovery': hashes}
+                    rec['epoch'] = previous_epoch + 1
+                    try:
+                        cfg.save()
+                    except Exception:
+                        rec.pop('mfa', None)
+                        rec['epoch'] = previous_epoch
+                        raise
+                    headers = self.session_headers(rec)
+                APP.mfa_pending.pop(self.cookie(), None)
+                headers['Cache-Control'] = 'no-store'
+                return self.send(200, {'ok': True, 'recovery': plain}, headers=headers)
+
+        if p == 'mfa/disable' and method == 'POST':
+            d = self.body()
+            with APP.auth_lock:
+                if APP.throttle(ip):
+                    return self.err(429, 'Слишком много попыток, подожди несколько минут')
+                with cfg.lock:
+                    rec = APP.user_rec(self.current_user()['name'])
+                    if not auth.check_password(str(d.get('password') or ''), rec.get('auth')):
+                        APP.fails.setdefault(ip, []).append(time.time())
+                        return self.err(403, 'Неверный пароль')
+                    factor = rec.get('mfa')
+                    factor_before = dict(factor, recovery=list(factor.get('recovery') or [])) if factor else None
+                    if not factor or not mfa.verify(factor, d.get('code')):
+                        APP.fails.setdefault(ip, []).append(time.time())
+                        return self.err(403, 'Неверный код')
+                    previous_epoch = int(rec.get('epoch', 1))
+                    rec.pop('mfa')
+                    rec['epoch'] = previous_epoch + 1
+                    try:
+                        cfg.save()
+                    except Exception:
+                        rec['mfa'] = factor_before
+                        rec['epoch'] = previous_epoch
+                        raise
+                    headers = self.session_headers(rec)
+                return self.send(200, {'ok': True}, headers=headers)
 
         if p == 'password' and method == 'POST':
             d = self.body()
@@ -1086,6 +1195,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
         ('GET', r'cameras/([0-9a-f]{8})/snapshot\.jpg', 'view'), ('POST', r'cameras/([0-9a-f]{8})/live(?:/stop)?', 'view'),
         ('GET', r'cameras/([0-9a-f]{8})/ptz', 'view'), ('POST', r'cameras/([0-9a-f]{8})/ptz', 'manage'),
         ('POST', r'clientlog', None),
+        ('GET', r'mfa', None), ('POST', r'mfa/(?:start|confirm|disable)', None),
     ]
 
     def viewer_may(self, method, p):

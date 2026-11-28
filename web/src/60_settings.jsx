@@ -51,6 +51,44 @@ function DualAuthPanel({ s }) {
   </section>;
 }
 
+// A second factor is configured by the signed-in user and shown only once.
+function MfaPanel() {
+  const [status, setStatus] = useState(null);
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [setup, setSetup] = useState(null);
+  const [codes, setCodes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api('GET', 'mfa').then(setStatus).catch(e => toast(e.message, true));
+  useEffect(() => { load(); }, []);
+  const run = async (path, body) => {
+    setBusy(true);
+    try { return await api('POST', path, body); }
+    catch (e) { toast(e.message, true); return null; }
+    finally { setBusy(false); }
+  };
+  const start = async () => { const r = await run('mfa/start', { password }); if (r) { setSetup(r); setCode(''); } };
+  const confirm = async () => { const r = await run('mfa/confirm', { code }); if (r) { setCodes(r.recovery); setSetup(null); setPassword(''); setCode(''); load(); } };
+  const disable = async () => { const r = await run('mfa/disable', { password, code }); if (r) { setPassword(''); setCode(''); setCodes(null); load(); toast('Защита выключена'); } };
+  return <section className="panel">
+    <h3 className="sec">Вход по коду</h3>
+    <div className="hint-line">Код из приложения защищает вход и поможет войти, если забудешь пароль. Настрой отдельно для своей учётной записи.</div>
+    {!status ? <Spinner /> : <>
+      <div className="kv"><span>Защита</span><b>{status.enabled ? 'Включена · запасных кодов: ' + status.remaining : 'Выключена'}</b></div>
+      {codes && <div className="note good"><b>Сохрани эти одноразовые коды в надёжном месте. Повторно их показать нельзя.</b><div className="mono" style={{ whiteSpace: 'pre-wrap', marginTop: 8 }}>{codes.join('\n')}</div></div>}
+      {!setup && <Field label="Текущий пароль"><input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>}
+      {!status.enabled && !setup && <button className="btn sm primary" disabled={busy || !password} onClick={start}>Подключить приложение</button>}
+      {setup && <>
+        <div className="note">Добавь ключ в приложение для кодов (например, Яндекс Ключ или Google Authenticator):<div className="mono" style={{ overflowWrap: 'anywhere', marginTop: 8 }}>{setup.secret}</div></div>
+        <a className="btn sm" href={setup.uri}>Открыть приложение с кодами</a>
+      </>}
+      {(setup || status.enabled) && <Field label={setup ? 'Код из приложения' : 'Код или запасной код'}><input value={code} onChange={e => setCode(e.target.value)} autoComplete="one-time-code" autoCapitalize="off" /></Field>}
+      {setup && <div className="actions"><button className="btn sm" onClick={() => setSetup(null)}>Отмена</button><button className="btn sm primary" disabled={busy || !code} onClick={confirm}>Включить</button></div>}
+      {status.enabled && <button className="btn sm" disabled={busy || !password || !code} onClick={disable}>Выключить защиту</button>}
+    </>}
+  </section>;
+}
+
 // Права по камерам: три действия на каждую камеру — смотреть, архив, управлять.
 // «Управлять» включает остальные; звёздочка — умолчание для всех камер (и будущих).
 const RIGHT_TXT = { view: 'Смотреть', archive: 'Архив', manage: 'Управлять' };
@@ -413,6 +451,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
       {sec === 'journal' && <ExtList list={EXT.settings} section="journal" s={s} />}
       {sec === 'ptz' && <ExtList list={EXT.settings} section="ptz" s={s} />}
       {sec === 'privacy' && <>
+        <MfaPanel />
         {admin && <><UsersPanel s={s} /><DualAuthPanel s={s} /><SavedCreds /></>}
         <section className="panel">
           <h3 className="sec">Мой пароль{s.user ? ' · ' + s.user.name : ''}</h3>

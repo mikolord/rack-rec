@@ -280,6 +280,7 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   const [dl, download] = useClipDownload(cid);
   const video = useRef(null), box = useRef(null);
   const pending = useRef(0);
+  const waitTimer = useRef(null);
   const seekTo = useRef(null);
   const loadLocks = useCallback(() => { if (admin) api('GET', 'locks?cam=' + cid).then(r => setLocks(r.locks)).catch(() => {}); }, [cid]);
   const loadBms = useCallback(() => api('GET', 'bookmarks?cam=' + cid).then(r => setBms(r.bookmarks || [])).catch(() => {}), [cid]);
@@ -307,30 +308,48 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   useEffect(() => { loadDay(); }, [loadDay]);
   useEffect(() => { const t = setInterval(() => { if (!document.hidden) loadDay(); }, 30000); return () => clearInterval(t); }, [loadDay]);
 
+  const clearWait = () => { if (waitTimer.current) clearTimeout(waitTimer.current); waitTimer.current = null; };
+  useEffect(() => () => clearWait(), []);
+  const watchPlayback = () => {
+    clearWait();
+    waitTimer.current = setTimeout(() => {
+      const v = video.current;
+      if (v && v.readyState < 3) setErr('Запись не загрузилась (видео ' + v.readyState + ', сеть ' + v.networkState + '). Попробуй другой момент.');
+    }, 12000);
+  };
+  const startPlayback = v => {
+    watchPlayback();
+    const promise = v.play();
+    if (promise) promise.catch(e => {
+      if (e.name === 'AbortError') return;
+      clearWait();
+      setErr(e.name === 'NotAllowedError' ? 'Нажми ▶ ещё раз, чтобы запустить видео.' : 'Не удалось запустить запись (' + (e.name || 'ошибка') + ').');
+    });
+  };
   const play = t => {
     if (!data) return;
     const [sg, off] = findSeg(data.segments, t);
     if (!sg) { toast('Дальше записи нет'); return; }
     setErr('');
     pending.current = off;
-    if (seg && seg.file === sg.file && video.current) { video.current.currentTime = off; video.current.play().catch(() => {}); }
+    if (seg && seg.file === sg.file && video.current) { video.current.currentTime = off; startPlayback(video.current); }
     else setSeg(sg);
     setCur(sg.start + off);
   };
   useEffect(() => {
     const v = video.current; if (!v || !seg) return;
-    v.src = '/rec/' + seg.file; v.playbackRate = rate; v.play().catch(() => {});
+    v.src = '/rec/' + seg.file; v.playbackRate = rate; startPlayback(v);
   }, [seg && seg.file]);
   const onMeta = () => { const v = video.current; if (pending.current) { v.currentTime = Math.min(pending.current, (v.duration || 1e9) - 0.5); pending.current = 0; } v.playbackRate = rate; };
   const onTime = () => { if (seg) setCur(seg.start + video.current.currentTime); };
   const onEnded = () => { if (seg) play(seg.end + 0.5); };
-  const onErr = () => setErr(cam.codec === 'h265' ? 'Этот браузер не умеет показывать H.265. Открой в Safari или переключи камеру на H.264 в её настройках.' : 'Не удалось открыть запись');
+  const onErr = () => { clearWait(); const e = video.current && video.current.error; setErr(cam.codec === 'h265' ? 'Этот браузер не умеет показывать H.265. Открой в Safari или переключи камеру на H.264 в её настройках.' : 'Не удалось открыть запись' + (e ? ' (код ' + e.code + ')' : '')); };
   const jump = d => { if (cur) play(clampN(cur + d, data.start, data.end - 1)); };
   const setSpeed = r => { setRate(+r); if (video.current) video.current.playbackRate = +r; };
   const toggle = () => {
     const v = video.current;
     if (!seg) { const last = data && data.timeline[data.timeline.length - 1]; if (last) play(Math.max(last.start, last.end - 60)); return; }
-    v.paused ? v.play() : v.pause();
+    if (v.paused) { setErr(''); startPlayback(v); } else v.pause();
   };
   const pickDay = d => { if (!d || d === day) return; setDay(d); setSeg(null); setCur(null); setSel(null); };
   const sorted = (days || []).slice().sort();
@@ -395,7 +414,8 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
       <div className="ap-grid"><div className="ap-main">
       <div className="player" ref={box}>
         <video ref={video} playsInline muted controls={false} onLoadedMetadata={onMeta} onTimeUpdate={onTime} onEnded={onEnded} onError={onErr}
-          onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onClick={toggle} />
+          onPlaying={() => { clearWait(); setErr(''); }} onWaiting={watchPlayback}
+          onPlay={() => setPlaying(true)} onPause={() => { clearWait(); setPlaying(false); }} onClick={toggle} />
         {!seg && !err && <div className="player-msg">{data && data.timeline.length ? 'Нажми ▶ или на шкалу' : days && !days.length ? (cam.record === 'off' ? 'У этой камеры запись выключена — архив пуст' : 'Записей пока нет') : data ? 'За этот день записей нет' : <Spinner />}</div>}
         {err && <div className="player-msg bad">{err}</div>}
         {cur != null && <span className="player-time">{hms(cur)}</span>}
