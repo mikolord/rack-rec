@@ -41,7 +41,7 @@ function Tile({ cam, onOpen }) {
 // Add / edit a camera. Editing: leave the password blank to keep the saved one.
 function CameraForm({ cam, onClose, onSaved }) {
   const edit = !!cam;
-  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true, record: cam ? cam.record || 'off' : 'off', schedule: cam ? cam.schedule : null, motion: cam && cam.motion ? cam.motion : { source: 'off', sens: 5 }, guard: cam ? cam.guard || 'off' : 'off', zones: cam ? cam.zones || [] : [], light: cam ? cam.light || null : null, audio_rec: cam ? !!cam.audioRec : false, quota_gb: cam && cam.quotaGb ? cam.quotaGb : '' });
+  const [f, setF] = useState({ name: cam ? cam.name : '', url: cam ? cam.url : '', sub: cam ? cam.sub : '', user: cam ? cam.user : '', password: '', transport: cam ? cam.transport : 'tcp', enabled: cam ? cam.enabled : true, record: cam ? cam.record || 'off' : 'off', schedule: cam ? cam.schedule : null, motion: cam && cam.motion ? cam.motion : { source: 'off', sens: 5 }, guard: cam ? cam.guard || 'off' : 'off', zones: cam ? cam.zones || [] : [], light: cam ? cam.light || null : null, audio_rec: cam ? !!cam.audioRec : false, quota_gb: cam && cam.quotaGb ? cam.quotaGb : '', pre_rec: cam && cam.preRec !== undefined ? cam.preRec : 10, post_rec: cam && cam.postRec !== undefined ? cam.postRec : 20 });
   const [busy, setBusy] = useState('');
   const [res, setRes] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -86,7 +86,7 @@ function CameraForm({ cam, onClose, onSaved }) {
     </Field>
     <div className="actions" style={{ justifyContent: 'flex-start', marginTop: 0 }}><button type="button" className="btn sm" disabled={!!busy || !f.url} onClick={check}>{busy === 'check' ? 'Проверяю…' : 'Проверить связь'}</button></div>
   </>;
-  const recHint = f.record === 'continuous' ? 'Пишет без перерыва кусками по 5 минут, без перекодирования. Старое удаляется само по сроку хранения.' : f.record === 'motion' ? 'В архиве остаются только куски с движением (с запасом до и после).' : f.record === 'schedule' ? 'Режим меняется сам по дням и времени.' : 'Камеру можно смотреть вживую, но в архив она не пишется.';
+  const recHint = f.record === 'continuous' ? 'Пишет без перерыва кусками по 5 минут, без перекодирования. Старое удаляется само по сроку хранения.' : f.record === 'motion' ? 'В архиве остаётся только само событие с запасом до и после: тишина вырезается точно.' : f.record === 'schedule' ? 'Режим меняется сам по дням и времени.' : 'Камеру можно смотреть вживую, но в архив она не пишется.';
   const detHint = f.motion.source === 'camera' ? 'Движение сообщает сама камера (ONVIF): почти не нагружает регистратор. Зоны охраны тогда задаются в камере.' : f.motion.source === 'video' ? 'Rack Rec смотрит лёгкий поток камеры и ищет изменения.' : f.record === 'motion' || f.guard !== 'off' ? 'Для записи по движению и охраны включится детектор Rack Rec.' : 'События движения не записываются.';
   return (
     <Sheet title={edit ? cam.name : 'Добавить камеру'} onClose={onClose}>
@@ -119,6 +119,14 @@ function CameraForm({ cam, onClose, onSaved }) {
             <button key={k} type="button" className={f.record === k ? 'on' : ''} onClick={() => setF({ ...f, record: k, schedule: f.schedule || { default: 'motion', rules: [{ days: [0, 1, 2, 3, 4], from: '08:00', to: '20:00', mode: 'continuous' }] } })}>{l}</button>)}</div>
         </Field>
         {f.record === 'schedule' && <ScheduleEditor v={f.schedule} onChange={v => setF({ ...f, schedule: v })} />}
+        {(f.record === 'motion' || f.record === 'schedule') && <div className="row">
+          <Field label="До события, с" hint="Сколько секунд до события остаётся в архиве">
+            <input type="number" min="0" max="120" value={f.pre_rec} onChange={e => setF({ ...f, pre_rec: Math.max(0, Math.min(120, +e.target.value || 0)) })} inputMode="numeric" />
+          </Field>
+          <Field label="После события, с" hint="Сколько секунд после события остаётся в архиве">
+            <input type="number" min="0" max="600" value={f.post_rec} onChange={e => setF({ ...f, post_rec: Math.max(0, Math.min(600, +e.target.value || 0)) })} inputMode="numeric" />
+          </Field>
+        </div>}
         <Field group label="Записывать звук" hint={edit && !cam.hasAudio ? 'У этой камеры звука нет — включать нечего.' : 'Звук пишется в тот же файл, что и видео.'}>
           <label className="check"><input type="checkbox" disabled={edit && !cam.hasAudio} checked={!!f.audio_rec} onChange={e => setF({ ...f, audio_rec: e.target.checked })} /> Писать звук вместе с видео</label>
         </Field>

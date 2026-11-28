@@ -87,6 +87,7 @@ class FakeNotifier:
 
 al = alarms.Alarms.__new__(alarms.Alarms)
 al.app, al.lock, al.open, al.ended = App(None), threading.RLock(), {}, set()
+al.hooks = []                      # the rules of action listen here; __init__ was skipped on purpose
 al.events = events.Events(tempfile.mkdtemp())
 al.notifier = FakeNotifier()
 open_ev = al.events.add('motion', 'aaaaaaaa', 'Движение')

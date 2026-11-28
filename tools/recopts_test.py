@@ -50,6 +50,21 @@ with TestServer() as s:
     code, raw = s.call('GET', '/api/backup', raw=True)
     check('резервная копия делается', code == 200, code)
 
+    # запись по событию: сколько секунд до и после
+    code, r = s.call('PUT', '/api/cameras/' + cid, {'pre_rec': 15, 'post_rec': 45})
+    check('запас до и после события сохранён', code == 200 and r.get('ok'), (code, r))
+    code, state = s.call('GET', '/api/state')
+    cam = next((c for c in state['cameras'] if c['id'] == cid), {})
+    check('запас виден в состоянии', cam.get('preRec') == 15 and cam.get('postRec') == 45, cam)
+    code, r = s.call('PUT', '/api/cameras/' + cid, {'pre_rec': 9999})
+    check('слишком большой запас отклонён', code == 400, (code, r))
+    code, r = s.call('PUT', '/api/cameras/' + cid, {'post_rec': -5})
+    check('отрицательный запас отклонён', code == 400, (code, r))
+    code, r = s.call('PUT', '/api/cameras/' + cid, {'pre_rec': 'много'})
+    check('неверный запас отклонён', code == 400, (code, r))
+    code, r = s.call('PUT', '/api/cameras/' + cid, {'pre_rec': 0, 'post_rec': 0})
+    check('нулевой запас допустим', code == 200 and r.get('ok'), (code, r))
+
 # ffmpeg-команда: звук пишется только когда включён и камера его отдаёт
 with tempfile.TemporaryDirectory() as root:
     rec = Recorder(root, lambda: [])

@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, quota, recorder, share, storage, store, users
 
-VERSION = '0.30.0'
+VERSION = '0.31.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -230,6 +230,7 @@ class App:
                 'transport': c.get('transport', 'tcp'), 'enabled': c.get('enabled', True), 'demo': ff.is_demo(c),
                 'codec': c.get('codec'), 'width': c.get('width'), 'height': c.get('height'), 'fps': c.get('fps'),
                 'hasAudio': bool(c.get('audio')), 'audioRec': bool(c.get('audio_rec')), 'quotaGb': c.get('quota_gb'),
+                'preRec': c.get('pre_rec', 10), 'postRec': c.get('post_rec', 20),
                 'online': st.get('online'), 'checked': st.get('checked'), 'error': st.get('error', ''),
                 'record': c.get('record', 'off'), 'rec': self.recorder.status().get(c['id'], {}),
                 'schedule': c.get('schedule'), 'scheduleText': schedule_text(c.get('schedule')),
@@ -1088,6 +1089,19 @@ def camera_fields(d, old):
         if not (0 < q <= 100000):
             raise ValueError('Квота архива: от 0.1 до 100000 ГБ')
         out['quota_gb'] = round(q, 2)
+    # how much of the recording around an event is kept (Surveillance Station: pre_rec_time / post_rec_time)
+    raw_pre = d.get('pre_rec', old.get('pre_rec', 10))
+    raw_post = d.get('post_rec', old.get('post_rec', 20))
+    if isinstance(raw_pre, bool) or isinstance(raw_post, bool):
+        raise ValueError('Запись по событию: до и после события — число секунд')
+    try:
+        pre_rec = int(raw_pre)
+        post_rec = int(raw_post)
+    except (TypeError, ValueError):
+        raise ValueError('Запись по событию: до и после события — число секунд')
+    if not (0 <= pre_rec <= 120 and 0 <= post_rec <= 600):
+        raise ValueError('Запись по событию: до события 0–120 с, после события 0–600 с')
+    out['pre_rec'], out['post_rec'] = pre_rec, post_rec
     # guard: which arm modes watch this camera (perimeter = «Дома» and «Ушёл», inside = only «Ушёл») and the zones where motion counts
     guard = d.get('guard', old.get('guard', 'off'))
     if guard not in ('off', 'perimeter', 'inside'):

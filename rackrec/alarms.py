@@ -4,7 +4,7 @@ and Telegram. The modules themselves (events, motion, onvif_events, schedule, no
 import os, threading, time
 from datetime import datetime
 
-from . import events, motion, notify, onvif_events, schedule
+from . import events, eventclip, motion, notify, onvif_events, schedule
 
 DEFAULT_NOTIFY = {'motion': True, 'offline': True, 'system': True, 'object': True, 'quiet': []}
 OFFLINE_AFTER = 2            # failed checks in a row (45 s apart) before «camera is offline»: one lost knock is not news
@@ -72,9 +72,15 @@ class Alarms:
         return self._cams('camera')
 
     def recorder_cams(self):
-        """the recorder writes while the schedule says continuous OR motion (quiet motion-mode pieces are pruned later)"""
+        """the recorder writes while the schedule says continuous OR motion (quiet motion-mode pieces are pruned later);
+        a camera that records «по движению» writes shorter pieces, so the cut around the event appears sooner"""
         now = datetime.now()
-        return [dict(c, record='continuous' if schedule.needs_recording(c, now) else 'off') for c in list(self.app.cfg.cameras)]
+        out = []
+        for c in list(self.app.cfg.cameras):
+            mode = schedule.mode_at(c, now)
+            out.append(dict(c, record='continuous' if mode in ('continuous', 'motion') else 'off',
+                            segment_time=60 if mode == 'motion' else None))
+        return out
 
     def notify_settings(self):
         s = self.app.cfg.data['settings']
@@ -116,7 +122,7 @@ class Alarms:
 
     def hook(self, kind, cid='', text='', data=None):
         """tell the extensions what happened (the rules of action listen here)"""
-        for fn in list(self.hooks):
+        for fn in list(getattr(self, 'hooks', ())):
             try:
                 threading.Thread(target=fn, args=(kind, str(cid), str(text), dict(data or {})), daemon=True).start()
             except Exception:
@@ -225,7 +231,10 @@ class Alarms:
             for cam in list(self.app.cfg.cameras):
                 try:
                     if cam.get('record') == 'motion' or isinstance(cam.get('schedule'), dict):
-                        schedule.prune_motion(self.app.recorder, self.events, cam)
+                        # keep only the footage around the events, cut exactly (pre/post seconds per camera)
+                        eventclip.prune_events(self.app.recorder, cam, self.events,
+                                               int(cam.get('pre_rec') or 10), int(cam.get('post_rec') or 20),
+                                               locks=getattr(self.app, 'locks', None), log=self.log)
                 except Exception:
                     self.log('Запись по движению: не удалось убрать лишние куски')
             if time.time() - last_clean > 3600:

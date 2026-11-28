@@ -70,6 +70,10 @@ def _load(data):
             if audio is not None and not (audio in ('off','on') or (isinstance(audio,str) and len(audio)<=32)):
                 raise ValueError()   # null = the camera stream has no sound; otherwise the audio codec name
             if 'audio_rec' in cam and not isinstance(cam['audio_rec'],bool):raise ValueError()
+            for key,maximum in (('pre_rec',120),('post_rec',600)):
+                if key in cam:
+                    value=cam[key]
+                    if isinstance(value,bool) or not isinstance(value,int) or not 0<=value<=maximum:raise ValueError()
             quota_gb=cam.get('quota_gb')
             if quota_gb is not None:
                 if isinstance(quota_gb,bool) or not isinstance(quota_gb,(int,float)) or not math.isfinite(quota_gb) or not 0<quota_gb<=100000:raise ValueError()
@@ -112,6 +116,18 @@ def _load(data):
         if 'enabled' in telegram and not isinstance(telegram['enabled'],bool):raise ValueError()
         chats=telegram.get('chats',[])
         if not isinstance(chats,list) or any(isinstance(c,bool) or not isinstance(c,(str,int)) for c in chats):raise ValueError()
+        rules=obj['settings'].get('actionRules')
+        if rules is not None:
+            if not isinstance(rules,list) or len(rules)>50:raise ValueError()
+            for rule in rules:
+                if not isinstance(rule,dict):raise ValueError()
+                name=rule.get('name','')
+                if not isinstance(name,str) or len(name)>60:raise ValueError()
+                if rule.get('trigger') not in ('motion','object','alarm','offline','online','system'):raise ValueError()
+                acts=rule.get('actions')
+                if not isinstance(acts,list) or not acts or len(acts)>10:raise ValueError()
+                for act in acts:
+                    if not isinstance(act,dict) or act.get('type') not in ('light','snapshot','bookmark','notify','ptz'):raise ValueError()
         return obj
     except (ValueError,TypeError,UnicodeError,KeyError,OverflowError,RecursionError):
         raise ValueError('Это не поддерживаемая резервная копия Rack Rec или файл повреждён') from None

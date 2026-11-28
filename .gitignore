@@ -6,3 +6,6 @@ __pycache__/
 *.pyc
 start.log
 start_session.ps1
+deploy_*.log
+resume_session.ps1
+web/_*_harness.html
