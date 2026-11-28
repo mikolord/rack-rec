@@ -1,7 +1,7 @@
 /* Rack Rec — offline cache for the installed app (PWA).
    The static files are cached under the version name; a new version drops the old cache.
    Live data (API, live video, recordings) is never cached. */
-const VERSION = '0.37.0';
+const VERSION = '0.38.0';
 const CACHE = 'rackrec-' + VERSION;
 const STATIC = [
   '/', '/index.html', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png',
