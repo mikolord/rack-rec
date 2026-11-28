@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, ff, health, live, locks, notify, problems, ptz, quota, recorder, share, storage, store, users
 
-VERSION = '0.34.0'
+VERSION = '0.35.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -12,6 +12,8 @@ REC = os.environ.get('RR_REC', os.path.join(DATA, 'recordings'))
 LIVE_ROOT = os.environ.get('RR_LIVE', '/dev/shm/rackrec-live' if os.path.isdir('/dev/shm') else os.path.join(DATA, 'live'))
 COOKIE = 'rr_session'
 SNAP_TTL = 12                      # a snapshot younger than this is served from the cache (cameras dislike many sessions)
+SNAP_MAX_AGE = 300                 # a saved frame of a camera that is alive is still shown (no waiting for ffmpeg)
+SNAP_TIMEOUT = 10                  # how long we wait for a camera to give a frame for the preview
 
 mimetypes.add_type('application/manifest+json', '.json')
 mimetypes.add_type('text/javascript', '.js')
@@ -34,6 +36,7 @@ class App:
         self.bulk = {'running': False, 'items': []}
         self.status = {}               # camera id -> {online, checked, error}
         self.snap_locks = {}
+        self.snap_sem = threading.BoundedSemaphore(2)     # not more than two previews from ffmpeg at a time
         self.fails = {}                # ip -> [times of failed logins]
         self.started = time.time()
         threading.Thread(target=self._poll, daemon=True).start()
@@ -263,20 +266,32 @@ class App:
             time.sleep(45)
 
     def snapshot(self, c):
+        """a preview frame of the camera.
+        Not more than two ffmpeg at a time (the NAS has no spare cores), and a saved frame is
+        given away as long as the camera is alive: the archive must not wait for every camera."""
         lock = self.snap_locks.setdefault(c['id'], threading.Lock())
         path = os.path.join(self.snapdir, c['id'] + '.jpg')
         with lock:
-            age = time.time() - os.path.getmtime(path) if os.path.exists(path) else 1e9
-            if age < SNAP_TTL or (os.path.exists(path) and self.live.running(c['id'])):
-                return open(path, 'rb').read()
+            exists = os.path.exists(path)
+            age = time.time() - os.path.getmtime(path) if exists else 1e9
+            alive = self.live.running(c['id']) or bool(self.status.get(c['id'], {}).get('online'))
+            if age < SNAP_TTL or (exists and alive and age < SNAP_MAX_AGE):
+                try:
+                    return open(path, 'rb').read()
+                except OSError:
+                    pass
             try:
-                jpg = ff.snapshot(dict(c, url=c['sub']) if c.get('sub') else c)      # the light sub stream is enough for a preview
+                with self.snap_sem:
+                    jpg = ff.snapshot(dict(c, url=c['sub']) if c.get('sub') else c, timeout=SNAP_TIMEOUT)
             except ff.FFError as e:
                 self.status[c['id']] = {'online': False, 'checked': int(time.time()), 'error': str(e)}
                 raise
             self.status[c['id']] = {'online': True, 'checked': int(time.time()), 'error': ''}
-            with open(path, 'wb') as f:
-                f.write(jpg)
+            try:
+                with open(path, 'wb') as f:
+                    f.write(jpg)
+            except OSError:
+                pass
             return jpg
 
     def disk(self):

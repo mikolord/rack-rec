@@ -275,6 +275,12 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
   useEffect(() => { if (start === 'archive') openArch(); }, []);
   useEffect(() => { document.documentElement.classList.add('viewer-open'); return () => document.documentElement.classList.remove('viewer-open'); }, []);
   useEffect(() => { setPtz(null); setPanel(''); if (cam && !cam.demo) api('GET', 'cameras/' + cam.id + '/ptz').then(setPtz).catch(() => setPtz({ ptz: false })); }, [cam && cam.id]);
+  // the archive and the live picture don't need both: when the archive opens we stop the live streams,
+  // otherwise the NAS keeps transcoding for nobody and the archive crawls
+  useEffect(() => {
+    if (!arch) return;
+    cams.forEach(c => api('POST', 'cameras/' + c.id + '/live/stop').catch(() => {}));
+  }, [arch === true]);
   const leave = () => { setLeaving(true); setTimeout(onClose, 240); };
   const back = () => { if (panel) setPanel(''); else if (arch === true) closeArch(); else leave(); };
   useEffect(() => {
@@ -348,7 +354,9 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
         </div>
         {arch && cam && <div className={'nvr-arch' + (arch === 'out' ? ' out' : '')}>
           {cams.length > 1 && <div className="nvr-strip">{cams.map(c =>
-            <button key={c.id} className={c.id === cam.id ? 'on' : ''} onClick={() => setSel(c.id)}><CamThumb id={c.id} /><span>{c.name}</span></button>)}</div>}
+            <button key={c.id} className={c.id === cam.id ? 'on' : ''} onClick={() => setSel(c.id)}>
+              {c.id === cam.id ? <CamThumb id={c.id} /> : <span className="cthumb"><Icon n="camera" /></span>}
+              <span>{c.name}</span></button>)}</div>}
           <div className="nvr-arch-in" key={cam.id}><ArchivePlayer cam={cam} admin={admin} embedded /></div>
         </div>}
       </div>

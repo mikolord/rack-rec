@@ -2,6 +2,7 @@
 from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path, PureWindowsPath
+import os
 import re
 import math
 import shutil
@@ -231,42 +232,52 @@ class Recorder:
             thread.join(timeout=10)
 
     def days(self, cam_id):
+        """the days with recordings. Cheap: we only look whether a day folder holds files at all —
+        collecting every segment of every day (stat on each file) is too slow for the archive to open."""
         folder = self.path(cam_id) if self._valid_id(cam_id) else None
         if folder is None:
             return []
         try:
-            return sorted(p.name for p in Path(folder).iterdir()
-                          if not p.is_symlink() and p.is_dir() and self._valid_day(p.name)
-                          and self.segments(cam_id, p.name))
+            days = [p for p in Path(folder).iterdir()
+                    if not p.is_symlink() and p.is_dir() and self._valid_day(p.name)]
         except OSError:
             return []
+        out = []
+        for p in days:
+            try:
+                with os.scandir(p) as it:
+                    if any(e.is_file() and e.name.endswith('.mp4') for e in it):
+                        out.append(p.name)
+            except OSError:
+                pass
+        return sorted(out)
 
     def segments(self, cam_id, day):
         folder = self._folder(cam_id, day)
         if folder is None:
             return []
-        with self.lock:
-            entry = self._entries.get(cam_id)
-            running = bool(entry and entry.get('proc') and entry['proc'].poll() is None)
-            current = self._latest(cam_id) if running else None
-            result = []
+        # the recorder's lock is not taken here: the archive must not wait for the recorder's sync
+        entry = self._entries.get(cam_id)
+        running = bool(entry and entry.get('proc') and entry['proc'].poll() is None)
+        current = self._latest(cam_id) if running else None
+        result = []
+        try:
+            files = list(Path(folder).iterdir())
+        except OSError:
+            return []
+        for p in files:
+            if p.is_symlink() or not re.fullmatch(r'\d{2}-\d{2}-\d{2}\.mp4', p.name):
+                continue
             try:
-                files = list(Path(folder).iterdir())
-            except OSError:
-                return []
-            for p in files:
-                if p.is_symlink() or not re.fullmatch(r'\d{2}-\d{2}-\d{2}\.mp4', p.name):
+                start = datetime.strptime(day + ' ' + p.stem, '%Y-%m-%d %H-%M-%S').timestamp()
+                stat = p.stat()
+                if not p.is_file() or stat.st_size < 1024:
                     continue
-                try:
-                    start = datetime.strptime(day + ' ' + p.stem, '%Y-%m-%d %H-%M-%S').timestamp()
-                    stat = p.stat()
-                    if not p.is_file() or stat.st_size < 1024:
-                        continue
-                    result.append(dict(start=start, end=time.time() if p == current else stat.st_mtime,
-                                       file=f'{cam_id}/{day}/{p.name}', size=stat.st_size))
-                except (OSError, ValueError):
-                    continue
-            return sorted(result, key=lambda s: s['start'])
+                result.append(dict(start=start, end=time.time() if p == current else stat.st_mtime,
+                                   file=f'{cam_id}/{day}/{p.name}', size=stat.st_size))
+            except (OSError, ValueError):
+                continue
+        return sorted(result, key=lambda s: s['start'])
 
     def _latest(self, cid):
         folder = self.path(cid)

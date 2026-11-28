@@ -147,14 +147,14 @@ def probe(cam):
             'audio': a.get('codec_name') if a else None}
 
 
-def snapshot(cam, height=720):
+def snapshot(cam, height=720, timeout=25):
     """One JPEG frame (max `height` px high; height=0 — the camera's own size, best quality)."""
     if not available():
         raise FFError('В системе нет ffmpeg')
     scale = ['-vf', "scale=-2:'min(%d,ih)'" % int(height)] if height else []
     cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error'] + input_args(cam) + \
           ['-frames:v', '1'] + scale + ['-q:v', '2' if not height else '4', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1']
-    r = _run(cmd, cam, 25)
+    r = _run(cmd, cam, timeout)
     if r.returncode != 0 or not r.stdout:
         raise FFError(friendly(r.stderr.decode(errors='replace'), cam))
     return r.stdout

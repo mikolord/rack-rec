@@ -157,12 +157,19 @@ function Timeline({ data, cur, onSeek, locks, marks, cid, moments, sel, setSel, 
   const vis = (data.segments || []).filter(s => s.end > a && s.start < b);
   const useFiles = vis.length > 0 && vis.length <= 120;
   const blocks = useFiles ? vis : data.timeline;
-  // «кадры»: one frame of the recording every ~84 px along the visible window
-  const frames = [];
-  if (moments) {
-    const n = Math.max(3, Math.floor(pxw / 84));
-    for (let i = 0; i < n; i++) { const t = a + (i + .5) * w / n; frames.push({ t, has: recAt(t) }); }
-  }
+  // «кадры»: one frame of the recording every ~84 px along the visible window.
+  // The frames are drawn only when the scale stops moving: every frame costs an ffmpeg on the NAS.
+  const [frames, setFrames] = useState([]);
+  useEffect(() => {
+    if (!moments) { setFrames([]); return; }
+    const id = setTimeout(() => {
+      const n = Math.max(3, Math.floor(pxw / 84));
+      const out = [];
+      for (let i = 0; i < n; i++) { const t = a + (i + .5) * w / n; out.push({ t, has: recAt(t) }); }
+      setFrames(out);
+    }, 350);
+    return () => clearTimeout(id);
+  }, [moments, a, b, pxw, data]);
   return (
     <div className="tl">
       {moments && <div className="tl-strip" ref={stripRef}>{frames.map((f, i) =>
@@ -389,7 +396,7 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
       <div className="player" ref={box}>
         <video ref={video} playsInline muted controls={false} onLoadedMetadata={onMeta} onTimeUpdate={onTime} onEnded={onEnded} onError={onErr}
           onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onClick={toggle} />
-        {!seg && !err && <div className="player-msg">{data && data.timeline.length ? 'Нажми ▶ или на шкалу' : days && !days.length ? 'Записей пока нет' : data ? 'За этот день записей нет' : <Spinner />}</div>}
+        {!seg && !err && <div className="player-msg">{data && data.timeline.length ? 'Нажми ▶ или на шкалу' : days && !days.length ? (cam.record === 'off' ? 'У этой камеры запись выключена — архив пуст' : 'Записей пока нет') : data ? 'За этот день записей нет' : <Spinner />}</div>}
         {err && <div className="player-msg bad">{err}</div>}
         {cur != null && <span className="player-time">{hms(cur)}</span>}
         {rate !== 1 && <span className="player-rate">{rate}×</span>}

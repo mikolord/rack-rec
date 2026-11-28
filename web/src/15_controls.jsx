@@ -108,10 +108,48 @@ function Select({ value, options, onChange, placeholder, title, className, disab
   </>;
 }
 
+// Превью камер: снимок с камеры стоит ffmpeg на NAS, поэтому берём их не больше двух за раз —
+// иначе страница с семью камерами поднимает семь ffmpeg сразу и весь NAS встаёт.
+const _snapQueue = [];
+let _snapBusy = 0;
+function _snapPump() {
+  while (_snapBusy < 2 && _snapQueue.length) {
+    const start = _snapQueue.shift();
+    _snapBusy++;
+    let released = false;
+    const done = () => {
+      if (released) return;
+      released = true;
+      _snapBusy = Math.max(0, _snapBusy - 1);
+      _snapPump();
+    };
+    setTimeout(done, 20000);            // the slot is freed even if the picture never arrives
+    try { start(done); } catch (e) { done(); }
+  }
+}
+function queueSnapshot(start) {
+  _snapQueue.push(start);
+  _snapPump();
+}
+
 // A camera picture with a placeholder (the picture may be missing: camera offline, no ffmpeg)
 function CamThumb({ id }) {
   const [bad, setBad] = useState(false);
-  return <span className="cthumb"><Icon n="camera" />{!bad && <img src={`/api/cameras/${id}/snapshot.jpg`} alt="" loading="lazy" onError={() => setBad(true)} />}</span>;
+  const [src, setSrc] = useState(null);
+  const release = useRef(null);
+  useEffect(() => {
+    let alive = true;
+    setSrc(null); setBad(false);
+    queueSnapshot(done => {
+      if (!alive) { done(); return; }
+      release.current = done;
+      setSrc(`/api/cameras/${id}/snapshot.jpg`);
+    });
+    return () => { alive = false; if (release.current) { release.current(); release.current = null; } };
+  }, [id]);
+  const finish = () => { if (release.current) { const d = release.current; release.current = null; d(); } };
+  return <span className="cthumb"><Icon n="camera" />{src && !bad && <img src={src} alt="" loading="lazy"
+    onLoad={finish} onError={() => { setBad(true); finish(); }} />}</span>;
 }
 
 // A «⋯» (or any icon) button with a menu of actions: items [{icon, label, sub, onClick, disabled, danger, on}] or {sep:true} / {header}.

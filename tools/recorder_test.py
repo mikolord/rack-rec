@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from unittest.mock import patch
 import uuid
@@ -74,6 +75,26 @@ def unit_tests(root):
           and seg[0]['end'] == p.stat().st_mtime)
     check('days: сортировка, пустые и неверные дни скрыты', rec.days('cam') == [old, recent]
           and rec.days('../cam') == [] and rec.segments('cam', '../x') == [])
+    # the archive must not wait for the recorder: days() and segments() work without its lock
+    junk = Path(root) / 'cam' / (today - timedelta(days=1)).isoformat()
+    junk.mkdir(parents=True, exist_ok=True)
+    (junk / 'readme.txt').write_bytes(b'x')
+    check('days: папка без записей не считается днём', rec.days('cam') == [old, recent])
+    held = threading.Event()
+    got = []
+
+    def hold():
+        with rec.lock:
+            held.set()
+            time.sleep(1.5)
+    t = threading.Thread(target=hold, daemon=True)
+    t.start()
+    held.wait(2)
+    t0 = time.time()
+    got.append(rec.days('cam'))
+    got.append(rec.segments('cam', recent))
+    check('days и segments не ждут блокировку регистратора', time.time() - t0 < 1.0 and got[0] and got[1])
+    t.join(3)
     rec._free_pct = lambda: 100
     rec.cleanup()
     check('cleanup: срок хранения', not (Path(root) / 'cam' / old).exists() and p.exists())
