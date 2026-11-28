@@ -44,11 +44,18 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
   const [follow, setFollow] = useState(true);
   const [scrub, setScrub] = useState(null);
   const [pxw, setPxw] = useState(600);
-  const day = data.end - data.start;
   const MIN = 30;
+  const lastRecorded = data.timeline[data.timeline.length - 1];
+  const now = Date.now() / 1000;
+  const todayEnd = data.day === dayOf(now) ? now : data.end;
+  const recordedEnd = lastRecorded ? Math.max(data.start, Math.min(lastRecorded.end, todayEnd, data.end)) : data.start;
+  const day = Math.max(Math.min(MIN, data.end - data.start), (lastRecorded ? recordedEnd : todayEnd) - data.start);
+  const endLimit = data.start + day;
+  const seekLimit = Math.max(data.start, recordedEnd - .1);
   const setView = (a, b) => {
     const span = clampN(b - a, Math.min(MIN, day), day);
-    const s = clampN(a, data.start, data.end - span);
+    const margin = lastRecorded ? Math.min(span * .08, Math.max(0, data.end - endLimit)) : 0;
+    const s = clampN(a, data.start, Math.max(data.start, endLimit - span + margin));
     const v = [s, s + span]; viewR.current = v; setViewState(v);
   };
   useEffect(() => {
@@ -56,8 +63,8 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
     if (initialDay.current === key) return;
     const last = data.timeline[data.timeline.length - 1];
     if (!last) { initialDay.current = null; setView(data.start, data.end); setFollow(true); return; }
-    const span = Math.min(900, Math.max(MIN, last.end - last.start));
-    setView(last.end - span * .92, last.end + span * .08); setFollow(true); initialDay.current = key;
+    const span = Math.min(900, Math.max(MIN, recordedEnd - last.start));
+    setView(recordedEnd - span * .92, recordedEnd + span * .08); setFollow(true); initialDay.current = key;
   }, [cid, data.day, data.timeline]);
   useEffect(() => { if (focus) { const pad = Math.max(30, (focus.b - focus.a) * .8); setView(focus.a - pad, focus.b + pad); setFollow(false); } }, [focus && focus.n]);   // a new selection: zoom to it
   useEffect(() => {
@@ -72,12 +79,11 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
     return () => ro.disconnect();
   }, []);
   const [a, b] = view, w = b - a;
-  const lastRecorded = data.timeline[data.timeline.length - 1];
-  const initialTime = lastRecorded ? Math.max(lastRecorded.start, lastRecorded.end - 60) : null;
+  const initialTime = lastRecorded ? Math.max(data.start, Math.min(seekLimit, Math.max(lastRecorded.start, recordedEnd - 60))) : null;
   const cursor = cur != null ? cur : initialTime;
   const pos = t => ((t - a) / w) * 100;
   const rect = () => ref.current.getBoundingClientRect();
-  const timeAt = x => { const r = rect(); return a + clampN((x - r.left) / r.width, 0, 1) * w; };
+  const timeAt = x => { const r = rect(); return clampN(a + clampN((x - r.left) / r.width, 0, 1) * w, data.start, seekLimit); };
   const zoomTo = (span, center) => {
     const c = center != null ? center : (cursor != null && cursor >= a && cursor <= b ? cursor : (a + b) / 2);
     const ns = clampN(span, Math.min(MIN, day), day), k = (c - a) / w;
@@ -94,7 +100,7 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
     };
     el.addEventListener('wheel', fn, { passive: false });
     return () => el.removeEventListener('wheel', fn);
-  }, [data.day]);
+  }, [data.day, day, recordedEnd]);
 
   const startGesture = () => {
     const pts = [...ptrs.current.values()], [va, vb] = viewR.current, r = rect();
@@ -129,7 +135,7 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
     else {
       const dx = e.clientX - G.x0;
       if (Math.abs(dx) > 5) G.moved = true;
-      if (G.moved) { const d = -dx / r.width * (G.vb - G.va); setView(G.va + d, G.vb + d); setFollow(false); }
+      if (G.moved) { const d = -dx / r.width * (G.vb - G.va); setView(G.va + d, G.vb + d); const [va, vb] = viewR.current; setScrub(clampN((va + vb) / 2, data.start, seekLimit)); setFollow(false); }
     }
   };
   const up = e => {
@@ -141,7 +147,7 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
     if (multi.current) { multi.current = false; setScrub(null); return; }
     if (!G) return;
     if (G.mode === 'scrub') { const t = timeAt(e.clientX); setScrub(null); setFollow(true); onSeek(t); }
-    else if (G.mode === 'pan' && !G.moved) { setFollow(true); onSeek(timeAt(e.clientX)); }
+    else if (G.mode === 'pan') { const [va, vb] = viewR.current; const t = G.moved ? clampN((va + vb) / 2, data.start, seekLimit) : timeAt(e.clientX); setScrub(null); setFollow(true); onSeek(t); }
   };
   const cancel = e => { ptrs.current.delete(e.pointerId); if (!ptrs.current.size) { g.current = null; setScrub(null); } };
 
@@ -188,10 +194,10 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
         <span className="tl-clock">{shown != null ? hms(shown) : '—:—:—'}</span>
         <span className="tl-range">{hm5(a)} — {b >= data.start + 86400 ? '24:00' : hm5(b)}</span>
       </div>
-      <div className="tl-bar" ref={ref} role="slider" tabIndex={0} aria-label="Время записи" aria-valuemin={Math.floor(data.start)} aria-valuemax={Math.floor(data.end - 1)} aria-valuenow={Math.floor(shown != null ? shown : a)} aria-valuetext={shown != null ? hms(shown) : 'Время не выбрано'} onKeyDown={e => {
+      <div className="tl-bar" ref={ref} role="slider" tabIndex={0} aria-label="Время записи" aria-valuemin={Math.floor(data.start)} aria-valuemax={Math.floor(seekLimit)} aria-valuenow={Math.floor(shown != null ? shown : a)} aria-valuetext={shown != null ? hms(shown) : 'Время не выбрано'} onKeyDown={e => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
         e.preventDefault();
-        const t = e.key === 'Home' ? data.start : e.key === 'End' ? data.end - 1 : clampN((shown != null ? shown : a) + (e.key === 'ArrowRight' ? 1 : -1) * Math.max(1, w / 100), data.start, data.end - 1);
+        const t = e.key === 'Home' ? data.start : e.key === 'End' ? seekLimit : clampN((shown != null ? shown : a) + (e.key === 'ArrowRight' ? 1 : -1) * Math.max(1, w / 100), data.start, seekLimit);
         setFollow(true); onSeek(t);
       }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
         <div className="tl-grid">{ticks.map(t => <i key={t} style={{ left: pos(t) + '%' }} />)}</div>
@@ -204,7 +210,7 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
         {sel && <div className="tl-sel" style={seg(sel[0], sel[1], 0.2)}>
           <span className="tl-h l" onPointerDown={handle(0)} /><span className="tl-h r" onPointerDown={handle(1)} />
         </div>}
-        {headIn && <i className={'tl-head' + (scrub != null ? ' drag' : '')} style={{ left: pos(shown) + '%' }}><u className="tl-knob" /></i>}
+        {shown != null && <i className={'tl-head' + (scrub != null ? ' drag' : '') + (headIn ? '' : ' offscreen')} style={{ left: clampN(pos(shown), 3.5, 96.5) + '%' }}><u className="tl-knob" /></i>}
         {scrub != null && headIn && <span className="tl-bubble" style={{ left: clampN(pos(shown), 8, 92) + '%' }}>{hms(scrub)}</span>}
       </div>
       <div className="tl-ticks">{ticks.map(t => {
@@ -215,11 +221,11 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
         <div className="tl-mini" ref={miniRef} onPointerDown={miniDown} onPointerMove={miniMove}>
           {data.timeline.map((s, i) => <i key={i} className="tl-mrec" style={{ left: (s.start - data.start) / day * 100 + '%', width: Math.max(0.2, (s.end - s.start) / day * 100) + '%' }} />)}
           {cursor != null && <i className="tl-mhead" style={{ left: (cursor - data.start) / day * 100 + '%' }} />}
-          <i className={'tl-win' + (w >= day - 1 ? ' all' : '')} style={{ left: (a - data.start) / day * 100 + '%', width: w / day * 100 + '%' }} />
+          <i className={'tl-win' + (w >= day - 1 ? ' all' : '')} style={{ left: clampN((a - data.start) / day * 100, 0, 100) + '%', width: Math.min(100, w / day * 100) + '%' }} />
         </div>
         <div className="tl-zoom">
           <button type="button" onClick={() => zoomTo(w * 2)} disabled={w >= day - 1} aria-label="Мельче">−</button>
-          <button type="button" className="tl-span" onClick={() => { if (cur != null) { setFollow(true); setView(cur - w / 2, cur + w / 2); } }} title="К текущему моменту">{spanTxt(w)}</button>
+          <button type="button" className="tl-span" onClick={() => { if (cur != null) { setFollow(true); setView(cur - w / 2, cur + w / 2); } }} title="К текущему моменту">{w >= day - 1 ? 'день' : spanTxt(w)}</button>
           <button type="button" onClick={() => zoomTo(w / 2)} disabled={w <= MIN + 1} aria-label="Крупнее">+</button>
         </div>
       </div>
@@ -363,8 +369,12 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   };
   const play = t => {
     if (!data) return;
+    const last = data.timeline[data.timeline.length - 1];
+    const now = Date.now() / 1000;
+    const limit = last ? Math.min(last.end, data.day === dayOf(now) ? now : data.end, data.end) - .1 : data.start;
+    t = clampN(t, data.start, Math.max(data.start, limit));
     const [sg, off] = findSeg(data.segments, t);
-    if (!sg) { toast('Дальше записи нет'); return; }
+    if (!sg || sg.start > limit) { toast('Дальше записи нет'); return; }
     setErr('');
     pending.current = off;
     if (seg && seg.file === sg.file && video.current) { video.current.currentTime = off; startPlayback(video.current); }

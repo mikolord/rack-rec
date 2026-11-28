@@ -41,6 +41,7 @@ with sync_playwright() as playwright:
         jar = next(h.cookiejar for h in server.op.handlers if hasattr(h, 'cookiejar'))
         cookie = next(iter(jar))
         context.add_cookies([{'name': cookie.name, 'value': cookie.value, 'url': server.base}])
+        context.add_init_script('Date.now = () => ' + str(int(time.mktime(time.strptime(day + ' 20:00:00', '%Y-%m-%d %H:%M:%S')) * 1000)) + ';')
         context.add_init_script("""Object.defineProperty(navigator, 'standalone', { value: true });
             Object.defineProperty(HTMLMediaElement.prototype, 'readyState', { get() { return 4; } });
             Object.defineProperty(HTMLMediaElement.prototype, 'paused', { get() { return false; } });
@@ -93,6 +94,7 @@ with sync_playwright() as playwright:
         page.locator('.tl-mini').evaluate("""el => { el.setPointerCapture = () => {}; const r = el.getBoundingClientRect();
             el.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:30, pointerType:'touch',
                 clientX:r.left+r.width/2, clientY:r.top+r.height/2, button:0})); }""")
+        check('playhead stays visible after moving view', page.locator('.tl-head').is_visible())
         check('moving view updates event images', page.locator('.tl-event-frame').count() == 0 and page.locator('.tl-no-events').is_visible())
         check('daily event list is unchanged', page.locator('.ap-list .ap-ev').count() == 3)
         for _ in range(7):
@@ -102,6 +104,11 @@ with sync_playwright() as playwright:
             button.click()
         check('zoom out reaches the full day', page.locator('.tl-under .tl-span').inner_text() == 'день')
         check('wider view includes earlier event', page.locator('.tl-event-frame').count() == 3)
+        check('future is excluded from the overview', page.locator('.tl-range').inner_text().endswith('18:30'))
+        bar.focus()
+        page.keyboard.press('End')
+        check('keyboard cannot select future', float(bar.get_attribute('aria-valuenow')) < time.mktime(time.strptime(day + ' 18:30:00', '%Y-%m-%d %H:%M:%S')))
+        check('playhead remains visible at the end', page.locator('.tl-head').is_visible())
         rect = bar.bounding_box()
         y = rect['y'] + rect['height'] / 2
         page.mouse.move(rect['x'] + rect['width'] * .25, y)
@@ -137,6 +144,11 @@ with sync_playwright() as playwright:
         check('pinch zooms out', page.locator('.tl-under .tl-span').inner_text() != before)
         page.get_by_role('button', name='Крупнее').click()
         check('zoom buttons work', page.locator('.tl-under .tl-span').inner_text() != 'день')
+        pointer('pointerdown', 31, .1)
+        pointer('pointermove', 31, .4)
+        check('playhead remains visible while panning', page.locator('.tl-head').is_visible())
+        pointer('pointerup', 31, .4)
+        check('playhead remains visible after panning', page.locator('.tl-head').is_visible())
         check('PWA disables text selection', page.evaluate("getComputedStyle(document.body).userSelect") == 'none')
         check('PWA preserves input selection', page.evaluate("""() => { const input=document.createElement('input');
             document.body.appendChild(input); const style=getComputedStyle(input).userSelect; input.remove(); return style; }""") == 'text')
@@ -147,5 +159,27 @@ with sync_playwright() as playwright:
         page.get_by_role('menuitem', name=re.compile('Выделить отрезок')).click()
         check('range handles remain available', page.locator('.tl-sel').is_visible() and page.locator('.tl-h').count() == 2)
         check('no horizontal overflow', not page.evaluate('document.documentElement.scrollWidth > innerWidth'))
+        early_page = context.new_page()
+        early_now = int(time.mktime(time.strptime(day + ' 18:10:00', '%Y-%m-%d %H:%M:%S')))
+        early_page.add_init_script('Date.now = () => ' + str(early_now * 1000) + ';')
+        early_page.goto(server.base + '/#archive')
+        early_bar = early_page.get_by_role('slider', name='Время записи')
+        early_bar.wait_for()
+        check('recording timestamps beyond now cannot be selected', int(early_bar.get_attribute('aria-valuemax')) < early_now)
+        early_bar.focus()
+        early_page.keyboard.press('End')
+        check('end key cannot enter the future', int(early_bar.get_attribute('aria-valuenow')) < early_now)
+        early_page.close()
+        gap_page = context.new_page()
+        gap_now = int(time.mktime(time.strptime(day + ' 17:00:00', '%Y-%m-%d %H:%M:%S')))
+        gap_page.add_init_script('Date.now = () => ' + str(gap_now * 1000) + ';')
+        gap_page.goto(server.base + '/#archive')
+        gap_bar = gap_page.get_by_role('slider', name='Время записи')
+        gap_bar.wait_for()
+        gap_bar.focus()
+        gap_page.keyboard.press('End')
+        gap_page.wait_for_timeout(200)
+        check('gap before a future recording does not start it', gap_page.locator('.player-time').count() == 0)
+        gap_page.close()
         browser.close()
 print('ВСЁ OK')

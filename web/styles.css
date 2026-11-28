@@ -1308,3 +1308,9 @@ html.pwa input, html.pwa textarea, html.pwa [contenteditable="true"] { -webkit-u
 .tl-bar .tl-evs { inset: 17px 0; height: auto; z-index: 1; overflow: hidden; }
 .tl-bar .tl-evs .tl-ev, html[data-look="aurora"] .tl-bar .tl-evs .tl-ev { top: 0; bottom: 0; height: auto; min-width: 4px; border-radius: 3px; background: #ffc13e; box-shadow: inset 0 1px 0 #fff8, 0 0 0 1px #5e3a0080; }
 .tl-bar .tl-evs .tl-ev.alarm, .tl-bar .tl-evs .tl-ev.obj, html[data-look="aurora"] .tl-bar .tl-evs .tl-ev.alarm, html[data-look="aurora"] .tl-bar .tl-evs .tl-ev.obj { background: #ff8a26; }
+
+/* The playhead stays legible near the edge and responds to touch. */
+.tl-head { pointer-events: none; }
+.tl-head.offscreen { opacity: .72; }
+.tl-knob, html[data-look="aurora"] .tl-knob { background: linear-gradient(160deg, #fff, #e7e9ee); box-shadow: 0 2px 9px #0007, 0 0 0 4px #ffffff25; }
+.tl-head.drag .tl-knob, html[data-look="aurora"] .tl-head.drag .tl-knob { transform: scale(1.18); box-shadow: 0 4px 16px #0009, 0 0 0 7px #ffffff30; }
