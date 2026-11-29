@@ -82,7 +82,10 @@ with sync_playwright() as playwright:
         check('button starts search and shows new camera', len(searches) == 1 and page.get_by_text('New Camera').count() == 1)
         check('already connected camera remains hidden after scan', page.get_by_text('Already Added').count() == 0)
         check('manual add and IP entry remain available', page.get_by_role('button', name='Вручную').is_visible() and page.get_by_placeholder('IP-адрес камеры').count() == 1)
-        page.get_by_role('button', name='Демо зума').click()
+        check('temporary demo buttons are removed', page.locator('.cam-demos').count() == 0)
+        page.evaluate("""() => { const host=document.createElement('div'); document.body.appendChild(host);
+          window.__gestureDemoRoot=ReactDOM.createRoot(host);
+          window.__gestureDemoRoot.render(React.createElement(GestureDemo,{kind:'zoom',onClose:()=>window.__gestureDemoRoot.unmount()})); }""")
         page.locator('.cg-demo-stage').wait_for()
         page.wait_for_timeout(150)
         page.evaluate("""() => {
@@ -316,6 +319,13 @@ with sync_playwright() as playwright:
         check('no horizontal overflow', not page.evaluate('document.documentElement.scrollWidth > innerWidth'))
         if os.environ.get('RR_CAMERA_SCREENSHOT'):
             page.screenshot(path=os.environ['RR_CAMERA_SCREENSHOT'], full_page=True)
+        page.goto(server.base + '/#settings')
+        page.get_by_role('button', name='Пользователи', exact=True).click()
+        page.get_by_text('Новый пользователь', exact=True).wait_for()
+        check('users have their own settings section', page.get_by_text('Новый пользователь', exact=True).is_visible())
+        page.locator('.nav-back').click()
+        page.get_by_role('button', name='Конфиденциальность', exact=True).click()
+        check('privacy retains password settings without user management', page.get_by_text('Новый пользователь', exact=True).count() == 0 and page.get_by_text('Мой пароль', exact=False).count() > 0)
         check('no uncaught browser errors', not page_errors)
         browser.close()
 print('ВСЁ OK')

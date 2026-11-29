@@ -373,7 +373,7 @@ function AiSettings() {
 const SET_SECS = [
   ['net', 'Сеть', true, 'net', '#0a84ff', 1], ['disk', 'Диск и запись', true, 'disk', '#8e8e93', 1],
   ['notify', 'Уведомления', true, 'bell', '#ff3b30', 2], ['rules', 'Правила', true, 'joy', '#ff9f0a', 2], ['privacy', 'Конфиденциальность', false, 'lock', '#5856d6', 2],
-  ['share', 'Общий доступ', true, 'share', '#34c759', 2], ['journal', 'Журнал', true, 'list', '#30d158', 2],
+  ['users', 'Пользователи', true, 'person', '#0a84ff', 2], ['share', 'Общий доступ', true, 'share', '#34c759', 2], ['journal', 'Журнал', true, 'list', '#30d158', 2],
   ['update', 'Обновление', true, 'up', '#ff9500', 3], ['ai', 'AI-функции', true, 'spark', '#af52de', 3], ['about', 'О программе', false, 'info', '#636366', 3],
 ];
 
@@ -448,9 +448,10 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
       {sec === 'notify' && <><TelegramSettings s={s} /><ExtList list={EXT.settings} section="notify" s={s} /></>}
       {sec === 'rules' && <ExtList list={EXT.settings} section="rules" s={s} />}
       {sec === 'journal' && <ExtList list={EXT.settings} section="journal" s={s} />}
+      {sec === 'users' && admin && <UsersPanel s={s} />}
       {sec === 'privacy' && <>
         <MfaPanel />
-        {admin && <><UsersPanel s={s} /><DualAuthPanel s={s} /><SavedCreds /></>}
+        {admin && <><DualAuthPanel s={s} /><SavedCreds /></>}
         <section className="panel">
           <h3 className="sec">Мой пароль{s.user ? ' · ' + s.user.name : ''}</h3>
           <Field label="Текущий пароль"><input type="password" value={old} onChange={e => setOld(e.target.value)} autoComplete="current-password" /></Field>

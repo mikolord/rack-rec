@@ -106,7 +106,6 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
   const [ip, setIp] = useState('');
   const [picked, setPicked] = useState({});
   const [bulk, setBulk] = useState(null);
-  const [gestureDemo, setGestureDemo] = useState(null);
 
   const load = useCallback(async () => { try { const x = await api('GET', 'discover'); setD(x); return x; } catch (e) { return null; } }, []);
   const search = async () => { const r = await api('POST', 'discover/start', {}).catch(e => ({ ok: false, error: e.message })); if (!r.ok && r.error) toast(r.error, true); load(); };
@@ -160,7 +159,6 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
           {toAdd.length ? <div className="list">{toAdd.map(it => <FoundRow key={it.ip} it={it} action="Подключить" onClick={() => setConnect(it)} checked={picked[it.ip]} onCheck={toAdd.length > 1 ? v => setPicked(p => ({ ...p, [it.ip]: v })) : null} />)}</div>
             : <div className="cam-empty">{d && d.running ? 'Ищем устройства в сети…' : d && d.finished ? 'Новых камер пока не найдено' : 'Здесь появятся найденные камеры'}</div>}
         </div>
-        <div className="cam-demos"><span>Попробовать управление</span><button type="button" onClick={() => setGestureDemo('ptz')}>Демо PTZ</button><button type="button" onClick={() => setGestureDemo('zoom')}>Демо зума</button></div>
         <div className="row by-ip">
           <input className="plain" value={ip} onChange={e => setIp(e.target.value)} placeholder="IP-адрес камеры" inputMode="decimal" onKeyDown={e => { if (e.key === 'Enter') byIp(); }} />
           <button className="btn" style={{ flex: 'none' }} onClick={byIp}>По IP</button>
@@ -168,7 +166,6 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
       </section>
       </div>
 
-      {gestureDemo && <GestureDemo kind={gestureDemo} onClose={() => setGestureDemo(null)} />}
       {connect && <Connect item={connect} onClose={() => setConnect(null)} onAdded={() => { setConnect(null); setIp(''); reload(); load(); }} />}
       {bulk && <BulkConnect items={bulk} onClose={() => { setBulk(null); setPicked({}); reload(); load(); }} onDone={() => { reload(); load(); }} />}
       {activate && <Activate item={activate} onClose={() => setActivate(null)} onDone={() => { const it = activate; setActivate(null); load(); setConnect(it); }} />}
