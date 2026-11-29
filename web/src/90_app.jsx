@@ -91,6 +91,35 @@ function App() {
     addEventListener('hashchange', h); return () => removeEventListener('hashchange', h);
   }, []);
   useEffect(() => {
+    let start = null;
+    const down = e => {
+      if (e.touches.length !== 1 || e.touches[0].clientX > 24 || document.querySelector('.overlay')) return;
+      if (e.target.closest('input, textarea, select, video, .cg-layer, .ptz-stick, .timeline, [role="slider"]')) return;
+      const buttons = [...document.querySelectorAll('.nav-back, .vback, .nvr-back')].filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+      if (!buttons.length) return;
+      start = { x: e.touches[0].clientX, y: e.touches[0].clientY, button: buttons[buttons.length - 1], horizontal: false };
+    };
+    const move = e => {
+      if (!start || e.touches.length !== 1) { start = null; return; }
+      const dx = e.touches[0].clientX - start.x, dy = e.touches[0].clientY - start.y;
+      if (!start.horizontal && Math.abs(dy) > 15 && Math.abs(dy) > Math.abs(dx)) { start = null; return; }
+      if (dx > 12 && dx > Math.abs(dy) * 1.4) start.horizontal = true;
+      if (start.horizontal && e.cancelable) e.preventDefault();
+    };
+    const end = e => {
+      const d = start; start = null;
+      if (!d || !d.horizontal || !e.changedTouches.length) return;
+      const t = e.changedTouches[0];
+      if (t.clientX - d.x > 75 && Math.abs(t.clientY - d.y) < 85 && d.button.isConnected) d.button.click();
+    };
+    const cancel = () => { start = null; };
+    document.addEventListener('touchstart', down, { passive: true });
+    document.addEventListener('touchmove', move, { passive: false });
+    document.addEventListener('touchend', end, { passive: true });
+    document.addEventListener('touchcancel', cancel, { passive: true });
+    return () => { document.removeEventListener('touchstart', down); document.removeEventListener('touchmove', move); document.removeEventListener('touchend', end); document.removeEventListener('touchcancel', cancel); };
+  }, []);
+  useEffect(() => {
     load();
     const t = setInterval(() => { if (!document.hidden) load(); }, 10000);
     return () => clearInterval(t);

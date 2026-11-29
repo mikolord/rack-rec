@@ -121,13 +121,15 @@ function PermsEditor({ cams, value, onChange }) {
     return <div className="perm-row" key={cid}>
       <span className="perm-lbl">{label}{sub ? <small>{sub}</small> : null}</span>
       <span className="perm-chips">{RIGHT_ORDER.map(r =>
-        <button key={r} type="button" className={'chip' + (cur.includes(r) ? ' on' : '')} onClick={() => toggle(cid, r)}>{RIGHT_TXT[r]}</button>)}</span>
+        <button key={r} type="button" aria-pressed={cur.includes(r)} className={'chip' + (cur.includes(r) ? ' on' : '')} onClick={() => toggle(cid, r)}>{RIGHT_TXT[r]}</button>)}</span>
     </div>;
   };
   return <div className="perms">
     <div className="hint-line" style={{ paddingTop: 0 }}>«Смотреть» — живое видео и события. «Архив» — записи. «Управлять» — поворот, свет, снимки и закладки (включает остальные).</div>
-    {row('*', 'Все камеры', 'и те, что подключишь потом')}
-    {cams.map(c => row(c.id, c.name, c.online === false ? 'нет связи' : ''))}
+    <div className="perm-list" role="group" aria-label="Права по камерам">
+      {row('*', 'Все камеры', 'включая будущие')}
+      {cams.map(c => row(c.id, c.name, c.online === false ? 'нет связи' : ''))}
+    </div>
   </div>;
 }
 

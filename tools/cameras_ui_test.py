@@ -62,6 +62,12 @@ with sync_playwright() as playwright:
         page.route('**/api/discover', discover)
         page.route('**/api/discover/start', start)
         page.goto(server.base + '/#cameras')
+        page.get_by_role('button', name='Вручную').click()
+        page.locator('.sheet-drag').wait_for()
+        page.locator('.sheet-drag').evaluate("""el => { el.setPointerCapture=()=>{};
+          const f=(type,y)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:12,pointerType:'touch',clientY:y}));
+          f('pointerdown',30); f('pointermove',150); f('pointerup',150); }""")
+        check('sheet closes by dragging its handle', page.locator('.sheet').count() == 0)
         more = page.get_by_role('button', name='Действия: Test One')
         more.wait_for()
         check('connected camera in its own panel', page.get_by_role('region', name='Подключённые камеры').count() == 1)
@@ -320,14 +326,22 @@ with sync_playwright() as playwright:
         if os.environ.get('RR_CAMERA_SCREENSHOT'):
             page.screenshot(path=os.environ['RR_CAMERA_SCREENSHOT'], full_page=True)
         page.goto(server.base + '/#settings')
+        page.locator('.set-group-label').first.wait_for()
         check('settings groups are compact and placeholders hidden', page.locator('.set-group-label').count() == 3 and page.get_by_role('button', name='AI-функции').count() == 0 and page.get_by_role('button', name='Обновление', exact=True).count() == 0)
         check('settings rows fit touch targets', page.locator('.set-cell').first.evaluate('el => el.getBoundingClientRect().height >= 44 && el.getBoundingClientRect().height <= 48'))
         if os.environ.get('RR_SETTINGS_SCREENSHOT'):
             page.screenshot(path=os.environ['RR_SETTINGS_SCREENSHOT'])
         page.get_by_role('button', name='Пользователи', exact=True).click()
         page.get_by_text('Новый пользователь', exact=True).wait_for()
+        check('camera permissions have a compact scrollable list', page.locator('.perm-list').count() > 0 and page.locator('.perm-list .perm-row').count() >= 2)
+        check('permission buttons expose selected state', page.locator('.perm-list button[aria-pressed]').count() >= 3)
         check('users have their own settings section', page.get_by_text('Новый пользователь', exact=True).is_visible())
-        page.locator('.nav-back').click()
+        page.locator('.set-pane').evaluate("""el => {
+          const fire=(type,x,y)=>{ const t={identifier:1,target:el,clientX:x,clientY:y}, e=new Event(type,{bubbles:true,cancelable:true});
+            Object.defineProperty(e,'touches',{value:type==='touchend'?[]:[t]}); Object.defineProperty(e,'changedTouches',{value:[t]}); el.dispatchEvent(e); };
+          fire('touchstart',5,300); fire('touchmove',100,302); fire('touchend',120,302);
+        }""")
+        check('swipe from left returns to settings list', page.get_by_role('button', name='Безопасность', exact=True).is_visible())
         page.get_by_role('button', name='Безопасность', exact=True).click()
         check('privacy retains password settings without user management', page.get_by_text('Новый пользователь', exact=True).count() == 0 and page.get_by_text('Мой пароль', exact=False).count() > 0)
         page.locator('.nav-back').click()
