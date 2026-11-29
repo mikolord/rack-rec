@@ -160,6 +160,34 @@ with sync_playwright() as playwright:
         check('supported light presents clear modes', page.get_by_text('Авто — камера сама выбирает день или ночь.').is_visible() and page.get_by_role('button', name='Включить', exact=True).is_visible())
         check('unrelated relay and wiper hidden in light panel', page.get_by_text('Дворник').count() == 0 and page.get_by_text('Реле unknown').count() == 0)
         page.evaluate("""() => {const root=document.getElementById('nvr-page-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi;}""")
+        page.evaluate("""() => {
+          window.__originalApi=window.api;
+          const now=Date.now()/1000;
+          window.api=()=>Promise.resolve({events:[{id:'abcdef000001',t:now-30,end:now-10,kind:'motion',cam:'00000001',snap:true,data:{}},{id:'abcdef000002',t:now-86400,kind:'offline',cam:'00000001',snap:false,data:{}}]});
+          const root=document.createElement('div'); root.id='events-test'; root.style.cssText='position:fixed;inset:0;overflow:auto;background:#111;z-index:10';document.body.appendChild(root);
+          ReactDOM.render(React.createElement(EventsTab,{s:{cameras:[{id:'00000001',name:'Test camera',host:'192.0.2.1'}]},onArchive:(id,t)=>window.__eventArchive=id}),root);
+        }""")
+        event_root = page.locator('#events-test')
+        event_root.get_by_text('Test camera').wait_for()
+        check('events grouped by day and camera', event_root.locator('.ev-day').count() == 2 and event_root.locator('.ev-group-head').count() == 1)
+        check('event actions hidden until selected', event_root.locator('.ev-entry-actions').count() == 0)
+        event_root.locator('.ev-group-head').click()
+        check('camera expands event list', event_root.locator('.ev-entry-head').count() == 1)
+        event_root.locator('.ev-entry-head').click()
+        check('event actions appear on selection', event_root.get_by_role('button', name='В архив').is_visible() and event_root.get_by_text('Скачать').is_visible())
+        event_root.get_by_role('button', name='Снимок').click()
+        page.locator('.ev-preview .cg-layer').evaluate("""el => {
+          el.setPointerCapture=()=>{}; const r=el.getBoundingClientRect();
+          const f=(type,id,x)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,pointerType:'touch',clientX:r.left+x,clientY:r.top+r.height/2}));
+          f('pointerdown',21,100); f('pointerdown',22,200); f('pointermove',22,300); f('pointerup',22,300); f('pointerup',21,100);
+        }""")
+        check('event image supports pinch zoom', page.locator('.ev-big').evaluate("el => el.style.transform.includes('scale(2)')"))
+        page.get_by_role('button', name='Закрыть снимок').click()
+        event_root.get_by_role('button', name='В архив').click()
+        check('event opens the camera archive', page.evaluate("window.__eventArchive === '00000001'"))
+        event_root.get_by_role('button', name='Показать события списком').click()
+        check('compact event view hides thumbnails', event_root.locator('.ev-group-head img, .ev-entry-head img').count() == 0)
+        page.evaluate("""() => {const root=document.getElementById('events-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi;}""")
         crowd['enabled'] = True
         page.reload()
         page.get_by_role('button', name='Действия: Test One').wait_for()

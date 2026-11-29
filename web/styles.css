@@ -1418,3 +1418,31 @@ html[data-look="aurora"] .cam-connected-row:active { transform: none; }
 
 .cg-zoom-label { top: 40px; font-size: 12px; }
 .nvr-tools button { flex: 1 1 0; min-width: 0; touch-action: manipulation; }
+
+.ap .player-full { z-index: 10; }
+.ap .player video { transition: transform .18s ease; }
+
+/* Fold events by day and camera; load thumbnails only when visible. */
+.ev-filters { flex-wrap: wrap; }
+.ev-days, .ev-groups, .ev-group-list { display: grid; gap: 8px; }
+.ev-day { background: var(--card); border-radius: 18px; overflow: hidden; }
+.ev-day-head, .ev-group-head, .ev-entry-head { width: 100%; border: 0; color: var(--text); text-align: left; background: transparent; display: flex; align-items: center; gap: 12px; }
+.ev-day-head { padding: 15px; justify-content: space-between; font-size: 16px; }
+.ev-day-head span, .ev-group-chevron { color: var(--text2); font-size: 13px; }
+.ev-groups { padding: 0 9px 10px; }
+.ev-group { border-radius: 13px; background: var(--fill); overflow: hidden; }
+.ev-group-head { padding: 9px; min-height: 54px; }
+.ev-group-head img, .ev-group-placeholder { width: 66px; height: 42px; object-fit: cover; border-radius: 8px; flex: none; background: #222; }
+.ev-group-placeholder { display: grid; place-items: center; }
+.ev-group-title, .ev-entry-head > span:first-of-type { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.ev-group-title b, .ev-entry-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-group-title small, .ev-entry-head small { color: var(--text2); }
+.ev-group-list { padding: 0 8px 8px; }
+.ev-entry { background: var(--card); border-radius: 11px; overflow: hidden; }
+.ev-entry-head { padding: 9px; }
+.ev-entry-head img { width: 56px; height: 38px; object-fit: cover; border-radius: 7px; }
+.ev-entry-actions { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 9px 10px; }
+.ev-preview { position: fixed; }
+.ev-preview-stage { position: relative; width: min(94vw, 1000px); aspect-ratio: 16 / 9; overflow: hidden; margin: auto; background: #000; border-radius: 12px; }
+.ev-preview-stage img { display: block; width: 100%; height: 100%; object-fit: contain; transition: transform .18s ease; }
+.ev-preview-close { position: absolute; top: max(20px, env(safe-area-inset-top)); right: 16px; z-index: 12; border: 0; border-radius: 50%; width: 40px; height: 40px; background: #333b; color: white; font-size: 25px; }

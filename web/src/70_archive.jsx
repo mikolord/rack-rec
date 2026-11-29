@@ -54,7 +54,7 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
   const seekLimit = Math.max(data.start, recordedEnd - .1);
   const setView = (a, b) => {
     const span = clampN(b - a, Math.min(MIN, day), day);
-    const margin = lastRecorded ? Math.min(span * .08, Math.max(0, data.end - endLimit)) : 0;
+    const margin = lastRecorded ? Math.min(span * .14, 300, Math.max(0, data.end - endLimit)) : 0;
     const s = clampN(a, data.start, Math.max(data.start, endLimit - span + margin));
     const v = [s, s + span]; viewR.current = v; setViewState(v);
   };
@@ -64,7 +64,7 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
     const last = data.timeline[data.timeline.length - 1];
     if (!last) { initialDay.current = null; setView(data.start, data.end); setFollow(true); return; }
     const span = Math.min(900, Math.max(MIN, recordedEnd - last.start));
-    setView(recordedEnd - span * .92, recordedEnd + span * .08); setFollow(true); initialDay.current = key;
+    setView(recordedEnd - span * .86, recordedEnd + span * .14); setFollow(true); initialDay.current = key;
   }, [cid, data.day, data.timeline]);
   useEffect(() => { if (focus) { const pad = Math.max(30, (focus.b - focus.a) * .8); setView(focus.a - pad, focus.b + pad); setFollow(false); } }, [focus && focus.n]);   // a new selection: zoom to it
   useEffect(() => {
@@ -286,6 +286,7 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   const [seg, setSeg] = useState(null);
   const [cur, setCur] = useState(null);
   const [playing, setPlaying] = useState(false);
+  const [pictureZoom, setPictureZoom] = useState(1);
   const [rate, setRate] = useState(1);
   const [err, setErr] = useState('');
   const [locks, setLocks] = useState([]);
@@ -457,9 +458,10 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
       {cam.record === 'off' && <div className="note">Запись этой камеры выключена: архив пополняться не будет.{onEdit && <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => onEdit(cam.id)}>Включить</button>}</div>}
       <div className="ap-grid"><div className="ap-main">
       <div className="player" ref={box}>
-        <video ref={video} playsInline muted controls={false} onLoadedMetadata={onMeta} onTimeUpdate={onTime} onEnded={onEnded} onError={onErr}
+        <video ref={video} playsInline muted controls={false} style={{ transform: `scale(${pictureZoom})` }} onLoadedMetadata={onMeta} onTimeUpdate={onTime} onEnded={onEnded} onError={onErr}
           onPlaying={() => { clearWait(); setErr(''); }} onWaiting={watchPlayback}
           onPlay={() => setPlaying(true)} onPause={() => { clearWait(); setPlaying(false); }} onClick={toggle} />
+        {seg && <CameraGesture key={cid} cam={cam} ptz={null} onZoom={setPictureZoom} onTap={toggle} />}
         {!seg && !err && <div className="player-msg">{data && data.timeline.length ? 'Нажми ▶ или на шкалу' : days && !days.length ? (cam.record === 'off' ? 'У этой камеры запись выключена — архив пуст' : 'Записей пока нет') : data ? 'За этот день записей нет' : <Spinner />}</div>}
         {err && <div className="player-msg bad">{err}</div>}
         {cur != null && <span className="player-time">{hms(cur)}</span>}

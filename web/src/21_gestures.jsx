@@ -1,5 +1,5 @@
 // Pinch zoom on the picture; PTZ movement remains available from the toolbar.
-function CameraGesture({ cam, ptz, onZoom, demo }) {
+function CameraGesture({ cam, ptz, onZoom, demo, onTap }) {
   const root = useRef(null), points = useRef(new Map()), pinch = useRef(null);
   const optical = useRef(null), digital = useRef(1), inflight = useRef(false), pending = useRef(null);
   const [label, setLabel] = useState(''), [hint, setHint] = useState(true);
@@ -78,8 +78,8 @@ function CameraGesture({ cam, ptz, onZoom, demo }) {
     }
   };
   return <div ref={root} className="cg-layer" onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
-    onClick={e => { if (suppress.current) { suppress.current = false; e.stopPropagation(); e.preventDefault(); } }}>
-    {hint && <div className="cg-hint">Разведите два пальца для увеличения{ptz && ptz.ptz ? ' · Поворот — кнопка ниже' : ''}</div>}
+    onClick={e => { if (suppress.current) { suppress.current = false; e.stopPropagation(); e.preventDefault(); } else if (onTap) { e.stopPropagation(); onTap(); } }}>
+    {hint && <div className="cg-hint">Разведите два пальца для увеличения{ptz && ptz.ptz && ptz.pan_tilt !== false ? ' · Поворот — кнопка ниже' : ''}</div>}
     {label && <div className="cg-hint cg-zoom-label">{label}</div>}
   </div>;
 }

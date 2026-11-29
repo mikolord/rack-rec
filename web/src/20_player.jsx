@@ -89,7 +89,7 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
     { id: 'sound', icon: sound ? 'vol' : 'mute', label: 'Звук', on: toggleSound, show: live, act: sound },
     { id: 'shot', icon: 'camera', label: 'Снимок', on: take, show: live && canRight(cam, 'manage') },
     { id: 'arch', icon: 'film', label: live ? 'Архив' : 'Эфир', on: () => { setPanel(''); setMode(live ? 'archive' : 'live'); }, show: live ? canRight(cam, 'archive') : true },
-    { id: 'ptz', icon: 'joy', label: 'Поворот', on: () => setPanel(panel === 'ptz' ? '' : 'ptz'), show: !!(live && ptzInfo && ptzInfo.ptz && canRight(cam, 'manage')), act: panel === 'ptz' },
+    { id: 'ptz', icon: 'joy', label: 'Поворот', on: () => setPanel(panel === 'ptz' ? '' : 'ptz'), show: !!(live && ptzInfo && ptzInfo.ptz && ptzInfo.pan_tilt !== false && canRight(cam, 'manage')), act: panel === 'ptz' },
     { id: 'light', icon: 'bulb', label: 'Свет', on: () => setPanel(panel === 'light' ? '' : 'light'), show: live && canRight(cam, 'manage') && hasCameraLight(cam, lightInfo), act: panel === 'light' },
     { id: 'gal', icon: 'photos', label: 'Снимки', on: () => setGallery(true) },
     { id: 'full', icon: 'full', label: 'Экран', on: full, show: live },

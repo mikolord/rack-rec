@@ -155,6 +155,11 @@ class Events:
                     and (cam is None or ev.get('cam') == cam) and (kinds is None or ev['kind'] in kinds)]
             return copy.deepcopy(sorted(rows, key=lambda ev: (ev['t'], ev['id']), reverse=True)[:max(0, int(limit))])
 
+    def get(self, event_id):
+        with self.lock:
+            row = self._index.get(event_id)
+            return copy.deepcopy(row[0]) if row else None
+
     def snapshot_path(self, event_id):
         if not isinstance(event_id, str) or not _ID.fullmatch(event_id):
             return None

@@ -90,14 +90,19 @@ def ptz_info(ip, user, pw):
         if not profiles:
             return empty
         token = profiles[0]['token']
-        response = _call(client, 'GetPresets', _profile(token), endpoint)
         presets = []
-        for preset in response.iter():
-            if onvif.tag(preset) == 'Preset' and preset.get('token'):
-                name = next((e.text or '' for e in preset.iter() if onvif.tag(e) == 'Name'), '')
-                presets.append(dict(token=preset.get('token'),
-                                    name=name))
+        try:
+            response = _call(client, 'GetPresets', _profile(token), endpoint)
+            for preset in response.iter():
+                if onvif.tag(preset) == 'Preset' and preset.get('token'):
+                    name = next((e.text or '' for e in preset.iter() if onvif.tag(e) == 'Name'), '')
+                    presets.append(dict(token=preset.get('token'), name=name))
+        except onvif.OnvifError:
+            pass  # Presets are optional and some cameras reject this request.
         result = dict(ptz=True, token=token, presets=presets)
+        spaces = {onvif.tag(e) for e in nodes.iter() if onvif.tag(e).endswith('Space')}
+        if spaces:
+            result['pan_tilt'] = any('PanTilt' in name for name in spaces)
         for space in nodes.iter():
             if onvif.tag(space) != 'AbsoluteZoomPositionSpace':
                 continue

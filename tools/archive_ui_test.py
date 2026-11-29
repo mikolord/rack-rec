@@ -75,9 +75,9 @@ with sync_playwright() as playwright:
         check('latest recording is prepared before playback', any('18-00-00' in u and r == 'bytes=0-0' for u, r in requests))
         check('horizontal timeline is visible', bar.is_visible() and page.locator('.ar-edge').count() == 0)
         check('initial window is 15 minutes', page.locator('.tl-under .tl-span').inner_text() == '15 мин')
-        check('initial view leaves a little space after recording', page.locator('.tl-range').inner_text().endswith('18:31'))
+        check('initial view leaves a little space after recording', page.locator('.tl-range').inner_text().endswith('18:32'))
         head_ratio = bar.locator('.tl-head').evaluate("el => parseFloat(el.style.left)")
-        check('initial playhead is near the recorded end', 80 < head_ratio < 92)
+        check('initial playhead is near the recorded end', 75 < head_ratio < 90)
         check('initial time agrees with playhead', page.locator('.tl-clock').inner_text() == '18:29:00')
         check('motion time is shown above the track', '18:20:00' in page.locator('.tl-event-frame.motion').inner_text())
         check('alarm time is shown above the track', '18:25:00' in page.locator('.tl-event-frame.alarm').inner_text())
@@ -91,6 +91,13 @@ with sync_playwright() as playwright:
         page.locator('.tl-event-frame.motion').click()
         page.wait_for_timeout(300)
         check('event button seeks to its recording', any('18-00-00' in u and r != 'bytes=0-0' for u, r in requests))
+        page.locator('.ap .player .cg-layer').evaluate("""el => {
+          el.setPointerCapture=()=>{};
+          const r=el.getBoundingClientRect();
+          const f=(type,id,x)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerType:'touch',pointerId:id,clientX:r.left+x,clientY:r.top+r.height/2}));
+          f('pointerdown',31,100); f('pointerdown',32,200); f('pointermove',32,300); f('pointerup',32,300); f('pointerup',31,100);
+        }""")
+        check('archive video pinch magnifies the image', page.locator('.ap .player video').evaluate("el => el.style.transform.includes('scale(2)')"))
         page.locator('.tl-mini').evaluate("""el => { el.setPointerCapture = () => {}; const r = el.getBoundingClientRect();
             el.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:30, pointerType:'touch',
                 clientX:r.left+r.width/2, clientY:r.top+r.height/2, button:0})); }""")

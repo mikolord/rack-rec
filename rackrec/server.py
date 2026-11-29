@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, live, locks, mfa, notify, problems, ptz, quota, recorder, share, storage, store, users
 
-VERSION = '0.45.0'
+VERSION = '0.46.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -1230,7 +1230,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 if m.groups() and m.group(1) and len(m.group(1)) == 8:
                     return self.may(m.group(1), right)
                 if p.startswith('events/'):
-                    ev = next((e for e in APP.alarms.events.query(limit=100000) if e['id'] == m.group(1)), None)
+                    ev = APP.alarms.events.get(m.group(1))
                     return bool(ev) and self.may(ev.get('cam'), right)
                 return True
         return False

@@ -33,6 +33,9 @@ def main(root):
           and journal.query(limit=1)[0]['id'] == b['id'] and journal.query(limit=0) == [])
     check('query: время', [e['id'] for e in journal.query(t_from=now-15, t_to=now)] == [b['id']])
     check('query: камера и вид', journal.query(cam='cam1', kinds=['motion']) == [a] and journal.query(kinds='online') == [])
+    one = journal.get(a['id'])
+    one['text'] = 'changed'
+    check('прямой поиск события: копия и отсутствующий id', journal.get(a['id'])['text'] != 'changed' and journal.get('missing') is None)
     journal.end(a['id'], now)
     check('end: одно событие после перезапуска', len(Events(root).query()) == 2 and journal.query(cam='cam1')[0]['end'] == now)
     check('snapshot: байты и неверные id', Path(journal.snapshot_path(a['id'])).read_bytes() == b'jpeg'

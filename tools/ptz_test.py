@@ -15,7 +15,7 @@ from rackrec import onvif, ptz
 
 fails, requests = [], []
 password = uuid.uuid4().hex
-state = {'ptz': True, 'fault': False, 'zoom': False}
+state = {'ptz': True, 'fault': False, 'zoom': False, 'preset_fault': False}
 
 
 def check(name, ok):
@@ -88,6 +88,8 @@ class Camera(http.server.BaseHTTPRequestHandler):
             return self.out('<trt:GetProfilesResponse><trt:Profiles token="Profile_1"><tt:Name>Main</tt:Name>'
                             '<tt:VideoEncoderConfiguration><tt:Encoding>H264</tt:Encoding>'
                             '</tt:VideoEncoderConfiguration></trt:Profiles></trt:GetProfilesResponse>')
+        if operation == 'GetPresets' and state['preset_fault']:
+            return self.out('<s:Fault><s:Reason><s:Text>unsupported</s:Text></s:Reason></s:Fault>', 400)
         if operation == 'GetPresets':
             return self.out('<tptz:GetPresetsResponse><tptz:Preset token="one"><tt:Name>Дверь</tt:Name>'
                             '</tptz:Preset></tptz:GetPresetsResponse>')
@@ -105,6 +107,9 @@ def main():
     state['ptz'] = True
     info = ptz.ptz_info(ip, user, password)
     check('PTZ: профиль и пресеты', info == dict(ptz=True, token='Profile_1', presets=[dict(token='one', name='Дверь')]))
+    state['preset_fault'] = True
+    check('PTZ и зум доступны без списка пресетов', ptz.ptz_info(ip, user, password).get('ptz'))
+    state['preset_fault'] = False
     state['zoom'] = True
     zoom_info = ptz.ptz_info(ip, user, password)
     check('оптический диапазон камеры', zoom_info.get('zoom_range') == [0, 10])

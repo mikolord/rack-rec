@@ -313,7 +313,7 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
   const acts = [
     { id: 'arch', icon: 'film', label: 'Архив', on: () => { setPanel(''); openArch(); }, show: canRight(cam, 'archive') },
     { id: 'shot', icon: 'camera', label: 'Снимок', on: take, show: canRight(cam, 'manage') },
-    { id: 'ptz', icon: 'joy', label: 'Поворот', on: () => setPanel(panel === 'ptz' ? '' : 'ptz'), show: !!(ptz && ptz.ptz && canRight(cam, 'manage')), act: panel === 'ptz' },
+    { id: 'ptz', icon: 'joy', label: 'Поворот', on: () => setPanel(panel === 'ptz' ? '' : 'ptz'), show: !!(ptz && ptz.ptz && ptz.pan_tilt !== false && canRight(cam, 'manage')), act: panel === 'ptz' },
     { id: 'light', icon: 'bulb', label: 'Свет', on: () => setPanel(panel === 'light' ? '' : 'light'), show: canRight(cam, 'manage') && hasCameraLight(cam, lightInfo), act: panel === 'light' },
     { id: 'gal', icon: 'photos', label: 'Снимки', on: () => setGallery(true) },
   ].filter(a => a.show !== false);
