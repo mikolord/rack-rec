@@ -1482,3 +1482,22 @@ html[data-look="aurora"] .cam-connected-row:active { transform: none; }
 .ar-demo-picture { position: relative; width: 100%; aspect-ratio: 16/9; border-radius: 14px; overflow: hidden; background: #111; display: grid; place-items: center; }
 .ar-demo-picture .cthumb { width: 100%; height: 100%; }
 .ar-demo-picture b { position: absolute; top: 12px; left: 12px; padding: 5px 9px; border-radius: 7px; background: #111b; color: white; font-size: 12px; }
+
+/* Two independently scrollable camera areas fit the phone screen. */
+@media (max-width: 760px) {
+  .cam-panels { height: max(260px, calc(100dvh - var(--sat) - var(--sab) - 150px)); display: flex; flex-direction: column; gap: 9px; }
+  .cam-panels .cam-section, html[data-look="aurora"] .cam-panels .cam-section { flex: 1 1 0; min-height: 0; margin: 0; padding: 10px; border-radius: 17px; }
+  .cam-section-connected { display: flex; flex-direction: column; }
+  .cam-section-connected .cam-connected-list { flex: 1; min-height: 0; max-height: none; }
+  .cam-section-add { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  .cam-section-head { flex: none; margin: 0 1px 8px; }
+  .cam-section-head h3 { font-size: 15px; }
+  .cam-section-head p { font-size: 11px; margin-top: 2px; }
+  .cam-discovery-group { margin-top: 10px; }
+  .cam-search-status { margin-top: 8px; }
+}
+.cam-connected-row.compact, html[data-look="aurora"] .cam-connected-row.compact { padding: 2px 7px; border-radius: 10px; }
+.cam-connected-row.compact .cam-summary { min-height: 34px; gap: 6px; }
+.cam-connected-row.compact .cam-info b, html[data-look="aurora"] .cam-connected-row.compact .cam-info b { font-size: 12px; font-weight: 500; }
+.cam-connected-row.compact .cam-info .mono { font-size: 10px; }
+.cam-connected-row.compact .cam-more { width: 32px; height: 32px; }

@@ -84,11 +84,13 @@ with sync_playwright() as playwright:
         check('manual add and IP entry remain available', page.get_by_role('button', name='Вручную').is_visible() and page.get_by_placeholder('IP-адрес камеры').count() == 1)
         page.get_by_role('button', name='Демо зума').click()
         page.locator('.cg-demo-stage').wait_for()
+        page.wait_for_timeout(150)
         page.evaluate("""() => {
           const el=document.querySelector('.cg-layer');
           const fire=(type,id,x)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,pointerType:'touch',clientX:x,clientY:100}));
           fire('pointerdown',1,100); fire('pointerdown',2,200); fire('pointermove',2,300); fire('pointerup',2,300); fire('pointerup',1,100);
         }""")
+        page.wait_for_function("document.querySelector('.cg-demo-picture').style.transform.includes('scale(2)')")
         check('pinch zooms the demo', page.locator('.cg-demo-picture').evaluate("el => el.style.transform.includes('scale(2)')"))
         check('zoom buttons and long-press joystick are gone', page.locator('.cg-tools, .cg-pad').count() == 0)
         page.get_by_role('button', name='Закрыть демо').click()
@@ -210,10 +212,38 @@ with sync_playwright() as playwright:
         check('PTZ stick sends bounded movement without overlapping', count > 0 and page.evaluate("window.__ptzMax === 1 && window.__ptzCalls.every(c => c.op === 'move' && c.seconds <= .35 && c.x > 0)") )
         check('PTZ stick sends no new commands after release', page.evaluate('window.__ptzCalls.length') == count)
         page.evaluate("""() => {const root=document.getElementById('ptz-stick-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi;}""")
+        page.evaluate("""() => {
+          window.__originalApi=window.api; window.__originalLiveVideo=window.LiveVideo;
+          window.api=()=>Promise.resolve({ptz:false}); window.LiveVideo=({cam})=>React.createElement('div',{'data-live-camera':cam.id},'live');
+          const root=document.createElement('div'); root.id='selection-test'; document.body.appendChild(root);
+          const cams=[{id:'00000001',name:'First',enabled:true,demo:true},{id:'00000002',name:'Second',enabled:true,demo:true}];
+          function Harness(){ const [sel,setSel]=React.useState(cams[0].id); return React.createElement(NvrPage,{name:'Test',cams,favs:[],toggleFav:()=>{},sel,setSel,single:true,setSingle:()=>{},onClose:()=>{},onEdit:()=>{},onRecSettings:()=>{},onSwap:()=>{},admin:true,paused:false,live:true,sizes:[]}); }
+          ReactDOM.render(React.createElement(Harness),root);
+        }""")
+        page.locator('.nvr-full .nvr-row').nth(1).click()
+        page.wait_for_timeout(250)
+        check('choosing a camera changes the visible live page', page.locator('.nvr-pages').evaluate('(el) => Math.round(el.scrollLeft / el.clientWidth)') == 1 and page.locator('[data-live-camera="00000002"]').count() == 1)
+        page.evaluate("""() => {const root=document.getElementById('selection-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi; window.LiveVideo=window.__originalLiveVideo;}""")
+        page.evaluate("""() => {
+          window.__origHls=window.useHls; window.__origSetInterval=window.setInterval; window.__origClearInterval=window.clearInterval; window.__origNow=Date.now;
+          window.__fakeNow=100000; Date.now=()=>window.__fakeNow; window.__watch=null;
+          window.setInterval=(f,ms)=>ms===5000 ? (window.__watch=f,999999) : window.__origSetInterval(f,ms);
+          window.clearInterval=id=>{if(id!==999999) window.__origClearInterval(id)};
+          window.useHls=()=>{}; const root=document.createElement('div'); root.id='stall-test'; document.body.appendChild(root);
+          function Harness(){const video=React.useRef(null), [st,setSt]=React.useState({phase:'starting',error:''});window.__stallPhase=st.phase;return React.createElement(LiveVideo,{video,cam:{id:'00000001',enabled:true},st,setSt,tick:0,setTick:()=>{},quality:'sub',muted:true});}
+          ReactDOM.render(React.createElement(Harness),root);
+        }""")
+        page.wait_for_function('typeof window.__watch === "function"')
+        page.evaluate('window.__watch(); window.__fakeNow += 31000; window.__watch()')
+        page.wait_for_function("window.__stallPhase === 'error'")
+        check('stalled live video triggers recovery', page.evaluate("window.__stallPhase === 'error'"))
+        page.evaluate("""() => {const root=document.getElementById('stall-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.useHls=window.__origHls; window.setInterval=window.__origSetInterval; window.clearInterval=window.__origClearInterval; Date.now=window.__origNow;}""")
         crowd['enabled'] = True
         page.reload()
         page.get_by_role('button', name='Действия: Test One').wait_for()
         check('connected camera list scrolls inside its panel', page.locator('.cam-connected-list').evaluate('(el) => el.scrollHeight > el.clientHeight'))
+        check('both camera panels fit above the dock', page.evaluate("""() => { const a=document.querySelector('.cam-section-connected').getBoundingClientRect(), b=document.querySelector('.cam-section-add').getBoundingClientRect(), dock=document.querySelector('.dock').getBoundingClientRect(); return a.height > 100 && b.height > 100 && Math.abs(a.height-b.height) < 3 && b.bottom <= dock.top + 3; }"""))
+        check('add panel scrolls independently', page.locator('.cam-section-add').evaluate("el => ['auto','scroll'].includes(getComputedStyle(el).overflowY)"))
         page.get_by_role('button', name='Показать камеры списком').click()
         check('compact view hides previews', page.locator('.cam-connected-row .cam-thumb-btn').count() == 0)
         page.reload()

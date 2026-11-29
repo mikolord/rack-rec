@@ -32,16 +32,27 @@ function LiveVideo({ video, cam, st, setSt, tick, setTick, quality, muted }) {
     return () => clearTimeout(t);
   }, [st.phase]);
   useEffect(() => { const v = video.current; if (v) { v.muted = muted !== false; if (muted === false) v.play().catch(() => {}); } }, [muted]);
+  useEffect(() => {
+    if (st.phase === 'error') return;
+    let last = -1, changed = Date.now();
+    const t = setInterval(() => {
+      const v = video.current;
+      if (!v || document.hidden) { changed = Date.now(); last = -1; return; }
+      if (Number.isFinite(v.currentTime) && Math.abs(v.currentTime - last) > .05) { last = v.currentTime; changed = Date.now(); return; }
+      if (Date.now() - changed > (st.phase === 'playing' ? 20000 : 30000)) setSt({ phase: 'error', error: 'Поток остановился' });
+    }, 5000);
+    return () => clearInterval(t);
+  }, [cam.id, tick, st.phase]);
   return <>
     {st.phase !== 'playing' && <SnapImg cam={cam} />}
-    <video ref={video} playsInline muted={muted !== false} autoPlay onPlaying={() => setSt({ phase: 'playing', error: '' })} style={{ opacity: st.phase === 'playing' ? 1 : 0 }} />
+    <video ref={video} playsInline muted={muted !== false} autoPlay onError={e => { if (e.currentTarget.error) setSt({ phase: 'error', error: 'Поток прервался' }); }} onPlaying={() => setSt({ phase: 'playing', error: '' })} style={{ opacity: st.phase === 'playing' ? 1 : 0 }} />
   </>;
 }
 
-function SnapImg({ cam }) {
+function SnapImg({ cam, refresh = true }) {
   const [t, setT] = useState(Date.now());
   const [bad, setBad] = useState(false);
-  useEffect(() => { const i = setInterval(() => { if (!document.hidden) setT(Date.now()); }, 20000); return () => clearInterval(i); }, []);
+  useEffect(() => { if (!refresh) return; const i = setInterval(() => { if (!document.hidden) setT(Date.now()); }, 20000); return () => clearInterval(i); }, [refresh]);
   if (bad || !cam.enabled) return <div className="lv-msg"><Icon n="camera" /></div>;
   return <img className="lv-snap" src={`/api/cameras/${cam.id}/snapshot.jpg?t=${t}`} alt="" onError={() => setBad(true)} onLoad={() => setBad(false)} />;
 }
@@ -89,7 +100,7 @@ function NvrCell({ cam, box, sel, drag, live, quality, muted, tick, cellRef, onD
     <div ref={cellRef} className={'nvr-cell' + (sel ? ' picked' : '') + (off ? ' off' : '') + (drag ? ' drag' : '')}
       style={{ left: `calc(${pct(box.x)} + 1px)`, top: `calc(${pct(box.y)} + 1px)`, width: `calc(${pct(box.w)} - 2px)`, height: `calc(${pct(box.h)} - 2px)` }}
       onPointerDown={onDown} onPointerUp={onUp} onContextMenu={e => e.preventDefault()}>
-      <div className="nvr-gesture-media" style={{ transform: `scale(${gestureZoom})` }}>{live ? <LiveVideo key={tick} video={video} cam={cam} st={st} setSt={setSt} tick={t2} setTick={setT2} quality={quality} muted={muted} /> : <SnapImg cam={cam} />}</div>
+      <div className="nvr-gesture-media" style={{ transform: `scale(${gestureZoom})` }}>{live ? <LiveVideo key={tick} video={video} cam={cam} st={st} setSt={setSt} tick={t2} setTick={setT2} quality={quality} muted={muted} /> : <SnapImg cam={cam} refresh={!single} />}</div>
       {single && live && <CameraGesture key={cam.id} cam={cam} ptz={gesturePtz} onZoom={setGestureZoom} />}
       <span className="nvr-label">{cam.rec && cam.rec.state === 'recording' && <i className="nvr-rec" />}{cam.name}</span>
       {cam.motionState && cam.motionState.moving && <span className="nvr-motion">движение</span>}
@@ -121,7 +132,7 @@ function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, t
     if (smooth) el.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' }); else el.scrollLeft = i * el.clientWidth;
     curRef.current = i; setCur(i); if (onPage) onPage(i);
   };
-  React.useLayoutEffect(() => { go(want, false); }, [single, cams.length, sizesKey]);
+  React.useLayoutEffect(() => { if (want !== curRef.current || box.current && Math.abs(box.current.scrollLeft - want * box.current.clientWidth) > 2) go(want, false); }, [single, cams.length, sizesKey, want]);
   useEffect(() => {
     const el = box.current; if (!el || !window.ResizeObserver) return;
     const ro = new ResizeObserver(() => { el.scrollLeft = curRef.current * el.clientWidth; });
