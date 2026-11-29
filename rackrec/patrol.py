@@ -42,9 +42,35 @@ def route_fields(d, cam_ids=None):
         dwell = int(d.get('dwell') or 30)
     except (TypeError, ValueError):
         dwell = 30
-    return {'cam': cid, 'presets': presets, 'mode': mode,
-            'dwell': max(MIN_DWELL, min(MAX_DWELL, dwell)),
-            'enabled': bool(d.get('enabled', True))}, None
+    result = {'cam': cid, 'presets': presets, 'mode': mode,
+              'dwell': max(MIN_DWELL, min(MAX_DWELL, dwell)),
+              'enabled': bool(d.get('enabled', True))}
+    name = str(d.get('name') or '').strip()[:80]
+    if name:
+        result['name'] = name
+    holds = d.get('holds')
+    if holds is not None:
+        if not isinstance(holds, list) or len(holds) != len(presets):
+            return None, 'Укажите время для каждой позиции'
+        try:
+            result['holds'] = [max(MIN_DWELL, min(MAX_DWELL, int(x))) for x in holds]
+        except (TypeError, ValueError, OverflowError):
+            return None, 'Неверное время позиции'
+    schedule = d.get('schedule')
+    if schedule:
+        if not isinstance(schedule, dict):
+            return None, 'Неверное расписание маршрута'
+        try:
+            start, end = int(schedule['from']), int(schedule['to'])
+            days = schedule.get('days', list(range(7)))
+            if not isinstance(days, list) or not days or any(type(day) is not int or not 0 <= day <= 6 for day in days):
+                raise ValueError()
+            if not 0 <= start < 1440 or not 0 <= end < 1440 or start == end:
+                raise ValueError()
+        except (TypeError, KeyError, ValueError, OverflowError):
+            return None, 'Укажите дни и разное время начала и окончания'
+        result['schedule'] = {'from': start, 'to': end, 'days': sorted(set(days))}
+    return result, None
 
 
 def plan_fields(d, cam_ids=None):
@@ -67,6 +93,24 @@ def plan_fields(d, cam_ids=None):
     if not (0 <= start <= 24 and 0 <= end <= 24) or start == end:
         return None, 'Время: от 0 до 24, начало и конец не должны совпадать'
     return {'cam': cid, 'preset': preset, 'from': start, 'to': end}, None
+
+
+def route_due(route, timestamp=None):
+    """Daily or weekday window; overnight belongs to the day it started."""
+    import datetime
+    schedule = route.get('schedule')
+    if not schedule:
+        return True
+    now = datetime.datetime.fromtimestamp(time.time() if timestamp is None else timestamp)
+    minute = now.hour * 60 + now.minute
+    try:
+        start, end = int(schedule['from']), int(schedule['to'])
+        days = schedule['days']
+        if start < end:
+            return now.weekday() in days and start <= minute < end
+        return (now.weekday() in days and minute >= start) or ((now.weekday() - 1) % 7 in days and minute < end)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 class Patrol:
@@ -155,6 +199,7 @@ class Patrol:
 
     def _tick(self):
         now = time.time()
+        used = set()
         for route in self.routes():
             rid = route.get('id')
             with self.lock:
@@ -164,7 +209,13 @@ class Patrol:
             if not route.get('enabled', True):
                 self.stop(rid)
                 continue
-            if now - st['at'] < float(route.get('dwell') or 30):
+            if not route_due(route, now):
+                continue
+            cid = route.get('cam')
+            if cid in used:
+                continue
+            used.add(cid)
+            if now - st['at'] < float(st.get('wait') or route.get('dwell') or 30):
                 continue
             if now - st['fail'] < 60:            # a camera that does not answer: wait a minute
                 continue
@@ -174,7 +225,7 @@ class Patrol:
                 st['fail'] = now
                 self._say('Поворот: не удалось перейти на позицию (' + str(route.get('cam') or '') + ')')
             finally:
-                st['at'] = now
+                st['at'] = time.time()
 
     def _info(self, cid, cam):
         """the PTZ data of the camera: the cache first, then the camera itself"""
@@ -206,8 +257,16 @@ class Patrol:
         index = int(st.get('next') or 0) % len(presets)
         ptz.goto_preset(self.app.host(cam), cam.get('user') or '', cam.get('password') or '',
                         token, presets[index])
-        if mode == 'back':
-            st['next'] = index + 1 if index + 1 < len(presets) else max(0, len(presets) - 2)
+        holds = route.get('holds') or []
+        st['wait'] = holds[index] if index < len(holds) else route.get('dwell', 30)
+        if mode == 'back' and len(presets) > 1:
+            direction = st.get('direction', 1)
+            if index == len(presets) - 1:
+                direction = -1
+            elif index == 0:
+                direction = 1
+            st['direction'] = direction
+            st['next'] = index + direction
         else:
             st['next'] = (index + 1) % len(presets)
 

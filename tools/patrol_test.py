@@ -31,6 +31,13 @@ check('чужая камера — ошибка', patrol_mod.route_fields({'cam'
 check('без позиций — ошибка', patrol_mod.route_fields({'cam': 'cam1', 'presets': []}, ['cam1'])[1] is not None)
 check('чужой режим — ошибка', patrol_mod.route_fields({'cam': 'cam1', 'presets': ['p1'], 'mode': 'нет'}, ['cam1'])[1] is not None)
 check('пауза в пределах', patrol_mod.route_fields({'cam': 'cam1', 'presets': ['p1'], 'dwell': 1}, ['cam1'])[0]['dwell'] == 5)
+scheduled, error = patrol_mod.route_fields({'cam': 'cam1', 'name': 'Ночной', 'presets': ['p1', 'p2', 'p3'], 'holds': [5, 15, 20], 'mode': 'back', 'schedule': {'from': 1320, 'to': 360, 'days': [0]}}, ['cam1'])
+check('расписание и время каждой позиции', error is None and scheduled['holds'] == [5, 15, 20] and scheduled['schedule']['from'] == 1320)
+check('неполное время позиций запрещено', patrol_mod.route_fields({'cam': 'cam1', 'presets': ['p1', 'p2'], 'holds': [10]}, ['cam1'])[1] is not None)
+check('пустые дни запрещены', patrol_mod.route_fields({'cam': 'cam1', 'presets': ['p1'], 'schedule': {'from': 0, 'to': 60, 'days': []}}, ['cam1'])[1] is not None)
+import datetime
+monday = datetime.datetime(2026, 11, 30, 23, 0)
+check('ночной маршрут работает в выбранный день и после полуночи', patrol_mod.route_due(scheduled, monday.timestamp()) and patrol_mod.route_due(scheduled, (monday + datetime.timedelta(hours=3)).timestamp()) and not patrol_mod.route_due(scheduled, (monday + datetime.timedelta(days=1)).timestamp()))
 
 row, err = patrol_mod.plan_fields({'cam': 'cam1', 'preset': 'p1', 'from': 8, 'to': 20}, ['cam1'])
 check('расписание разбирается', err is None and row['from'] == 8 and row['to'] == 20, (err, row))
@@ -42,7 +49,7 @@ check('начало и конец совпадают — ошибка', patrol_m
 class FakeCfg:
     def __init__(self):
         self.lock = threading.RLock()
-        self.data = {'settings': {}, 'cameras': [{'id': 'cam1', 'name': 'Двор', 'url': 'demo://test'}]}
+        self.data = {'settings': {}, 'cameras': [{'id': 'cam1', 'name': 'Двор', 'url': 'demo://test'}, {'id': 'cam2', 'name': 'Въезд', 'url': 'demo://test'}]}
 
     def camera(self, cid):
         return next((c for c in self.data['cameras'] if c['id'] == cid), None)
@@ -72,11 +79,18 @@ try:
     patrol = patrol_mod.Patrol(app, log=lambda *a: None)
     app.cfg.data['settings']['ptzPatrol'] = [
         {'id': 'r1', 'cam': 'cam1', 'presets': ['p1', 'p2'], 'mode': 'cycle', 'dwell': 5, 'enabled': True},
-        {'id': 'r2', 'cam': 'cam1', 'presets': ['p1'], 'mode': 'auto', 'dwell': 5, 'enabled': True},
+        {'id': 'r2', 'cam': 'cam2', 'presets': ['p1'], 'mode': 'auto', 'dwell': 5, 'enabled': True},
     ]
     patrol.start('r1')
     patrol.start('r2')
     check('маршруты пошли', sorted(patrol.running()) == ['r1', 'r2'], patrol.running())
+    sample = {'cam': 'cam1', 'presets': ['p1', 'p2', 'p3'], 'holds': [5, 15, 20], 'mode': 'back', 'dwell': 30}
+    sample_state = {'next': 0}
+    before = len(calls)
+    for _ in range(5):
+        patrol._step(sample, sample_state)
+    check('туда-обратно и паузы по позициям', calls[before:before + 5] == [('goto', 'p1'), ('goto', 'p2'), ('goto', 'p3'), ('goto', 'p2'), ('goto', 'p1')] and sample_state['wait'] == 5)
+    calls.clear()
 
     deadline = time.time() + 12
     while time.time() < deadline and len(calls) < 3:
@@ -136,9 +150,9 @@ with TestServer(config=cfg) as s:
     check('маршрут изменён', r.get('ok') and r['route']['dwell'] == 20, (code, r))
 
     code, r = s.call('POST', '/api/patrol/' + rid + '/stop')
-    check('маршрут остановлен', r.get('ok') and not r['route'].get('running'), (code, r))
+    check('маршрут остановлен и выключение сохранено', r.get('ok') and not r['route'].get('running') and r['route'].get('enabled') is False, (code, r))
     code, r = s.call('POST', '/api/patrol/' + rid + '/start')
-    check('маршрут запущен', r.get('ok') and r['route'].get('running'), (code, r))
+    check('маршрут запущен и включение сохранено', r.get('ok') and r['route'].get('running') and r['route'].get('enabled') is True, (code, r))
 
     code, r = s.call('GET', '/api/patrol/plan')
     check('расписание отдаётся', code == 200 and isinstance(r.get('plan'), list), (code, r))

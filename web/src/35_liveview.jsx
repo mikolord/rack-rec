@@ -25,6 +25,7 @@ function useHidden() {
 }
 
 function LiveVideo({ video, cam, st, setSt, tick, setTick, quality, muted }) {
+  React.useLayoutEffect(() => { setSt({ phase: 'starting', error: '' }); }, [cam.id, tick]);
   useHls(video, cam.id, quality || 'sub', tick, setSt);
   useEffect(() => {
     if (st.phase !== 'error') return;
@@ -44,7 +45,7 @@ function LiveVideo({ video, cam, st, setSt, tick, setTick, quality, muted }) {
     return () => clearInterval(t);
   }, [cam.id, tick, st.phase]);
   return <>
-    {st.phase !== 'playing' && <SnapImg cam={cam} />}
+    {st.phase !== 'playing' && <><SnapImg cam={cam} /><div className="nvr-loading" role="status" aria-label="Загрузка видео"><Spinner /></div></>}
     <video ref={video} playsInline muted={muted !== false} autoPlay onError={e => { if (e.currentTarget.error) setSt({ phase: 'error', error: 'Поток прервался' }); }} onPlaying={() => setSt({ phase: 'playing', error: '' })} style={{ opacity: st.phase === 'playing' ? 1 : 0 }} />
   </>;
 }
@@ -377,7 +378,7 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
       </div>
       {panel === 'ptz' && ptz && <div className="vpanel nvr-panel">
         <div className="vpanel-head"><b>Поворот · {cam.name}</b><button className="vclose" onClick={() => setPanel('')} aria-label="Закрыть"><Icon n="close" /></button></div>
-        <Ptz cam={cam} info={ptz} setInfo={setPtz} />
+        <Ptz cam={cam} info={ptz} setInfo={setPtz} admin={admin} />
       </div>}
       {panel === 'light' && cam && <LightPanel cam={cam} onClose={() => setPanel('')} />}
       {gallery && cam && <SnapGallery cam={cam} admin={admin} onClose={() => setGallery(false)} />}

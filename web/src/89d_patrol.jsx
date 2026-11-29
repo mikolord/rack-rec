@@ -9,7 +9,7 @@ extCss('patrol', `
 .pz-row > * { flex: 1 1 140px; min-width: 0; }
 `);
 
-function PatrolPanel({ s }) {
+function PatrolPanel({ s, camId }) {
   const [data, setData] = useState(null);
   const [plan, setPlan] = useState([]);
   const [draft, setDraft] = useState(null);
@@ -40,10 +40,13 @@ function PatrolPanel({ s }) {
     } catch (e) { setPresets([]); }
   };
 
-  const start = () => { setErr(''); setDraft({ cam: '', presets: [], mode: 'cycle', dwell: 30, enabled: true }); };
-  const edit = r => { setErr(''); setDraft({ ...r, presets: (r.presets || []).slice() }); loadPresets(r.cam); };
+  const start = () => { setErr(''); setDraft({ cam: camId || '', name: '', presets: [], holds: [], mode: 'cycle', dwell: 30, enabled: false, schedule: null }); if (camId) loadPresets(camId); };
+  const edit = r => { setErr(''); setDraft({ ...r, presets: (r.presets || []).slice(), holds: r.holds || (r.presets || []).map(() => r.dwell || 30) }); loadPresets(r.cam); };
   const patch = p => setDraft(d => ({ ...d, ...p }));
-  const togglePreset = tok => setDraft(d => ({ ...d, presets: d.presets.includes(tok) ? d.presets.filter(x => x !== tok) : [...d.presets, tok] }));
+  const togglePreset = tok => setDraft(d => { const index = d.presets.indexOf(tok), holds = d.holds || d.presets.map(() => d.dwell || 30); return { ...d, presets: index >= 0 ? d.presets.filter((_, i) => i !== index) : [...d.presets, tok], holds: index >= 0 ? holds.filter((_, i) => i !== index) : [...holds, d.dwell || 30] }; });
+  const clock = n => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
+  const minutes = v => { const a = v.split(':').map(Number); return a[0] * 60 + a[1]; };
+  const daysOfWeek = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 
   const save = async () => {
     setBusy('save'); setErr('');
@@ -67,7 +70,8 @@ function PatrolPanel({ s }) {
   };
   const toggleRun = async r => {
     setBusy('run' + r.id);
-    await api('POST', 'patrol/' + r.id + (r.running ? '/stop' : '/start')).catch(e => setErr(e.message));
+    const result = await api('POST', 'patrol/' + r.id + (r.running ? '/stop' : '/start')).catch(e => ({ ok: false, error: e.message }));
+    if (!result.ok) setErr(result.error || 'Не удалось изменить маршрут');
     load();
     setBusy('');
   };
@@ -95,32 +99,42 @@ function PatrolPanel({ s }) {
     <section className="panel">
       <h3 className="sec">{draft.id ? 'Изменить маршрут' : 'Новый маршрут обхода'}</h3>
       {err && <div className="note bad">{err}</div>}
-      <Field label="Камера" hint="Поворотные камеры отмечены значком">
+      <Field label="Название маршрута"><input value={draft.name || ''} maxLength={80} placeholder="Например, ночной обход" onChange={e => patch({ name: e.target.value })} /></Field>
+      {!camId && <Field label="Камера">
         <select value={draft.cam} onChange={e => { patch({ cam: e.target.value }); loadPresets(e.target.value); }}>
           <option value="">Выберите камеру</option>
           {cams.map(c => <option key={c.id} value={c.id}>{c.name || c.id}{c.ptz ? '' : ' — не поворотная'}</option>)}
         </select>
-      </Field>
-      <Field label="Позиции" hint="По очереди: сначала выбранная, потом следующая">
+      </Field>}
+      <Field group label="Позиции" hint="По очереди: сначала выбранная, потом следующая">
         <div className="pz-presets">
-          {presets.length === 0 && <span className="hint-line">Позиций нет: они записаны в самой камере</span>}
+          {presets.length === 0 && <span className="hint-line">Позиций пока нет. Сначала поверните камеру и нажмите «Запомнить» в пульте PTZ.</span>}
           {presets.map(p => (
             <button key={p.token} type="button" className={'chip' + (draft.presets.includes(p.token) ? ' on' : '')}
               onClick={() => togglePreset(p.token)}>{p.name || p.token}</button>
           ))}
         </div>
       </Field>
+      {draft.presets.map((token, i) => <div className="pz-step" key={token}>
+        <span>{i + 1}. {(presets.find(p => p.token === token) || {}).name || token}</span>
+        <label>Стоять, с <input type="number" min="5" max="3600" value={(draft.holds || [])[i] || draft.dwell || 30} onChange={e => { const holds = (draft.holds || draft.presets.map(() => draft.dwell || 30)).slice(); holds[i] = +e.target.value; patch({ holds }); }} /></label>
+      </div>)}
+      <label className="check"><input type="checkbox" checked={!!draft.schedule} onChange={e => patch({ schedule: e.target.checked ? { from: 480, to: 1200, days: [0,1,2,3,4,5,6] } : null })} /> Только по расписанию</label>
+      {draft.schedule && <>
+        <div className="pz-row"><Field label="С"><input type="time" value={clock(draft.schedule.from)} onChange={e => { if (e.target.value) patch({ schedule: { ...draft.schedule, from: minutes(e.target.value) } }); }} /></Field>
+        <Field label="До"><input type="time" value={clock(draft.schedule.to)} onChange={e => { if (e.target.value) patch({ schedule: { ...draft.schedule, to: minutes(e.target.value) } }); }} /></Field></div>
+        <div className="pz-presets">{daysOfWeek.map((day, i) => <button type="button" key={day} className={'chip' + (draft.schedule.days.includes(i) ? ' on' : '')} onClick={() => patch({ schedule: { ...draft.schedule, days: draft.schedule.days.includes(i) ? draft.schedule.days.filter(x => x !== i) : [...draft.schedule.days, i] } })}>{day}</button>)}</div>
+        <div className="hint-line">Интервал может переходить через полночь. Вне него камера не выполняет этот маршрут.</div>
+      </>}
       <div className="pz-row">
         <Field label="Режим">
           <select value={draft.mode} onChange={e => patch({ mode: e.target.value })}>
             {modes.map(m => <option key={m.id} value={m.id}>{m.text}</option>)}
           </select>
         </Field>
-        <Field label="Стоять на позиции, с" hint="Пауза между переходами">
-          <input type="number" min={5} max={3600} value={draft.dwell || 30} inputMode="numeric"
-            onChange={e => patch({ dwell: +e.target.value || 30 })} />
-        </Field>
+
       </div>
+      <label className="check"><input type="checkbox" checked={!!draft.enabled} onChange={e => patch({ enabled: e.target.checked })} /> Включить маршрут после сохранения</label>
       <div className="actions">
         <button type="button" className="btn sm" onClick={() => setDraft(null)}>Отмена</button>
         <button type="button" className="btn sm primary" disabled={!!busy} onClick={save}>{busy === 'save' ? 'Сохраняю…' : 'Сохранить'}</button>
@@ -170,22 +184,23 @@ function PatrolPanel({ s }) {
     </section>
   );
 
-  const routes = (data && data.routes) || [];
+  const routes = ((data && data.routes) || []).filter(r => !camId || r.cam === camId);
   return (
     <section className="panel">
       <h3 className="sec">Обход позиций</h3>
       {err && <div className="note bad">{err}</div>}
-      <div className="hint-line">Камера сама переходит с позиции на позицию: по кругу, туда-обратно или медленно вращается. Маршрут работает, пока он включён.</div>
+      <div className="hint-line">Камера сама переходит с позиции на позицию: по кругу, туда-обратно или медленно вращается. Новый маршрут по умолчанию выключен. Если расписания совпадают, выполняется первый включённый маршрут.</div>
       {!data && <div className="hint-line">Загружаю…</div>}
       {data && routes.length === 0 && <div className="hint-line">Маршрутов пока нет.</div>}
       {routes.map(r => (
         <div className="pz-item" key={r.id}>
           <div className="pz-head">
-            <b>{camName(r.cam)}</b>
-            <span className={'jr-cat ' + (r.running ? '' : 'warn')}>{r.running ? 'идёт' : 'остановлен'}</span>
+            <b>{r.name || camName(r.cam)}</b>
+            <span className={'jr-cat ' + (r.running ? '' : 'warn')}>{!r.running ? 'остановлен' : r.scheduledNow === false ? 'ожидает расписания' : 'идёт'}</span>
           </div>
           <div className="kv"><span>Режим</span><b>{r.modeText}</b></div>
-          <div className="kv"><span>Пауза</span><b>{r.dwell} с</b></div>
+          <div className="kv"><span>Время на позициях</span><b>{(r.holds || (r.presets || []).map(() => r.dwell)).join(' / ')} с</b></div>
+          {r.schedule && <div className="kv"><span>Расписание</span><b>{clock(r.schedule.from)}–{clock(r.schedule.to)} · {r.schedule.days.map(d => daysOfWeek[d]).join(' ')}</b></div>}
           <div className="kv"><span>Позиции</span><b>{(r.presets || []).map(presetName).join(', ')}</b></div>
           <div className="actions">
             <button type="button" className="btn sm" disabled={!!busy} onClick={() => toggleRun(r)}>
@@ -199,21 +214,6 @@ function PatrolPanel({ s }) {
         <button type="button" className="btn sm primary" onClick={start}>+ Новый маршрут</button>
       </div>
 
-      <h3 className="sec" style={{ marginTop: 16 }}>Позиции по расписанию</h3>
-      <div className="hint-line">В указанное время камера сама повернётся на нужную позицию (например, ночью — на ворота, днём — на въезд).</div>
-      {plan.length === 0 && <div className="hint-line">Расписания пока нет.</div>}
-      {plan.map((row, i) => (
-        <div className="kv" key={i}>
-          <span>{camName(row.cam)}</span>
-          <b style={{ fontWeight: 500 }}>{row.preset} · с {row.from} до {row.to} ч</b>
-        </div>
-      ))}
-      <div className="actions">
-        <button type="button" className="btn sm" onClick={() => setPlanDraft(plan.map(r => ({ ...r })))}>
-          {plan.length ? 'Изменить расписание' : '+ Задать расписание'}</button>
-      </div>
     </section>
   );
 }
-PatrolPanel.section = 'ptz';
-EXT.settings.push(PatrolPanel);

@@ -567,32 +567,14 @@ function CamPicker({ cams, value, onChange }) {
 function ArchiveTab({ s, onEdit, seek, admin }) {
   const cams = s.cameras || [];
   const [cid, setCid] = useState(() => { const v = lsGet('rr_arch_cam', ''); return cams.some(c => c.id === v) ? v : (cams.find(c => c.record !== 'off') || cams[0] || {}).id || ''; });
-  const [recorder, setRecorder] = useState('local'), [demoChannel, setDemoChannel] = useState(0);
-  useEffect(() => { if (seek && seek.cid) { setRecorder('local'); if (seek.cid !== cid) setCid(seek.cid); } }, [seek && seek.n]);
+  useEffect(() => { if (seek && seek.cid && seek.cid !== cid) setCid(seek.cid); }, [seek && seek.n]);
   useEffect(() => { if (cid) lsSet('rr_arch_cam', cid); }, [cid]);
   const cam = cams.find(c => c.id === cid) || cams[0];
   const name = (s.settings && s.settings.name) || 'Rack Rec';
-  const demo = recorder !== 'local';
-  const demoCams = cams.slice(0, 3);
-  const chosen = demoCams[demoChannel % Math.max(1, demoCams.length)];
   return <div className="archive">
     <div className="page-head"><h2>Архив</h2></div>
-    <div className="ar-recorder-select"><span>Регистратор</span>
-      <Select title="Регистратор" value={recorder} onChange={v => { setRecorder(v); setDemoChannel(0); }} options={[
-        { value: 'local', label: name, sub: 'Этот регистратор', icon: 'nvr' },
-        { value: 'demo1', label: 'Демо · Регистратор 1', sub: 'Пример интерфейса', icon: 'nvr' },
-        { value: 'demo2', label: 'Демо · Регистратор 2', sub: 'Пример интерфейса', icon: 'nvr' },
-      ]} />
-    </div>
-    {demo ? <section className="ar-demo" aria-label="Демо архива">
-      <div className="ar-demo-note"><b>Демо · {recorder === 'demo1' ? 'Регистратор 1' : 'Регистратор 2'}</b><span>Пример интерфейса. Регистратор и записи не созданы.</span></div>
-      <div className="ar-demo-channels">{(demoCams.length ? demoCams : [null, null]).map((c, i) => <button key={i} className={i === demoChannel ? 'on' : ''} onClick={() => setDemoChannel(i)}>
-        {c ? <CamThumb id={c.id} /> : <span className="ar-demo-placeholder"><Icon n="camera" /></span>}<span>Канал {i + 1}</span>
-      </button>)}</div>
-      <div className="ar-demo-picture">{chosen ? <CamThumb id={chosen.id} /> : <span><Icon n="camera" /></span>}<b>ДЕМО</b></div>
-      <p>Картинки для примера взяты из подключённых камер. Записи этого регистратора отсутствуют.</p>
-    </section> : cam ? <>
-      <CamPicker cams={cams} value={cam.id} onChange={setCid} />
+    <div className="ar-recorder-select"><span>Регистратор</span><b>{name}</b></div>
+    {cam ? <><CamPicker cams={cams} value={cam.id} onChange={setCid} />
       <ArchivePlayer key={cam.id} cam={cam} admin={admin} onEdit={onEdit} seek={seek && seek.cid === cam.id ? seek : null} />
     </> : <div className="empty"><h2>Архив пуст</h2><p>Сначала подключи камеры.</p></div>}
   </div>;

@@ -23,6 +23,7 @@ def _public(app, route):
     out['id'] = str(route.get('id') or '')
     out['camName'] = str((app.cfg.camera(out.get('cam') or '') or {}).get('name') or '')
     out['running'] = out['id'] in app.patrol.running()
+    out['scheduledNow'] = patrol_mod.route_due(route)
     out['modeText'] = patrol_mod.MODE_TEXT.get(out.get('mode') or 'cycle', 'По кругу')
     return out
 
@@ -96,15 +97,27 @@ def patrol_del(h, app, m):
 
 @ext.route('POST', r'patrol/([0-9a-f]{12})/start')
 def patrol_start(h, app, m):
-    if not app.patrol.start(m.group(1)):
+    route = app.patrol.route(m.group(1))
+    if not route:
         return h.err(404, 'Маршрут не найден')
-    return h.send(200, {'ok': True, 'route': _public(app, app.patrol.route(m.group(1)))})
+    with app.cfg.lock:
+        route['enabled'] = True
+        app.cfg.save()
+    if not app.patrol.start(m.group(1)):
+        return h.send(200, {'ok': False, 'error': 'Не удалось запустить маршрут'})
+    return h.send(200, {'ok': True, 'route': _public(app, route)})
 
 
 @ext.route('POST', r'patrol/([0-9a-f]{12})/stop')
 def patrol_stop(h, app, m):
+    route = app.patrol.route(m.group(1))
+    if not route:
+        return h.err(404, 'Маршрут не найден')
     app.patrol.stop(m.group(1))
-    return h.send(200, {'ok': True, 'route': _public(app, app.patrol.route(m.group(1)))})
+    with app.cfg.lock:
+        route['enabled'] = False
+        app.cfg.save()
+    return h.send(200, {'ok': True, 'route': _public(app, route)})
 
 
 @ext.route('GET', r'patrol/plan')

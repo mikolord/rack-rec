@@ -1501,3 +1501,10 @@ html[data-look="aurora"] .cam-connected-row:active { transform: none; }
 .cam-connected-row.compact .cam-info b, html[data-look="aurora"] .cam-connected-row.compact .cam-info b { font-size: 12px; font-weight: 500; }
 .cam-connected-row.compact .cam-info .mono { font-size: 10px; }
 .cam-connected-row.compact .cam-more { width: 32px; height: 32px; }
+
+.nvr-loading { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; background: #0003; }
+.nvr-loading .spinner { filter: drop-shadow(0 1px 4px #000); }
+
+.pz-step { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; font-size: 13px; }
+.pz-step label { display: flex; align-items: center; gap: 5px; color: var(--text2); white-space: nowrap; }
+.pz-step input { width: 68px; }

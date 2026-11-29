@@ -234,10 +234,38 @@ with sync_playwright() as playwright:
           ReactDOM.render(React.createElement(Harness),root);
         }""")
         page.wait_for_function('typeof window.__watch === "function"')
+        check('loading indicator shown while live starts', page.locator('#stall-test .nvr-loading[role=status]').count() == 1)
         page.evaluate('window.__watch(); window.__fakeNow += 31000; window.__watch()')
         page.wait_for_function("window.__stallPhase === 'error'")
         check('stalled live video triggers recovery', page.evaluate("window.__stallPhase === 'error'"))
         page.evaluate("""() => {const root=document.getElementById('stall-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.useHls=window.__origHls; window.setInterval=window.__origSetInterval; window.clearInterval=window.__origClearInterval; Date.now=window.__origNow;}""")
+        page.evaluate("""() => {
+          window.__origApiPatrol=window.api; window.__savedPatrol=null;
+          const presets=[{token:'one',name:'Двор'},{token:'two',name:'Ворота'}];
+          window.api=(method,path,body)=>{
+            if(method==='GET' && path==='patrol') return Promise.resolve({routes:[],cameras:[{id:'00000001',name:'Тест',ptz:true,presets}],modes:[{id:'cycle',text:'По кругу'},{id:'back',text:'Туда-обратно'}]});
+            if(method==='GET' && path==='patrol/plan') return Promise.resolve({plan:[]});
+            if(method==='GET' && path.endsWith('/ptz')) return Promise.resolve({ptz:true,presets});
+            if(method==='POST' && path==='patrol') {window.__savedPatrol=body;return Promise.resolve({ok:true});}
+            return Promise.resolve({ok:true});
+          };
+          const root=document.createElement('div'); root.id='patrol-ui-test'; root.style.cssText='position:fixed;left:0;top:0;width:300px;height:300px;z-index:10';document.body.appendChild(root);
+          ReactDOM.render(React.createElement(Ptz,{cam:{id:'00000001'},info:{ptz:true,presets:[]},setInfo:()=>{},admin:true}),root);
+        }""")
+        page.locator('#patrol-ui-test').get_by_role('button', name='Обход').click()
+        dialog = page.get_by_role('dialog', name='Обход · позиции камеры')
+        dialog.get_by_role('button', name='+ Новый маршрут').click()
+        dialog.get_by_role('button', name='Двор', exact=True).click()
+        dialog.get_by_role('button', name='Ворота', exact=True).click()
+        check('patrol positions retain selection order', dialog.locator('.pz-step').count() == 2 and 'Двор' in dialog.locator('.pz-step').nth(0).inner_text())
+        dialog.locator('.pz-step input').nth(0).fill('15')
+        dialog.get_by_label('Название маршрута').fill('Ночной')
+        dialog.get_by_label('Только по расписанию').check()
+        dialog.get_by_role('button', name='Сохранить', exact=True).click()
+        page.wait_for_function('window.__savedPatrol !== null')
+        check('patrol sends camera, positions, durations and schedule', page.evaluate("window.__savedPatrol.cam === '00000001' && window.__savedPatrol.name === 'Ночной' && window.__savedPatrol.presets.join(',') === 'one,two' && window.__savedPatrol.holds.join(',') === '15,30' && window.__savedPatrol.schedule.days.length === 7"))
+        dialog.get_by_role('button', name='Закрыть').click()
+        page.evaluate("""() => {const root=document.getElementById('patrol-ui-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__origApiPatrol;}""")
         crowd['enabled'] = True
         page.reload()
         page.get_by_role('button', name='Действия: Test One').wait_for()

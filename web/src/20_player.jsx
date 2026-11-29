@@ -115,7 +115,7 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
         <div className="viewer-ext"><ExtList list={EXT.viewer} cam={cam} /></div>
         {panel === 'ptz' && ptzInfo && <div className="vpanel" onClick={e => e.stopPropagation()}>
           <div className="vpanel-head"><b>Поворот</b><button className="vclose" onClick={() => setPanel('')} aria-label="Закрыть"><Icon n="close" /></button></div>
-          <Ptz cam={cam} info={ptzInfo} setInfo={setPtzInfo} />
+          <Ptz cam={cam} info={ptzInfo} setInfo={setPtzInfo} admin={admin} />
         </div>}
         {panel === 'light' && <LightPanel cam={cam} onClose={() => setPanel('')} />}
       </> : <div className="varch"><ArchivePlayer cam={cam} admin={admin} embedded /></div>}
@@ -128,8 +128,8 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
 }
 
 // Pan/tilt/zoom for cameras that can turn (the window asks GET .../ptz once and passes it here)
-function Ptz({ cam, info, setInfo }) {
-  const [busy, setBusy] = useState(false), [knob, setKnob] = useState({ x: 0, y: 0 });
+function Ptz({ cam, info, setInfo, admin }) {
+  const [busy, setBusy] = useState(false), [knob, setKnob] = useState({ x: 0, y: 0 }), [patrolOpen, setPatrolOpen] = useState(false);
   const active = useRef(false), inflight = useRef(false), timer = useRef(null), vec = useRef({ x: 0, y: 0 }), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; active.current = false; clearTimeout(timer.current); }; }, [cam.id]);
   if (!info || !info.ptz) return null;
@@ -169,6 +169,8 @@ function Ptz({ cam, info, setInfo }) {
     <div className="ptz-side">
       {(info.presets || []).length > 0 && <Select className="ptz-presets compact" title="Перейти к позиции" value="" placeholder="Позиции" onChange={v => go({ op: 'goto', preset: v })} options={info.presets.map(p => ({ value: p.token, label: p.name || p.token, icon: 'spark' }))} />}
       <button className="vpill" onClick={save}>Запомнить</button>
+      {admin && <button className="vpill" onClick={() => setPatrolOpen(true)}>Обход</button>}
     </div>
+    {patrolOpen && <Sheet title="Обход · позиции камеры" onClose={() => setPatrolOpen(false)}><PatrolPanel camId={cam.id} s={{ user: { role: 'admin' } }} /></Sheet>}
   </div>;
 }
