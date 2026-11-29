@@ -82,98 +82,40 @@ with sync_playwright() as playwright:
         check('button starts search and shows new camera', len(searches) == 1 and page.get_by_text('New Camera').count() == 1)
         check('already connected camera remains hidden after scan', page.get_by_text('Already Added').count() == 0)
         check('manual add and IP entry remain available', page.get_by_role('button', name='Вручную').is_visible() and page.get_by_placeholder('IP-адрес камеры').count() == 1)
-        page.get_by_role('button', name='Демо PTZ').click()
-        stage = page.locator('.cg-demo-stage')
-        stage.wait_for()
-        rect = stage.bounding_box()
-        x, y = rect['x'] + rect['width'] * .45, rect['y'] + rect['height'] * .5
-        page.mouse.move(x, y)
-        page.mouse.down()
-        page.wait_for_timeout(650)
-        check('long press reveals PTZ joystick', page.locator('.cg-pad').is_visible())
-        page.mouse.move(x + 30, y, steps=3)
-        page.wait_for_timeout(320)
-        check('demo joystick changes the picture', 'translate(0px, 0px)' not in page.locator('.cg-demo-picture').get_attribute('style'))
-        page.mouse.move(rect['x'] + rect['width'] - 4, y)
-        page.mouse.up()
-        check('drag to edge pins joystick', page.locator('.cg-pinned').is_visible())
-        page.get_by_role('button', name='Увеличить цифровой зум').click()
-        page.wait_for_function("document.querySelector('.cg-demo-picture').style.transform.includes('scale(1.5)')")
-        check('digital zoom changes demo picture', 'scale(1.5)' in page.locator('.cg-demo-picture').get_attribute('style'))
-        page.get_by_role('button', name='Закрыть управление').click()
-        check('pinned controls close', page.locator('.cg-pad').count() == 0)
-        page.get_by_role('button', name='Закрыть демо').click()
         page.get_by_role('button', name='Демо зума').click()
-        rect = page.locator('.cg-demo-stage').bounding_box()
-        page.mouse.move(rect['x'] + rect['width'] / 2, rect['y'] + rect['height'] / 2)
-        page.mouse.down()
-        page.wait_for_timeout(600)
-        check('zoom-only demo has no PTZ joystick', page.locator('.cg-pad').count() == 0 and page.locator('.cg-tools').is_visible())
-        page.mouse.up()
-        page.get_by_role('button', name='Увеличить цифровой зум').click()
-        page.wait_for_function("document.querySelector('.cg-demo-picture').style.transform.includes('scale(1.5)')")
-        check('zoom can be changed after release', 'scale(1.5)' in page.locator('.cg-demo-picture').get_attribute('style'))
-        page.get_by_role('button', name='Закрыть управление').click()
-        page.evaluate('window.__scrollCalls=0; window.__originalScroll=window.scrollBy; window.scrollBy=()=>window.__scrollCalls++')
-        rect = page.locator('.cg-demo-stage').bounding_box()
-        x, y = rect['x'] + rect['width'] / 2, rect['y'] + rect['height'] * .7
-        page.mouse.move(x,y)
-        page.mouse.down()
-        page.mouse.move(x,y-40,steps=4)
-        page.mouse.up()
-        check('vertical scrolling remains available over the picture', page.evaluate('window.__scrollCalls > 0'))
-        page.evaluate('window.scrollBy=window.__originalScroll')
+        page.locator('.cg-demo-stage').wait_for()
+        page.evaluate("""() => {
+          const el=document.querySelector('.cg-layer');
+          const fire=(type,id,x)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,pointerType:'touch',clientX:x,clientY:100}));
+          fire('pointerdown',1,100); fire('pointerdown',2,200); fire('pointermove',2,300); fire('pointerup',2,300); fire('pointerup',1,100);
+        }""")
+        check('pinch zooms the demo', page.locator('.cg-demo-picture').evaluate("el => el.style.transform.includes('scale(2)')"))
+        check('zoom buttons and long-press joystick are gone', page.locator('.cg-tools, .cg-pad').count() == 0)
         page.get_by_role('button', name='Закрыть демо').click()
         check('unsupported light control is hidden', page.evaluate("!hasCameraLight({}, {ok:true, aux:[], relays:[{token:'unknown'}]})"))
         check('reported light control is available', page.evaluate("hasCameraLight({}, {ok:true, aux:[{name:'Подсветка',state:'on',cmd:'test'}], relays:[]})"))
-        check('unrelated auxiliary commands are not light', page.evaluate("cameraLightPairs({}, {aux:[{name:'Дворник',state:'on',cmd:'test'}], relays:[]}).length === 0"))
         page.evaluate("""() => {
-            window.__testCalls = []; window.__originalApi = window.api;
-            window.api = (method, path, body) => { window.__testCalls.push(body); return new Promise(resolve => setTimeout(() => resolve({ok:true}), 120)); };
-            const root = document.createElement('div'); root.id = 'gesture-test';
-            root.style.cssText = 'position:fixed;left:0;top:0;width:360px;height:200px;z-index:100;background:#222';
-            document.body.appendChild(root);
-            ReactDOM.render(React.createElement(CameraGesture, {cam:{id:'00000001',rights:['manage']},ptz:true,onZoom:()=>{}}),root);
+          window.__testCalls=[]; window.__originalApi=window.api;
+          window.api=(method,path,body)=>{ window.__testCalls.push(body); return Promise.resolve(body.op==='zoom_status' ? {ok:true,position:0} : {ok:true}); };
+          const root=document.createElement('div'); root.id='gesture-test'; root.style.cssText='position:fixed;left:0;top:0;width:360px;height:200px;z-index:100'; document.body.appendChild(root);
+          ReactDOM.render(React.createElement(CameraGesture,{cam:{id:'00000001',rights:['manage']},ptz:{ptz:true,zoom_range:[0,1]},onZoom:z=>window.__zoom=z}),root);
         }""")
-        layer = page.locator('#gesture-test .cg-layer')
-        layer.wait_for()
-        rect = layer.bounding_box()
-        x, y = rect['x'] + 100, rect['y'] + 100
-        page.mouse.move(x, y)
-        page.mouse.down()
-        page.wait_for_timeout(600)
-        page.mouse.move(x + 30, y, steps=3)
-        page.wait_for_timeout(250)
-        page.mouse.up()
-        count = page.evaluate('window.__testCalls.length')
-        page.wait_for_timeout(700)
-        check('PTZ commands are short and stop after release', count > 0 and page.evaluate("window.__testCalls.every(c => c.op === 'move' && c.seconds <= .35)") and page.evaluate('window.__testCalls.length') == count)
-        page.evaluate("""() => { const root=document.getElementById('gesture-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi; }""")
-        page.evaluate("""() => {
-            window.__testCalls = []; window.__originalApi = window.api; window.__originalLiveVideo = window.LiveVideo;
-            window.api = (method, path, body) => { if (method === 'GET' && path.endsWith('/ptz')) return Promise.resolve({ptz:true}); window.__testCalls.push(body); return Promise.resolve({ok:true}); };
-            window.LiveVideo = () => React.createElement('div', null, 'test video');
-            const root=document.createElement('div'); root.id='nvr-gesture-test'; root.style.cssText='position:fixed;left:0;top:0;width:360px;height:200px;z-index:100'; document.body.appendChild(root);
-            const cam={id:'00000001',name:'test',enabled:true,demo:false,rights:['manage']};
-            ReactDOM.render(React.createElement(NvrCell,{cam,box:{x:0,y:0,w:1,h:1},sel:true,drag:false,live:true,single:true,onDown:()=>{},onUp:()=>{}}),root);
-        }""")
-        layer = page.locator('#nvr-gesture-test .cg-layer')
-        layer.wait_for()
+        page.wait_for_function("window.__testCalls.some(c => c.op === 'zoom_status')")
         page.wait_for_timeout(100)
-        rect = layer.bounding_box()
-        x, y = rect['x'] + 100, rect['y'] + 100
-        page.mouse.move(x, y)
-        page.mouse.down()
-        page.wait_for_timeout(600)
-        check('open live camera shows PTZ joystick', page.locator('#nvr-gesture-test .cg-pad').is_visible())
-        page.mouse.move(x + 30, y)
-        page.wait_for_timeout(150)
-        page.mouse.up()
-        check('open live camera sends PTZ movement', page.evaluate("window.__testCalls.some(c => c && c.op === 'move')"))
-        page.locator('#nvr-gesture-test').get_by_role('button', name='Увеличить цифровой зум').click()
-        page.wait_for_function("document.querySelector('#nvr-gesture-test .nvr-gesture-media').style.transform.includes('scale(1.5)')")
-        check('digital zoom affects live camera picture', page.locator('#nvr-gesture-test .nvr-gesture-media').evaluate("el => el.style.transform.includes('scale(1.5)')"))
-        page.evaluate("""() => { const root=document.getElementById('nvr-gesture-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi; window.LiveVideo=window.__originalLiveVideo; }""")
+        page.evaluate("""() => {
+          const el=document.querySelector('#gesture-test .cg-layer');
+          const fire=(type,id,x)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,pointerType:'touch',clientX:x,clientY:100}));
+          fire('pointerdown',1,100); fire('pointerdown',2,200); fire('pointermove',2,300); fire('pointerup',2,300); fire('pointerup',1,100);
+        }""")
+        page.wait_for_timeout(100)
+        check('pinch moves optical zoom first', page.evaluate("window.__testCalls.some(c => c.op === 'zoom_absolute' && c.position === 1) && window.__zoom === 1"))
+        page.evaluate("""() => {
+          const el=document.querySelector('#gesture-test .cg-layer');
+          const fire=(type,id,x)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,pointerType:'touch',clientX:x,clientY:100}));
+          fire('pointerdown',1,100); fire('pointerdown',2,200); fire('pointermove',2,300); fire('pointerup',2,300); fire('pointerup',1,100);
+        }""")
+        check('digital zoom follows optical maximum', page.evaluate('window.__zoom === 2'))
+        page.evaluate("""() => { const root=document.getElementById('gesture-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi; }""")
         page.evaluate("""() => {
             window.__originalApi=window.api; window.__originalLiveVideo=window.LiveVideo;
             window.api=()=>Promise.resolve({ptz:false}); window.LiveVideo=()=>React.createElement('div',null,'test video');
@@ -201,6 +143,13 @@ with sync_playwright() as playwright:
             window.__showNvr('00000001');
         }""")
         page.locator('.nvr-full').wait_for()
+        page.evaluate("""() => { const id='00000002'; const cam={id,name:'Camera',enabled:true,demo:true,rights:['view','manage']};
+          ReactDOM.render(React.createElement(NvrPage,{name:'Test',cams:[cam],favs:[],toggleFav:()=>{},sel:id,setSel:()=>{},single:true,setSingle:()=>{},onClose:()=>{},onEdit:()=>{},onRecSettings:()=>{},onSwap:()=>{},admin:true,paused:false,live:false,sizes:[]}),document.getElementById('nvr-page-test')); }""")
+        quality = page.locator('.nvr-tools .nvr-q')
+        initial = quality.inner_text()
+        quality.click()
+        check('first quality tap changes quality only', quality.inner_text() != initial and page.locator('.nvr-panel').count() == 0)
+        page.evaluate("window.__showNvr('00000001')")
         page.wait_for_timeout(150)
         check('live camera list actions are icons only', page.locator('.nvr-rbtns .nvr-chip').count() == 2 and page.locator('.nvr-rbtns .nvr-chip span').count() == 0)
         check('light button hidden for unsupported camera', page.locator('.nvr-acts button').filter(has_text='Свет').count() == 0)

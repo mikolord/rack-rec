@@ -105,7 +105,7 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
       {live ? <>
         <div className="vstage" onClick={() => { if (panel) setPanel(''); else setUi(!ui); }}>
           <video ref={video} playsInline muted={!sound} autoPlay controls={false} style={{ transform: `scale(${gestureZoom})` }} onPlaying={() => setSt({ phase: 'playing', error: '' })} />
-          {st.phase === 'playing' && <CameraGesture key={cam.id} cam={cam} ptz={!!(ptzInfo && ptzInfo.ptz)} onZoom={setGestureZoom} />}
+          {st.phase === 'playing' && <CameraGesture key={cam.id} cam={cam} ptz={ptzInfo} onZoom={setGestureZoom} />}
           {st.phase === 'starting' && <div className="state"><Spinner /><div style={{ color: '#9aa1aa', fontSize: 14 }}>Подключаюсь к камере…</div></div>}
           {st.phase === 'error' && <div className="state" onClick={e => e.stopPropagation()}>
             <div><div style={{ fontSize: 17, marginBottom: 6 }}>Не удалось показать поток</div><div style={{ color: '#9aa1aa' }}>{st.error}</div></div>
@@ -148,7 +148,6 @@ function Ptz({ cam, info, setInfo }) {
         <span /><button onClick={() => mv(0, -0.5)} aria-label="Вниз"><Icon n="down2" /></button><span />
       </div>
       <div className="ptz-side">
-        <div className="ptz-zoom"><button onClick={() => mv(0, 0, 0.5)} aria-label="Приблизить">+</button><button onClick={() => mv(0, 0, -0.5)} aria-label="Отдалить">−</button></div>
         {(info.presets || []).length > 0 && <Select className="ptz-presets compact" title="Перейти к позиции" value="" placeholder="Позиции" onChange={v => go({ op: 'goto', preset: v })}
           options={info.presets.map(p => ({ value: p.token, label: p.name || p.token, icon: 'spark' }))} />}
         <button className="vpill" onClick={save}>Запомнить</button>

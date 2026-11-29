@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, live, locks, mfa, notify, problems, ptz, quota, recorder, share, storage, store, users
 
-VERSION = '0.44.0'
+VERSION = '0.45.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -1108,7 +1108,11 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 info = (APP.ptz_cache.get(cam['id']) or (0, {}))[1]
                 if not info.get('ptz'):
                     return self.send(200, {'ok': False, 'error': 'Камера не поворотная'})
-                if d.get('op') == 'move':
+                if d.get('op') == 'zoom_status' and info.get('zoom_range'):
+                    return self.send(200, {'ok': True, 'position': ptz.zoom_status(host, user, pw, info['token'], info['zoom_range'])})
+                if d.get('op') == 'zoom_absolute' and info.get('zoom_range'):
+                    ptz.zoom_absolute(host, user, pw, info['token'], info['zoom_range'], d.get('position'))
+                elif d.get('op') == 'move':
                     ptz.move(host, user, pw, info['token'], d.get('x', 0), d.get('y', 0), d.get('zoom', 0), d.get('seconds', .4))
                 elif d.get('op') == 'goto':
                     ptz.goto_preset(host, user, pw, info['token'], str(d.get('preset') or ''))

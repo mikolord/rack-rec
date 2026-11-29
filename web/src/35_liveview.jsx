@@ -83,7 +83,7 @@ function NvrCell({ cam, box, sel, drag, live, quality, muted, tick, cellRef, onD
   const [st, setSt] = useState({ phase: 'starting', error: '' });
   const [t2, setT2] = useState(0);
   const [gesturePtz, setGesturePtz] = useState(false), [gestureZoom, setGestureZoom] = useState(1);
-  useEffect(() => { let alive = true; setGesturePtz(false); setGestureZoom(1); if (single && live && !cam.demo && canRight(cam, 'manage')) { if (ptzInfo !== undefined) setGesturePtz(!!(ptzInfo && ptzInfo.ptz)); else api('GET', 'cameras/' + cam.id + '/ptz').then(r => { if (alive) setGesturePtz(!!r.ptz); }).catch(() => {}); } return () => { alive = false; }; }, [cam.id, single, live, ptzInfo]);
+  useEffect(() => { let alive = true; setGesturePtz(false); setGestureZoom(1); if (single && live && !cam.demo && canRight(cam, 'manage')) { if (ptzInfo !== undefined) setGesturePtz(ptzInfo); else api('GET', 'cameras/' + cam.id + '/ptz').then(r => { if (alive) setGesturePtz(r); }).catch(() => {}); } return () => { alive = false; }; }, [cam.id, single, live, ptzInfo]);
   const off = cam.online === false;
   return (
     <div ref={cellRef} className={'nvr-cell' + (sel ? ' picked' : '') + (off ? ' off' : '') + (drag ? ' drag' : '')}

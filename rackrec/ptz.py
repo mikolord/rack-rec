@@ -97,7 +97,48 @@ def ptz_info(ip, user, pw):
                 name = next((e.text or '' for e in preset.iter() if onvif.tag(e) == 'Name'), '')
                 presets.append(dict(token=preset.get('token'),
                                     name=name))
-        return dict(ptz=True, token=token, presets=presets)
+        result = dict(ptz=True, token=token, presets=presets)
+        for space in nodes.iter():
+            if onvif.tag(space) != 'AbsoluteZoomPositionSpace':
+                continue
+            try:
+                bounds = next(e for e in space.iter() if onvif.tag(e) == 'XRange')
+                minimum = float(next(e.text for e in bounds if onvif.tag(e) == 'Min'))
+                maximum = float(next(e.text for e in bounds if onvif.tag(e) == 'Max'))
+                if math.isfinite(minimum) and math.isfinite(maximum) and maximum > minimum:
+                    result['zoom_range'] = [minimum, maximum]
+                    break
+            except (StopIteration, ValueError, TypeError):
+                continue
+        return result
+
+
+def zoom_status(ip, user, pw, token, bounds):
+    profile = _profile(token)
+    with _session(ip, user, pw) as client:
+        response = _call(client, 'GetStatus', profile, _required_endpoint(client))
+        position = next((e for e in response.iter() if onvif.tag(e) == 'Position'), None)
+        zoom = next((e for e in position.iter() if onvif.tag(e) == 'Zoom'), None) if position is not None else None
+        try:
+            value = float(zoom.get('x'))
+            if not math.isfinite(value):
+                raise ValueError()
+            return max(0, min(1, (value - bounds[0]) / (bounds[1] - bounds[0])))
+        except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+            raise PTZError('Камера не сообщает положение зума') from None
+
+
+def zoom_absolute(ip, user, pw, token, bounds, value):
+    try:
+        value = float(value)
+        if not math.isfinite(value) or not 0 <= value <= 1:
+            raise ValueError()
+    except (ValueError, TypeError, OverflowError):
+        raise PTZError('Неверное положение зума') from None
+    target = bounds[0] + (bounds[1] - bounds[0]) * value
+    with _session(ip, user, pw) as client:
+        _call(client, 'AbsoluteMove', _profile(token) +
+              f'<tptz:Position><tt:Zoom x="{target:.6f}"/></tptz:Position>', _required_endpoint(client))
 
 
 def move(ip, user, pw, token, x, y, zoom=0, seconds=.5):

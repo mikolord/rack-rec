@@ -15,7 +15,7 @@ from rackrec import onvif, ptz
 
 fails, requests = [], []
 password = uuid.uuid4().hex
-state = {'ptz': True, 'fault': False}
+state = {'ptz': True, 'fault': False, 'zoom': False}
 
 
 def check(name, ok):
@@ -77,7 +77,13 @@ class Camera(http.server.BaseHTTPRequestHandler):
                 cap = f'<tt:Media><tt:XAddr>http://192.0.2.5:{self.server.server_port}/onvif/media_service</tt:XAddr></tt:Media>'
             return self.out('<tds:GetCapabilitiesResponse><tds:Capabilities>' + cap + '</tds:Capabilities></tds:GetCapabilitiesResponse>')
         if operation == 'GetNodes':
-            return self.out('<tptz:GetNodesResponse><tptz:PTZNode token="node"/></tptz:GetNodesResponse>')
+            space = ('<tt:SupportedPTZSpaces><tt:AbsoluteZoomPositionSpace><tt:URI>zoom</tt:URI>'
+                     '<tt:XRange><tt:Min>0</tt:Min><tt:Max>10</tt:Max></tt:XRange>'
+                     '</tt:AbsoluteZoomPositionSpace></tt:SupportedPTZSpaces>' if state['zoom'] else '')
+            return self.out('<tptz:GetNodesResponse><tptz:PTZNode token="node">' + space + '</tptz:PTZNode></tptz:GetNodesResponse>')
+        if operation == 'GetStatus':
+            return self.out('<tptz:GetStatusResponse><tptz:PTZStatus><tt:Position><tt:Zoom x="4"/>'
+                            '</tt:Position></tptz:PTZStatus></tptz:GetStatusResponse>')
         if operation == 'GetProfiles':
             return self.out('<trt:GetProfilesResponse><trt:Profiles token="Profile_1"><tt:Name>Main</tt:Name>'
                             '<tt:VideoEncoderConfiguration><tt:Encoding>H264</tt:Encoding>'
@@ -99,6 +105,15 @@ def main():
     state['ptz'] = True
     info = ptz.ptz_info(ip, user, password)
     check('PTZ: профиль и пресеты', info == dict(ptz=True, token='Profile_1', presets=[dict(token='one', name='Дверь')]))
+    state['zoom'] = True
+    zoom_info = ptz.ptz_info(ip, user, password)
+    check('оптический диапазон камеры', zoom_info.get('zoom_range') == [0, 10])
+    check('оптическая позиция', ptz.zoom_status(ip, user, password, 'Profile_1', zoom_info['zoom_range']) == .4)
+    ptz.zoom_absolute(ip, user, password, 'Profile_1', zoom_info['zoom_range'], .7)
+    check('оптическая команда в диапазоне камеры', requests[-1][0] == 'AbsoluteMove'
+          and float(local(requests[-1][2], 'Zoom').get('x')) == 7)
+    check('некорректная оптическая позиция запрещена', raises(lambda: ptz.zoom_absolute(ip, user, password, 'Profile_1', [0, 10], 2)))
+    state['zoom'] = False
     check('XAddr: используется доступный IP, путь PTZ сохранён', any(path == '/onvif/ptz_service' for _, path, _ in requests))
     before = len(requests)
     with patch('rackrec.ptz.time.sleep') as sleep:
