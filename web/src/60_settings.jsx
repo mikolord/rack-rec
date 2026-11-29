@@ -448,7 +448,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
       {sec === 'notify' && <><TelegramSettings s={s} /><ExtList list={EXT.settings} section="notify" s={s} /></>}
       {sec === 'rules' && <ExtList list={EXT.settings} section="rules" s={s} />}
       {sec === 'journal' && <ExtList list={EXT.settings} section="journal" s={s} />}
-      {sec === 'users' && admin && <UsersPanel s={s} />}
+      {sec === 'users' && admin && <><InvitationSettings s={s} /><UsersPanel s={s} /></>}
       {sec === 'privacy' && <>
         <MfaPanel />
         {admin && <><DualAuthPanel s={s} /><SavedCreds /></>}

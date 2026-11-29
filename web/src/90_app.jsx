@@ -73,6 +73,7 @@ function AuDock({ tabs, tab, setTab }) {
 
 function App() {
   const [s, setS] = useState(null);
+  const [invite, setInvite] = useState(() => { const m = /^#invite=([A-Za-z0-9_-]{32,80})$/.exec(location.hash); return m ? m[1] : ''; });
   const [theme, toggleTheme, mode, setMode] = useTheme();
 
   const [tab, setTabState] = useState(() => { const h = location.hash.slice(1); return [...TABS, ...EXT.tabs].some(t => t.id === h) ? h : 'live'; });
@@ -95,6 +96,7 @@ function App() {
     return () => clearInterval(t);
   }, [load]);
 
+  if (invite) return <><InvitationRegister token={invite} onClose={() => { history.replaceState(null, '', location.pathname); setInvite(''); }} /><Toasts /></>;
   if (!s) return <><div className="auth"><Spinner /></div><Toasts /></>;
   if (!s.authed) return <><AuthScreen setup={s.setupNeeded} onDone={load} /><Toasts /></>;
 
