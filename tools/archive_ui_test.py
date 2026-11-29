@@ -100,6 +100,14 @@ with sync_playwright() as playwright:
           f('pointerdown',31,100); f('pointerdown',32,200); f('pointermove',32,300); f('pointerup',32,300); f('pointerup',31,100);
         }""")
         check('archive video pinch magnifies the image', page.locator('.ap .player video').evaluate("el => el.style.transform.includes('scale(2)')"))
+        original_transform = page.locator('.ap .player video').evaluate('el => el.style.transform')
+        page.locator('.ap .player .cg-layer').evaluate("""el => {
+          const r=el.getBoundingClientRect(); el.setPointerCapture=()=>{};
+          const f=(type,x,y)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:50,pointerType:'touch',clientX:r.left+x,clientY:r.top+y}));
+          f('pointerdown',120,80); f('pointermove',80,50); f('pointerup',80,50);
+        }""")
+        page.wait_for_function("before => document.querySelector('.ap .player video').style.transform !== before", arg=original_transform)
+        check('archive enlarged image can be dragged', page.locator('.ap .player video').evaluate('el => el.style.transform') != original_transform)
         page.locator('.tl-mini').evaluate("""el => { el.setPointerCapture = () => {}; const r = el.getBoundingClientRect();
             el.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:30, pointerType:'touch',
                 clientX:r.left+r.width/2, clientY:r.top+r.height/2, button:0})); }""")

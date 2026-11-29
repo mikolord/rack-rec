@@ -92,6 +92,14 @@ with sync_playwright() as playwright:
         }""")
         page.wait_for_function("document.querySelector('.cg-demo-picture').style.transform.includes('scale(2)')")
         check('pinch zooms the demo', page.locator('.cg-demo-picture').evaluate("el => el.style.transform.includes('scale(2)')"))
+        pan_before = page.locator('.cg-demo-picture').get_attribute('style')
+        page.locator('.cg-demo-stage .cg-layer').evaluate("""el => {
+          el.setPointerCapture=()=>{}; const r=el.getBoundingClientRect();
+          const f=(type,x,y)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:22,pointerType:'touch',clientX:r.left+x,clientY:r.top+y}));
+          f('pointerdown',120,80); f('pointermove',80,50); f('pointerup',80,50);
+        }""")
+        page.wait_for_function("before => document.querySelector('.cg-demo-picture').getAttribute('style') !== before", arg=pan_before)
+        check('enlarged image can be dragged', page.locator('.cg-demo-picture').get_attribute('style') != pan_before)
         check('zoom buttons and long-press joystick are gone', page.locator('.cg-tools, .cg-pad').count() == 0)
         page.get_by_role('button', name='Закрыть демо').click()
         check('unsupported light control is hidden', page.evaluate("!hasCameraLight({}, {ok:true, aux:[], relays:[{token:'unknown'}]})"))
@@ -220,9 +228,12 @@ with sync_playwright() as playwright:
           function Harness(){ const [sel,setSel]=React.useState(cams[0].id); return React.createElement(NvrPage,{name:'Test',cams,favs:[],toggleFav:()=>{},sel,setSel,single:true,setSingle:()=>{},onClose:()=>{},onEdit:()=>{},onRecSettings:()=>{},onSwap:()=>{},admin:true,paused:false,live:true,sizes:[]}); }
           ReactDOM.render(React.createElement(Harness),root);
         }""")
+        check('next camera starts in advance', page.locator('[data-live-camera="00000002"]').count() == 1)
+        page.evaluate("window.__preloadedNode = document.querySelector('[data-live-camera=\"00000002\"]')")
         page.locator('.nvr-full .nvr-row').nth(1).click()
         page.wait_for_timeout(250)
         check('choosing a camera changes the visible live page', page.locator('.nvr-pages').evaluate('(el) => Math.round(el.scrollLeft / el.clientWidth)') == 1 and page.locator('[data-live-camera="00000002"]').count() == 1)
+        check('switching retains prepared video element', page.evaluate("window.__preloadedNode === document.querySelector('[data-live-camera=\"00000002\"]')"))
         page.evaluate("""() => {const root=document.getElementById('selection-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi; window.LiveVideo=window.__originalLiveVideo;}""")
         page.evaluate("""() => {
           window.__origHls=window.useHls; window.__origSetInterval=window.setInterval; window.__origClearInterval=window.clearInterval; window.__origNow=Date.now;

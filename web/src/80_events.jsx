@@ -6,7 +6,7 @@ const EV_KIND = { motion: ['Движение', 'motion'], offline: ['Нет св
 function EventsTab({ s, onArchive }) {
   const cams = s.cameras || [];
   const [cam, setCam] = useState(''), [kind, setKind] = useState('');
-  const [list, setList] = useState(null), [big, setBig] = useState(null), [imageZoom, setImageZoom] = useState(1);
+  const [list, setList] = useState(null), [big, setBig] = useState(null), [imageZoom, setImageZoom] = useState(1), [imagePan, setImagePan] = useState({ x: 0, y: 0 });
   const [compact, setCompact] = useState(() => lsGet('rr_events_compact', '0') === '1');
   const [days, setDays] = useState({}), [groups, setGroups] = useState({}), [selected, setSelected] = useState('');
   const load = useCallback(async () => {
@@ -67,7 +67,7 @@ function EventsTab({ s, onArchive }) {
       </section>;
     })}</div>
     {big && ReactDOM.createPortal(<div className="overlay ev-preview" onPointerDown={e => { if (e.target === e.currentTarget) setBig(null); }}>
-      <div className="ev-preview-stage"><img className="ev-big" style={{ transform: `scale(${imageZoom})` }} src={`/api/events/${big.id}/snap.jpg`} alt="" /><CameraGesture cam={{ id: big.id }} ptz={null} onZoom={setImageZoom} /></div>
+      <div className="ev-preview-stage"><img className="ev-big" style={{ transform: `translate(${imagePan.x}px, ${imagePan.y}px) scale(${imageZoom})` }} src={`/api/events/${big.id}/snap.jpg`} alt="" /><CameraGesture cam={{ id: big.id }} ptz={null} onZoom={setImageZoom} onPan={setImagePan} /></div>
       <button className="ev-preview-close" onClick={() => setBig(null)} aria-label="Закрыть снимок">×</button>
     </div>, document.body)}
   </div>;

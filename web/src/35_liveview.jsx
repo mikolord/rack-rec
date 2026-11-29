@@ -90,19 +90,19 @@ function nvrLayout(n) {
 }
 const pct = v => (v * 100).toFixed(4) + '%';
 
-function NvrCell({ cam, box, sel, drag, live, quality, muted, tick, cellRef, onDown, onUp, onHide, single, ptzInfo }) {
+function NvrCell({ cam, box, sel, drag, live, quality, muted, tick, cellRef, onDown, onUp, onHide, single, ptzInfo, interactive }) {
   const video = useRef(null);
   const [st, setSt] = useState({ phase: 'starting', error: '' });
   const [t2, setT2] = useState(0);
-  const [gesturePtz, setGesturePtz] = useState(false), [gestureZoom, setGestureZoom] = useState(1);
-  useEffect(() => { let alive = true; setGesturePtz(false); setGestureZoom(1); if (single && live && !cam.demo && canRight(cam, 'manage')) { if (ptzInfo !== undefined) setGesturePtz(ptzInfo); else api('GET', 'cameras/' + cam.id + '/ptz').then(r => { if (alive) setGesturePtz(r); }).catch(() => {}); } return () => { alive = false; }; }, [cam.id, single, live, ptzInfo]);
+  const [gesturePtz, setGesturePtz] = useState(false), [gestureZoom, setGestureZoom] = useState(1), [gesturePan, setGesturePan] = useState({ x: 0, y: 0 });
+  useEffect(() => { let alive = true; setGesturePtz(false); setGestureZoom(1); if (single && live && interactive && !cam.demo && canRight(cam, 'manage')) { if (ptzInfo !== undefined) setGesturePtz(ptzInfo); else api('GET', 'cameras/' + cam.id + '/ptz').then(r => { if (alive) setGesturePtz(r); }).catch(() => {}); } return () => { alive = false; }; }, [cam.id, single, live, interactive, ptzInfo]);
   const off = cam.online === false;
   return (
     <div ref={cellRef} className={'nvr-cell' + (sel ? ' picked' : '') + (off ? ' off' : '') + (drag ? ' drag' : '')}
       style={{ left: `calc(${pct(box.x)} + 1px)`, top: `calc(${pct(box.y)} + 1px)`, width: `calc(${pct(box.w)} - 2px)`, height: `calc(${pct(box.h)} - 2px)` }}
       onPointerDown={onDown} onPointerUp={onUp} onContextMenu={e => e.preventDefault()}>
-      <div className="nvr-gesture-media" style={{ transform: `scale(${gestureZoom})` }}>{live ? <LiveVideo key={tick} video={video} cam={cam} st={st} setSt={setSt} tick={t2} setTick={setT2} quality={quality} muted={muted} /> : <SnapImg cam={cam} refresh={!single} />}</div>
-      {single && live && <CameraGesture key={cam.id} cam={cam} ptz={gesturePtz} onZoom={setGestureZoom} />}
+      <div className="nvr-gesture-media" style={{ transform: `translate(${gesturePan.x}px, ${gesturePan.y}px) scale(${gestureZoom})` }}>{live ? <LiveVideo key={tick} video={video} cam={cam} st={st} setSt={setSt} tick={t2} setTick={setT2} quality={quality} muted={muted} /> : <SnapImg cam={cam} refresh={!single} />}</div>
+      {single && live && interactive && <CameraGesture key={cam.id} cam={cam} ptz={gesturePtz} onZoom={setGestureZoom} onPan={setGesturePan} />}
       <span className="nvr-label">{cam.rec && cam.rec.state === 'recording' && <i className="nvr-rec" />}{cam.name}</span>
       {cam.motionState && cam.motionState.moving && <span className="nvr-motion">движение</span>}
       {off && <span className="nvr-offline">нет связи</span>}
@@ -124,6 +124,12 @@ function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, t
   const at = Math.max(0, cams.findIndex(c => c.id === sel));
   const want = single ? at : Math.max(0, pages.findIndex(pg => pg.some(c => c.id === sel)));
   const [cur, setCur] = useState(want);
+  // Keep nearby pages playing when their combined size is modest; large grids stay on demand.
+  const warmPages = new Set([cur]);
+  let warmCount = (pages[cur] || []).length;
+  for (const i of [cur + 1, cur - 1]) {
+    if (i >= 0 && i < pages.length && warmCount + pages[i].length <= 4) { warmPages.add(i); warmCount += pages[i].length; }
+  }
   const curRef = useRef(want);
   const [dragId, setDragId] = useState(null);
   const drag = useRef(null);
@@ -215,8 +221,8 @@ function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, t
       <div className="nvr-pages" ref={box} onScroll={onScroll} onPointerMove={move} onPointerCancel={cancel}>
         {pages.map((pg, i) => <div key={single ? pg[0].id : 'p' + i} className="nvr-page" ref={el => { pageEls.current[i] = el; }}>
           {pg.map((c, k) => <NvrCell key={c.id} cam={c} box={lays[i].boxes[k]} sel={!single && c.id === sel} drag={dragId === c.id}
-            live={live && i === cur} quality={sound && c.id === sel ? 'main' : single ? quality : 'sub'} muted={!(sound && c.id === sel)} tick={tick}
-            single={single} ptzInfo={c.id === sel ? ptzInfo : undefined} cellRef={el => { cellEls.current[c.id] = el; }} onDown={down(c.id)} onUp={up(c.id)} onHide={editing && onHide ? onHide : null} />)}
+            live={live && warmPages.has(i)} quality={sound && c.id === sel ? 'main' : single ? quality : 'sub'} muted={!(sound && c.id === sel)} tick={tick}
+            single={single} interactive={i === cur} ptzInfo={c.id === sel ? ptzInfo : undefined} cellRef={el => { cellEls.current[c.id] = el; }} onDown={down(c.id)} onUp={up(c.id)} onHide={editing && onHide ? onHide : null} />)}
         </div>)}
       </div>
       {pages.length > 1 && <>

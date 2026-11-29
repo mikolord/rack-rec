@@ -286,7 +286,7 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   const [seg, setSeg] = useState(null);
   const [cur, setCur] = useState(null);
   const [playing, setPlaying] = useState(false);
-  const [pictureZoom, setPictureZoom] = useState(1);
+  const [pictureZoom, setPictureZoom] = useState(1), [picturePan, setPicturePan] = useState({ x: 0, y: 0 });
   const [rate, setRate] = useState(1);
   const [err, setErr] = useState('');
   const [locks, setLocks] = useState([]);
@@ -458,10 +458,10 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
       {cam.record === 'off' && <div className="note">Запись этой камеры выключена: архив пополняться не будет.{onEdit && <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => onEdit(cam.id)}>Включить</button>}</div>}
       <div className="ap-grid"><div className="ap-main">
       <div className="player" ref={box}>
-        <video ref={video} playsInline muted controls={false} style={{ transform: `scale(${pictureZoom})` }} onLoadedMetadata={onMeta} onTimeUpdate={onTime} onEnded={onEnded} onError={onErr}
+        <video ref={video} playsInline muted controls={false} style={{ transform: `translate(${picturePan.x}px, ${picturePan.y}px) scale(${pictureZoom})` }} onLoadedMetadata={onMeta} onTimeUpdate={onTime} onEnded={onEnded} onError={onErr}
           onPlaying={() => { clearWait(); setErr(''); }} onWaiting={watchPlayback}
           onPlay={() => setPlaying(true)} onPause={() => { clearWait(); setPlaying(false); }} onClick={toggle} />
-        {seg && <CameraGesture key={cid} cam={cam} ptz={null} onZoom={setPictureZoom} onTap={toggle} />}
+        {seg && <CameraGesture key={cid} cam={cam} ptz={null} onZoom={setPictureZoom} onPan={setPicturePan} onTap={toggle} />}
         {!seg && !err && <div className="player-msg">{data && data.timeline.length ? 'Нажми ▶ или на шкалу' : days && !days.length ? (cam.record === 'off' ? 'У этой камеры запись выключена — архив пуст' : 'Записей пока нет') : data ? 'За этот день записей нет' : <Spinner />}</div>}
         {err && <div className="player-msg bad">{err}</div>}
         {cur != null && <span className="player-time">{hms(cur)}</span>}

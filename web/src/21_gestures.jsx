@@ -1,12 +1,13 @@
 // Pinch zoom on the picture; PTZ movement remains available from the toolbar.
-function CameraGesture({ cam, ptz, onZoom, demo, onTap }) {
+function CameraGesture({ cam, ptz, onZoom, onPan, demo, onTap }) {
   const root = useRef(null), points = useRef(new Map()), pinch = useRef(null);
+  const pan = useRef({ x: 0, y: 0 });
   const optical = useRef(null), digital = useRef(1), inflight = useRef(false), pending = useRef(null);
   const [label, setLabel] = useState(''), [hint, setHint] = useState(true);
   const timer = useRef(null), alive = useRef(true), suppress = useRef(false), one = useRef(null);
   const capable = !!(ptz && ptz.zoom_range && (demo || canRight(cam, 'manage')));
   useEffect(() => {
-    alive.current = true; optical.current = null; digital.current = 1; onZoom(1);
+    alive.current = true; optical.current = null; digital.current = 1; pan.current = { x: 0, y: 0 }; onZoom(1); if (onPan) onPan(pan.current);
     if (capable) {
       if (demo) optical.current = 0;
       else api('POST', 'cameras/' + cam.id + '/ptz', { op: 'zoom_status' })
@@ -26,13 +27,19 @@ function CameraGesture({ cam, ptz, onZoom, demo, onTap }) {
       .finally(() => { inflight.current = false; if (alive.current) send(); });
   };
   const show = text => { setLabel(text); clearTimeout(timer.current); timer.current = setTimeout(() => setLabel(''), 1800); };
+  const setPan = (x, y, z) => {
+    const r = root.current.getBoundingClientRect();
+    pan.current = { x: clampN(x, -r.width * (z - 1) / 2, r.width * (z - 1) / 2), y: clampN(y, -r.height * (z - 1) / 2, r.height * (z - 1) / 2) };
+    if (onPan) onPan(pan.current);
+  };
   const down = e => {
     if (e.button > 0 || e.target.closest('button')) return;
     points.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (points.current.size === 1) one.current = { x: e.clientX, y: e.clientY, lastY: e.clientY, scroll: false };
+    if (points.current.size === 1) one.current = { x: e.clientX, y: e.clientY, lastY: e.clientY, scroll: false, panX: pan.current.x, panY: pan.current.y, panning: false };
     if (points.current.size === 2) {
       const [a, b] = [...points.current.values()];
-      pinch.current = { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), optical: optical.current, digital: digital.current };
+      const rect = root.current.getBoundingClientRect();
+      pinch.current = { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), optical: optical.current, digital: digital.current, x: (a.x + b.x) / 2 - rect.left - rect.width / 2, y: (a.y + b.y) / 2 - rect.top - rect.height / 2, panX: pan.current.x, panY: pan.current.y };
       suppress.current = true; setHint(false); one.current = null;
       try { for (const id of points.current.keys()) e.currentTarget.setPointerCapture(id); } catch (_) {}
       e.stopPropagation(); e.preventDefault();
@@ -54,10 +61,17 @@ function CameraGesture({ cam, ptz, onZoom, demo, onTap }) {
         if (Math.abs(o - optical.current) > .015) { optical.current = o; pending.current = o; send(); }
         show(d > 1.01 ? 'Цифровой ' + d.toFixed(1) + '×' : 'Оптический ' + Math.round(o * 100) + '%');
       } else { d = clampN(g.digital * ratio, 1, 4); show('Цифровой ' + d.toFixed(1) + '×'); }
-      digital.current = d; onZoom(demo && optical.current !== null ? (1 + optical.current * 3) * d : d); return;
+      digital.current = d; const scale = d / g.digital;
+      setPan(g.x + (g.panX - g.x) * scale, g.y + (g.panY - g.y) * scale, d);
+      onZoom(demo && optical.current !== null ? (1 + optical.current * 3) * d : d); return;
     }
     const g = one.current; if (!g) return;
     const dx = e.clientX - g.x, dy = e.clientY - g.y;
+    if (digital.current > 1.01 && (g.panning || Math.hypot(dx, dy) > 5)) {
+      g.panning = true; suppress.current = true; e.preventDefault(); e.stopPropagation();
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
+      setPan(g.panX + dx, g.panY + dy, digital.current); return;
+    }
     if (g.scroll || (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx))) {
       g.scroll = true; e.preventDefault(); e.stopPropagation();
       const full = root.current.closest('.nvr-full'), list = full && full.querySelector('.nvr-list');
@@ -70,7 +84,7 @@ function CameraGesture({ cam, ptz, onZoom, demo, onTap }) {
     if (pinch.current) { e.preventDefault(); e.stopPropagation(); if (points.current.size < 2) pinch.current = null; one.current = null; return; }
     const g = one.current; one.current = null;
     if (!g) return;
-    if (g.scroll) { e.stopPropagation(); return; }
+    if (g.panning || g.scroll) { e.preventDefault(); e.stopPropagation(); return; }
     const dx = e.clientX - g.x, dy = e.clientY - g.y;
     if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
       const pages = root.current.closest('.nvr-pages');
@@ -91,8 +105,8 @@ function GestureDemo({ kind, onClose }) {
   return ReactDOM.createPortal(<div className="cg-demo">
     <div className="cg-demo-header"><button className="icon-btn" onClick={onClose} aria-label="Закрыть демо"><Icon n="back" /></button><b>{kind === 'ptz' ? 'Демо поворотной камеры' : 'Демо цифрового зума'}</b></div>
     <p>Тестовый экран на этом устройстве. Камеры и записи не создаются.</p>
-    <div className="cg-demo-stage"><div className="cg-demo-picture" style={{ transform: `scale(${zoom}) translate(${offset.x}px, ${offset.y}px)` }}><span>ДЕМО</span><i /><i /><i /></div>
-      <CameraGesture cam={cam} ptz={kind === 'ptz' ? { ptz: true, zoom_range: [0, 1] } : null} demo onZoom={setZoom} />
+    <div className="cg-demo-stage"><div className="cg-demo-picture" style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})` }}><span>ДЕМО</span><i /><i /><i /></div>
+      <CameraGesture cam={cam} ptz={kind === 'ptz' ? { ptz: true, zoom_range: [0, 1] } : null} demo onZoom={setZoom} onPan={setOffset} />
     </div><div className="cg-demo-help">Разведите или сведите два пальца на изображении для изменения масштаба.</div>
   </div>, document.body);
 }

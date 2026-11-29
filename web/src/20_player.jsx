@@ -47,7 +47,7 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
   const [panel, setPanel] = useState('');
   const [ptzInfo, setPtzInfo] = useState(null);
   const [lightInfo, setLightInfo] = useState(null);
-  const [gestureZoom, setGestureZoom] = useState(1);
+  const [gestureZoom, setGestureZoom] = useState(1), [gesturePan, setGesturePan] = useState({ x: 0, y: 0 });
   const [shot, setShot] = useState(null);
   const [flash, setFlash] = useState(0);
   const [gallery, setGallery] = useState(false);
@@ -104,8 +104,8 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
       </div>
       {live ? <>
         <div className="vstage" onClick={() => { if (panel) setPanel(''); else setUi(!ui); }}>
-          <video ref={video} playsInline muted={!sound} autoPlay controls={false} style={{ transform: `scale(${gestureZoom})` }} onPlaying={() => setSt({ phase: 'playing', error: '' })} />
-          {st.phase === 'playing' && <CameraGesture key={cam.id} cam={cam} ptz={ptzInfo} onZoom={setGestureZoom} />}
+          <video ref={video} playsInline muted={!sound} autoPlay controls={false} style={{ transform: `translate(${gesturePan.x}px, ${gesturePan.y}px) scale(${gestureZoom})` }} onPlaying={() => setSt({ phase: 'playing', error: '' })} />
+          {st.phase === 'playing' && <CameraGesture key={cam.id} cam={cam} ptz={ptzInfo} onZoom={setGestureZoom} onPan={setGesturePan} />}
           {st.phase === 'starting' && <div className="state"><Spinner /><div style={{ color: '#9aa1aa', fontSize: 14 }}>Подключаюсь к камере…</div></div>}
           {st.phase === 'error' && <div className="state" onClick={e => e.stopPropagation()}>
             <div><div style={{ fontSize: 17, marginBottom: 6 }}>Не удалось показать поток</div><div style={{ color: '#9aa1aa' }}>{st.error}</div></div>
