@@ -99,6 +99,7 @@ with sync_playwright() as playwright:
           const f=(type,id,x)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerType:'touch',pointerId:id,clientX:r.left+x,clientY:r.top+r.height/2}));
           f('pointerdown',31,100); f('pointerdown',32,200); f('pointermove',32,300); f('pointerup',32,300); f('pointerup',31,100);
         }""")
+        page.wait_for_function("document.querySelector('.ap .player video').style.transform.includes('scale(2)')")
         check('archive video pinch magnifies the image', page.locator('.ap .player video').evaluate("el => el.style.transform.includes('scale(2)')"))
         original_transform = page.locator('.ap .player video').evaluate('el => el.style.transform')
         page.locator('.ap .player .cg-layer').evaluate("""el => {

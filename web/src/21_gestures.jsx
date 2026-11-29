@@ -1,20 +1,20 @@
 // Pinch zoom on the picture; PTZ movement remains available from the toolbar.
 function CameraGesture({ cam, ptz, onZoom, onPan, demo, onTap }) {
   const root = useRef(null), points = useRef(new Map()), pinch = useRef(null);
-  const pan = useRef({ x: 0, y: 0 });
+  const pan = useRef({ x: 0, y: 0 }), displayZoom = useRef(1), frame = useRef(null);
   const optical = useRef(null), digital = useRef(1), inflight = useRef(false), pending = useRef(null);
   const [label, setLabel] = useState(''), [hint, setHint] = useState(true);
   const timer = useRef(null), alive = useRef(true), suppress = useRef(false), one = useRef(null);
   const capable = !!(ptz && ptz.zoom_range && (demo || canRight(cam, 'manage')));
   useEffect(() => {
-    alive.current = true; optical.current = null; digital.current = 1; pan.current = { x: 0, y: 0 }; onZoom(1); if (onPan) onPan(pan.current);
+    alive.current = true; optical.current = null; digital.current = 1; displayZoom.current = 1; pan.current = { x: 0, y: 0 }; onZoom(1); if (onPan) onPan(pan.current);
     if (capable) {
       if (demo) optical.current = 0;
       else api('POST', 'cameras/' + cam.id + '/ptz', { op: 'zoom_status' })
         .then(r => { if (alive.current && r.ok && Number.isFinite(r.position)) optical.current = clampN(r.position, 0, 1); }).catch(() => {});
     }
     const t = setTimeout(() => setHint(false), 6000);
-    return () => { alive.current = false; clearTimeout(t); clearTimeout(timer.current); };
+    return () => { alive.current = false; clearTimeout(t); clearTimeout(timer.current); if (frame.current !== null) cancelAnimationFrame(frame.current); frame.current = null; };
   }, [cam.id, capable]);
   const send = () => {
     if (inflight.current || pending.current === null || !alive.current) return;
@@ -27,10 +27,20 @@ function CameraGesture({ cam, ptz, onZoom, onPan, demo, onTap }) {
       .finally(() => { inflight.current = false; if (alive.current) send(); });
   };
   const show = text => { setLabel(text); clearTimeout(timer.current); timer.current = setTimeout(() => setLabel(''), 1800); };
+  // A single visual update per display frame, even when touch events arrive faster.
+  const publish = () => {
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      if (!alive.current) return;
+      onZoom(displayZoom.current);
+      if (onPan) onPan(pan.current);
+    });
+  };
   const setPan = (x, y, z) => {
     const r = root.current.getBoundingClientRect();
     pan.current = { x: clampN(x, -r.width * (z - 1) / 2, r.width * (z - 1) / 2), y: clampN(y, -r.height * (z - 1) / 2, r.height * (z - 1) / 2) };
-    if (onPan) onPan(pan.current);
+    publish();
   };
   const down = e => {
     if (e.button > 0 || e.target.closest('button')) return;
@@ -61,9 +71,9 @@ function CameraGesture({ cam, ptz, onZoom, onPan, demo, onTap }) {
         if (Math.abs(o - optical.current) > .015) { optical.current = o; pending.current = o; send(); }
         show(d > 1.01 ? 'Цифровой ' + d.toFixed(1) + '×' : 'Оптический ' + Math.round(o * 100) + '%');
       } else { d = clampN(g.digital * ratio, 1, 4); show('Цифровой ' + d.toFixed(1) + '×'); }
-      digital.current = d; const scale = d / g.digital;
+      digital.current = d; displayZoom.current = demo && optical.current !== null ? (1 + optical.current * 3) * d : d; const scale = d / g.digital;
       setPan(g.x + (g.panX - g.x) * scale, g.y + (g.panY - g.y) * scale, d);
-      onZoom(demo && optical.current !== null ? (1 + optical.current * 3) * d : d); return;
+      return;
     }
     const g = one.current; if (!g) return;
     const dx = e.clientX - g.x, dy = e.clientY - g.y;

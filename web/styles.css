@@ -1508,3 +1508,6 @@ html[data-look="aurora"] .cam-connected-row:active { transform: none; }
 .pz-step { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; font-size: 13px; }
 .pz-step label { display: flex; align-items: center; gap: 5px; color: var(--text2); white-space: nowrap; }
 .pz-step input { width: 68px; }
+
+/* Follow the finger directly; smooth transitions lag behind continuous touch input. */
+.nvr-gesture-media, .vstage video, .ap .player video, .ev-preview-stage img, .cg-demo-picture { transition: none; }

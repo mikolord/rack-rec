@@ -92,6 +92,7 @@ with sync_playwright() as playwright:
         }""")
         page.wait_for_function("document.querySelector('.cg-demo-picture').style.transform.includes('scale(2)')")
         check('pinch zooms the demo', page.locator('.cg-demo-picture').evaluate("el => el.style.transform.includes('scale(2)')"))
+        check('zoom does not animate behind the finger', page.locator('.cg-demo-picture').evaluate("el => getComputedStyle(el).transitionDuration === '0s'"))
         pan_before = page.locator('.cg-demo-picture').get_attribute('style')
         page.locator('.cg-demo-stage .cg-layer').evaluate("""el => {
           el.setPointerCapture=()=>{}; const r=el.getBoundingClientRect();
@@ -124,6 +125,7 @@ with sync_playwright() as playwright:
           const fire=(type,id,x)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,pointerType:'touch',clientX:x,clientY:100}));
           fire('pointerdown',1,100); fire('pointerdown',2,200); fire('pointermove',2,300); fire('pointerup',2,300); fire('pointerup',1,100);
         }""")
+        page.wait_for_function('window.__zoom === 2')
         check('digital zoom follows optical maximum', page.evaluate('window.__zoom === 2'))
         page.evaluate("""() => { const root=document.getElementById('gesture-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi; }""")
         page.evaluate("""() => {
@@ -191,6 +193,7 @@ with sync_playwright() as playwright:
           const f=(type,id,x)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,pointerType:'touch',clientX:r.left+x,clientY:r.top+r.height/2}));
           f('pointerdown',21,100); f('pointerdown',22,200); f('pointermove',22,300); f('pointerup',22,300); f('pointerup',21,100);
         }""")
+        page.wait_for_function("document.querySelector('.ev-big').style.transform.includes('scale(2)')")
         check('event image supports pinch zoom', page.locator('.ev-big').evaluate("el => el.style.transform.includes('scale(2)')"))
         page.get_by_role('button', name='Закрыть снимок').click()
         event_root.get_by_role('button', name='В архив').click()
@@ -277,6 +280,26 @@ with sync_playwright() as playwright:
         check('patrol sends camera, positions, durations and schedule', page.evaluate("window.__savedPatrol.cam === '00000001' && window.__savedPatrol.name === 'Ночной' && window.__savedPatrol.presets.join(',') === 'one,two' && window.__savedPatrol.holds.join(',') === '15,30' && window.__savedPatrol.schedule.days.length === 7"))
         dialog.get_by_role('button', name='Закрыть').click()
         page.evaluate("""() => {const root=document.getElementById('patrol-ui-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__origApiPatrol;}""")
+        page.evaluate("""() => {
+          const root=document.createElement('div'); root.id='frame-test'; root.style.cssText='position:fixed;width:300px;height:180px;z-index:9';document.body.appendChild(root);
+          window.__zoomFrames=[]; ReactDOM.render(React.createElement(CameraGesture,{cam:{id:'frame-test'},ptz:null,onZoom:z=>window.__zoomFrames.push(z)}),root);
+        }""")
+        page.wait_for_function('window.__zoomFrames.length > 0')
+        counts = page.evaluate("""() => {
+          const oldRaf=window.requestAnimationFrame, oldCancel=window.cancelAnimationFrame, callbacks=[];
+          window.requestAnimationFrame=f=>{ callbacks.push(f); return 99; }; window.cancelAnimationFrame=()=>{};
+          const el=document.querySelector('#frame-test .cg-layer'); el.setPointerCapture=()=>{};
+          const f=(type,id,x)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,pointerType:'touch',clientX:x,clientY:100}));
+          const initial=window.__zoomFrames.length;
+          f('pointerdown',1,100);f('pointerdown',2,200);f('pointermove',2,230);f('pointermove',2,260);f('pointermove',2,300);f('pointerup',2,300);f('pointerup',1,100);
+          const queued=callbacks.length, before=window.__zoomFrames.length-initial;
+          callbacks.forEach(cb=>cb());
+          const after=window.__zoomFrames.length-initial, final=window.__zoomFrames.at(-1);
+          window.requestAnimationFrame=oldRaf;window.cancelAnimationFrame=oldCancel;
+          return {queued,before,after,final};
+        }""")
+        check('touch updates are coalesced into one frame', counts == {'queued': 1, 'before': 0, 'after': 1, 'final': 2})
+        page.evaluate("""() => {const root=document.getElementById('frame-test'); ReactDOM.unmountComponentAtNode(root); root.remove();}""")
         crowd['enabled'] = True
         page.reload()
         page.get_by_role('button', name='Действия: Test One').wait_for()
