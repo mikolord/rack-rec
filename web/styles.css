@@ -1511,3 +1511,21 @@ html[data-look="aurora"] .cam-connected-row:active { transform: none; }
 
 /* Follow the finger directly; smooth transitions lag behind continuous touch input. */
 .nvr-gesture-media, .vstage video, .ap .player video, .ev-preview-stage img, .cg-demo-picture { transition: none; }
+
+/* Compact settings navigation and panels */
+html[data-look="aurora"] .settings .set-side > .page-head { margin: 4px 2px 14px; }
+html[data-look="aurora"] .settings .set-side > .page-head h2 { font-size: 28px; letter-spacing: -.025em; }
+html[data-look="aurora"] .settings .set-me { padding: 10px 12px; margin-bottom: 18px; border-radius: 14px; }
+html[data-look="aurora"] .settings .set-me img { width: 42px; height: 42px; border-radius: 12px; }
+html[data-look="aurora"] .settings .set-me b { font-size: 16px; }
+html[data-look="aurora"] .settings .set-me small { font-size: 12px; }
+html[data-look="aurora"] .settings .set-group-label { margin: 0 12px 6px; color: var(--text2); font-size: 12px; font-weight: 500; }
+html[data-look="aurora"] .settings .set-group { margin-bottom: 16px; border-radius: 14px; }
+html[data-look="aurora"] .settings .set-cell { min-height: 44px; gap: 11px; padding: 0 12px; font-size: 15px; }
+html[data-look="aurora"] .settings .set-cell + .set-cell::before { left: 51px; }
+html[data-look="aurora"] .settings .set-tile { width: 28px; height: 28px; border-radius: 7px; }
+html[data-look="aurora"] .settings .set-tile svg.ic { width: 17px; height: 17px; }
+html[data-look="aurora"] .settings .set-pane > .page-head { margin: 8px 2px 14px; }
+html[data-look="aurora"] .settings .set-pane > .page-head h2 { font-size: 27px; }
+html[data-look="aurora"] .settings .set-pane > .panel { margin-bottom: 12px; border-radius: 15px; }
+html[data-look="aurora"] .settings.set-split.wide { grid-template-columns: 280px 1fr; gap: 24px; }

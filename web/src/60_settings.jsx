@@ -371,10 +371,11 @@ function AiSettings() {
 
 // [id, title, admin only, icon, tile colour, group]
 const SET_SECS = [
-  ['net', 'Сеть', true, 'net', '#0a84ff', 1], ['disk', 'Диск и запись', true, 'disk', '#8e8e93', 1],
-  ['notify', 'Уведомления', true, 'bell', '#ff3b30', 2], ['rules', 'Правила', true, 'joy', '#ff9f0a', 2], ['privacy', 'Конфиденциальность', false, 'lock', '#5856d6', 2],
-  ['users', 'Пользователи', true, 'person', '#0a84ff', 2], ['share', 'Общий доступ', true, 'share', '#34c759', 2], ['journal', 'Журнал', true, 'list', '#30d158', 2],
-  ['update', 'Обновление', true, 'up', '#ff9500', 3], ['ai', 'AI-функции', true, 'spark', '#af52de', 3], ['about', 'О программе', false, 'info', '#636366', 3],
+  ['users', 'Пользователи', true, 'user', '#0a84ff', 1], ['privacy', 'Безопасность', false, 'lock', '#5856d6', 1],
+  ['net', 'Сеть', true, 'net', '#0a84ff', 2], ['disk', 'Диск и запись', true, 'disk', '#8e8e93', 2],
+  ['notify', 'Уведомления', true, 'bell', '#ff3b30', 2], ['rules', 'Правила', true, 'joy', '#ff9f0a', 2],
+  ['share', 'Общий доступ', true, 'share', '#34c759', 3], ['journal', 'Журнал', true, 'list', '#30d158', 3],
+  ['about', 'Система', false, 'info', '#636366', 3],
 ];
 
 function useWide(q) {
@@ -410,7 +411,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
   const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false);
   const secs = SET_SECS.filter(x => admin || !x[2]);
-  const [sec0, setSec] = useState(lsGet('rr_set_sec', 'about'));
+  const [sec0, setSec] = useState(() => { const saved = lsGet('rr_set_sec', 'about'); return saved === 'update' || saved === 'ai' ? 'about' : saved; });
   const sec = secs.some(x => x[0] === sec0) ? sec0 : secs[0][0];
   const wide = useWide('(min-width: 900px)');
   const [opened, setOpened] = useState(() => { const o = lsGet('rr_set_open', '') === '1'; lsSet('rr_set_open', ''); return o; });   // phone: list → section → «‹ Настройки»; quick settings open a section directly
@@ -434,11 +435,11 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
           <span><b>{(s.settings || {}).name || 'Rack Rec'}</b><small>{s.user ? s.user.name + ' · ' + (s.user.role === 'admin' ? 'администратор' : 'зритель') : 'администратор'} · версия {s.version}</small></span>
           <Icon n="chev" />
         </button>
-        {[1, 2, 3].map(g => { const items = secs.filter(x => x[5] === g); return items.length ? <div key={g} className="set-group">
+        {[1, 2, 3].map(g => { const items = secs.filter(x => x[5] === g); return items.length ? <div key={g} className="set-section"><div className="set-group-label">{['', 'Учётные записи', 'Регистратор', 'Дополнительно'][g]}</div><div className="set-group">
           {items.map(([k, l, , ic, col]) => <button key={k} className={'set-cell' + (wide && sec === k ? ' on' : '')} onClick={() => pick(k)}>
             <SetTile icon={ic} color={col} /><span>{l}</span><Icon n="chev" />
           </button>)}
-        </div> : null; })}
+        </div></div> : null; })}
       </aside>}
       {showPane && <div className="set-pane" key={sec}>
       {!wide && <button className="nav-back" onClick={() => setOpened(false)}><Icon n="back" />Настройки</button>}
@@ -464,8 +465,6 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
         {admin && <ExtList list={EXT.settings} section="privacy" s={s} />}
       </>}
       {sec === 'share' && <><SharePanel s={s} /><ExtList list={EXT.settings} section="share" s={s} /></>}
-      {sec === 'update' && <><UpdatePanel s={s} /><ExtList list={EXT.settings} section="update" s={s} /></>}
-      {sec === 'ai' && <><AiSettings /><ExtList list={EXT.settings} section="ai" s={s} /></>}
       {sec === 'about' && <>
         {admin && <RecName s={s} />}
         <section className="panel">
@@ -481,7 +480,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
           <div className="kv"><span>Работает</span><b>{up < 3600 ? Math.round(up / 60) + ' мин' : up < 86400 ? Math.round(up / 3600) + ' ч' : Math.round(up / 86400) + ' дн'}</b></div>
           <div className="kv"><span>Камер</span><b>{(s.cameras || []).length}</b></div>
         </section>
-        {admin && <ExtList list={EXT.settings} section="about" s={s} />}
+        {admin && <><ExtList list={EXT.settings} section="update" s={s} /><ExtList list={EXT.settings} section="about" s={s} /><ExtList list={EXT.settings} section="ai" s={s} /></>}
         <button className="btn danger wide-btn" onClick={onLogout}><Icon n="logout" /> Выйти</button>
       </>}
       </div>}
