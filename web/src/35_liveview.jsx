@@ -322,7 +322,7 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
     <div className={'nvr-full' + (leaving ? ' out' : '')}>
       <div className="nvr-bar">
         <button className="nvr-back" onClick={back} aria-label="Назад"><Icon n="back" /></button>
-        <b key={inArch ? 'a' : 'l'} className="nvr-btitle">{inArch ? <>Архив<small>{cam && cam.name}</small></> : name}</b>
+        <b key={inArch ? 'a' : 'l'} className="nvr-btitle">{inArch ? <>Архив<small>{name}{cam ? ' · ' + cam.name : ''}</small></> : name}</b>
         {!inArch && admin && <button className="nvr-hbtn nvr-bset" onClick={onRecSettings} aria-label="Настройки регистратора"><Icon n="gear" /><span>Настройки</span></button>}
       </div>
       <div className="nvr-body">

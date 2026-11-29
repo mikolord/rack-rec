@@ -27,7 +27,7 @@ function EventsTab({ s, onArchive }) {
     group.events.push(e); day.count++;
   });
   const toggleDay = day => setDays(o => ({ ...o, [day]: !(o[day] !== undefined ? o[day] : day === grouped[0].day) }));
-  return <div className="events">
+  return <div className={"events" + (compact ? " ev-compact" : "")}>
     <div className="page-head"><h2>События</h2><button className="btn sm" onClick={load}><Icon n="refresh" /> Обновить</button></div>
     <div className="row ev-filters">
       <Select className="compact" title="Камера" value={cam} onChange={setCam} options={[{ value: '', label: 'Все камеры', icon: 'grid' }, ...cams.map(c => ({ value: c.id, label: c.name, dot: c.online === false ? 'off' : c.enabled ? 'on' : 'idle' }))]} />

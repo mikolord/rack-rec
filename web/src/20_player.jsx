@@ -129,29 +129,46 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
 
 // Pan/tilt/zoom for cameras that can turn (the window asks GET .../ptz once and passes it here)
 function Ptz({ cam, info, setInfo }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [knob, setKnob] = useState({ x: 0, y: 0 });
+  const active = useRef(false), inflight = useRef(false), timer = useRef(null), vec = useRef({ x: 0, y: 0 }), alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; active.current = false; clearTimeout(timer.current); }; }, [cam.id]);
   if (!info || !info.ptz) return null;
   const go = async body => {
-    if (busy) return;
+    if (busy || inflight.current) return;
     setBusy(true);
     const r = await api('POST', 'cameras/' + cam.id + '/ptz', body).catch(e => ({ ok: false, error: e.message }));
     if (!r.ok) toast(r.error, true);
-    setBusy(false);
+    if (alive.current) setBusy(false);
   };
-  const mv = (x, y, zoom = 0) => go({ op: 'move', x, y, zoom, seconds: 0.4 });
+  const pump = () => {
+    if (!active.current || inflight.current || !alive.current) return;
+    const v = vec.current; if (Math.hypot(v.x, v.y) < .15) return;
+    inflight.current = true;
+    api('POST', 'cameras/' + cam.id + '/ptz', { op: 'move', x: v.x * .65, y: -v.y * .65, zoom: 0, seconds: .35 })
+      .then(r => { if (!r.ok) { active.current = false; if (alive.current) toast(r.error || 'Не удалось повернуть камеру', true); } })
+      .catch(e => { active.current = false; if (alive.current) toast(e.message, true); })
+      .finally(() => { inflight.current = false; if (active.current && alive.current) timer.current = setTimeout(pump, 30); });
+  };
+  const moveStick = e => {
+    if (!active.current) return;
+    e.preventDefault();
+    const r = e.currentTarget.getBoundingClientRect(), dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    const len = Math.hypot(dx, dy), mag = Math.min(1, len / (r.width * .36));
+    vec.current = len ? { x: dx / len * mag, y: dy / len * mag } : { x: 0, y: 0 };
+    setKnob({ x: vec.current.x * 35, y: vec.current.y * 35 }); pump();
+  };
+  const stopStick = e => { if (!active.current) return; e.preventDefault(); active.current = false; vec.current = { x: 0, y: 0 }; clearTimeout(timer.current); setKnob({ x: 0, y: 0 }); };
   const save = async () => { const n = await askText('Запомнить позицию', 'Позиция ' + ((info.presets || []).length + 1), { label: 'Название', ok: 'Запомнить' }); if (n) go({ op: 'save', name: n }).then(() => api('GET', 'cameras/' + cam.id + '/ptz').then(setInfo)); };
-  return (
-    <div className={'ptz' + (busy ? ' busy' : '')}>
-      <div className="ptz-pad">
-        <span /><button onClick={() => mv(0, 0.5)} aria-label="Вверх"><Icon n="up2" /></button><span />
-        <button onClick={() => mv(-0.5, 0)} aria-label="Влево"><Icon n="back" /></button><span className="ptz-c" /><button onClick={() => mv(0.5, 0)} aria-label="Вправо"><Icon n="chev" /></button>
-        <span /><button onClick={() => mv(0, -0.5)} aria-label="Вниз"><Icon n="down2" /></button><span />
-      </div>
-      <div className="ptz-side">
-        {(info.presets || []).length > 0 && <Select className="ptz-presets compact" title="Перейти к позиции" value="" placeholder="Позиции" onChange={v => go({ op: 'goto', preset: v })}
-          options={info.presets.map(p => ({ value: p.token, label: p.name || p.token, icon: 'spark' }))} />}
-        <button className="vpill" onClick={save}>Запомнить</button>
-      </div>
+  return <div className={'ptz' + (busy ? ' busy' : '')}>
+    <div className="ptz-stick" role="application" aria-label="Джойстик поворота камеры" tabIndex={0}
+      onPointerDown={e => { if (e.button > 0 || busy) return; e.preventDefault(); active.current = true; try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {} moveStick(e); }}
+      onPointerMove={moveStick} onPointerUp={stopStick} onPointerCancel={stopStick} onLostPointerCapture={stopStick}
+      onKeyDown={e => { const dirs = { ArrowLeft: [-.5, 0], ArrowRight: [.5, 0], ArrowUp: [0, .5], ArrowDown: [0, -.5] }; if (dirs[e.key] && !e.repeat) { e.preventDefault(); go({ op: 'move', x: dirs[e.key][0], y: dirs[e.key][1], zoom: 0, seconds: .35 }); } }}>
+      <i className="ptz-stick-cross" /><i className="ptz-stick-knob" style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }} />
     </div>
-  );
+    <div className="ptz-side">
+      {(info.presets || []).length > 0 && <Select className="ptz-presets compact" title="Перейти к позиции" value="" placeholder="Позиции" onChange={v => go({ op: 'goto', preset: v })} options={info.presets.map(p => ({ value: p.token, label: p.name || p.token, icon: 'spark' }))} />}
+      <button className="vpill" onClick={save}>Запомнить</button>
+    </div>
+  </div>;
 }

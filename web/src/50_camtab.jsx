@@ -131,7 +131,7 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
       <div className="page-head"><h2>Камеры</h2></div>
 
       <section className="cam-section cam-section-connected" aria-label="Подключённые камеры">
-        <div className="cam-section-head"><div><h3>Подключённые</h3><p>Ваши камеры и управление ими</p></div><div className="cam-view-actions"><span className="cam-section-count">{cams.length}</span><button type="button" className="cam-view-toggle" onClick={() => setCompact(x => { lsSet('rr_cam_compact', x ? '0' : '1'); return !x; })} aria-label={compact ? 'Показать камеры с превью' : 'Показать камеры списком'} title={compact ? 'Показать с превью' : 'Показать списком'}><Icon n={compact ? 'camera' : 'list'} /></button></div></div>
+        <div className="cam-section-head"><div><h3>Подключённые</h3><p>Ваши камеры и управление ими</p></div><div className="cam-view-actions"><span className="cam-section-count">{cams.length}</span><button type="button" className="cam-view-toggle" onClick={() => setCompact(x => { lsSet('rr_cam_compact', x ? '0' : '1'); return !x; })} aria-label={compact ? 'Показать камеры с превью' : 'Показать камеры списком'} title={compact ? 'Показать с превью' : 'Показать списком'}><Icon n={compact ? 'camera' : 'list'} /><span>Вид</span></button></div></div>
         {cams.length ? <div className="list cam-connected-list" role="region" aria-label="Список подключённых камер" tabIndex={0}>{cams.map(c => <CamRow key={c.id} cam={c} compact={compact} onView={onView} onEdit={onEdit} reload={reload} />)}</div> : null}
         {!cams.length && <div className="cam-empty">Пока нет подключённых камер</div>}
       </section>

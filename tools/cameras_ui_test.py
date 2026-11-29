@@ -185,9 +185,31 @@ with sync_playwright() as playwright:
         page.get_by_role('button', name='Закрыть снимок').click()
         event_root.get_by_role('button', name='В архив').click()
         check('event opens the camera archive', page.evaluate("window.__eventArchive === '00000001'"))
+        photo_height = event_root.locator('.ev-group-head').bounding_box()['height']
         event_root.get_by_role('button', name='Показать события списком').click()
         check('compact event view hides thumbnails', event_root.locator('.ev-group-head img, .ev-entry-head img').count() == 0)
+        check('compact event group is thinner', event_root.locator('.ev-group-head').bounding_box()['height'] < photo_height)
         page.evaluate("""() => {const root=document.getElementById('events-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi;}""")
+        page.evaluate("""() => {
+          window.__originalApi=window.api; window.__ptzCalls=[]; window.__ptzActive=0; window.__ptzMax=0;
+          window.api=(method,path,body)=>{ window.__ptzCalls.push(body); window.__ptzActive++; window.__ptzMax=Math.max(window.__ptzMax,window.__ptzActive); return new Promise(resolve=>setTimeout(()=>{window.__ptzActive--;resolve({ok:true});},100)); };
+          const root=document.createElement('div'); root.id='ptz-stick-test'; root.style.cssText='position:fixed;left:0;top:0;width:300px;height:300px;z-index:100';document.body.appendChild(root);
+          ReactDOM.render(React.createElement(Ptz,{cam:{id:'00000001'},info:{ptz:true,presets:[]},setInfo:()=>{}}),root);
+        }""")
+        stick = page.locator('#ptz-stick-test .ptz-stick')
+        stick.wait_for()
+        rect = stick.bounding_box()
+        x, y = rect['x'] + rect['width']/2, rect['y'] + rect['height']/2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x+45, y-15, steps=4)
+        page.wait_for_timeout(260)
+        page.mouse.up()
+        count = page.evaluate('window.__ptzCalls.length')
+        page.wait_for_timeout(350)
+        check('PTZ stick sends bounded movement without overlapping', count > 0 and page.evaluate("window.__ptzMax === 1 && window.__ptzCalls.every(c => c.op === 'move' && c.seconds <= .35 && c.x > 0)") )
+        check('PTZ stick sends no new commands after release', page.evaluate('window.__ptzCalls.length') == count)
+        page.evaluate("""() => {const root=document.getElementById('ptz-stick-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi;}""")
         crowd['enabled'] = True
         page.reload()
         page.get_by_role('button', name='Действия: Test One').wait_for()
