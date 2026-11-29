@@ -78,16 +78,19 @@ function nvrLayout(n) {
 }
 const pct = v => (v * 100).toFixed(4) + '%';
 
-function NvrCell({ cam, box, sel, drag, live, quality, muted, tick, cellRef, onDown, onUp, onHide }) {
+function NvrCell({ cam, box, sel, drag, live, quality, muted, tick, cellRef, onDown, onUp, onHide, single, ptzInfo }) {
   const video = useRef(null);
   const [st, setSt] = useState({ phase: 'starting', error: '' });
   const [t2, setT2] = useState(0);
+  const [gesturePtz, setGesturePtz] = useState(false), [gestureZoom, setGestureZoom] = useState(1);
+  useEffect(() => { let alive = true; setGesturePtz(false); setGestureZoom(1); if (single && live && !cam.demo && canRight(cam, 'manage')) { if (ptzInfo !== undefined) setGesturePtz(!!(ptzInfo && ptzInfo.ptz)); else api('GET', 'cameras/' + cam.id + '/ptz').then(r => { if (alive) setGesturePtz(!!r.ptz); }).catch(() => {}); } return () => { alive = false; }; }, [cam.id, single, live, ptzInfo]);
   const off = cam.online === false;
   return (
     <div ref={cellRef} className={'nvr-cell' + (sel ? ' picked' : '') + (off ? ' off' : '') + (drag ? ' drag' : '')}
       style={{ left: `calc(${pct(box.x)} + 1px)`, top: `calc(${pct(box.y)} + 1px)`, width: `calc(${pct(box.w)} - 2px)`, height: `calc(${pct(box.h)} - 2px)` }}
       onPointerDown={onDown} onPointerUp={onUp} onContextMenu={e => e.preventDefault()}>
-      {live ? <LiveVideo key={tick} video={video} cam={cam} st={st} setSt={setSt} tick={t2} setTick={setT2} quality={quality} muted={muted} /> : <SnapImg cam={cam} />}
+      <div className="nvr-gesture-media" style={{ transform: `scale(${gestureZoom})` }}>{live ? <LiveVideo key={tick} video={video} cam={cam} st={st} setSt={setSt} tick={t2} setTick={setT2} quality={quality} muted={muted} /> : <SnapImg cam={cam} />}</div>
+      {single && live && <CameraGesture key={cam.id} cam={cam} ptz={gesturePtz} onZoom={setGestureZoom} />}
       <span className="nvr-label">{cam.rec && cam.rec.state === 'recording' && <i className="nvr-rec" />}{cam.name}</span>
       {cam.motionState && cam.motionState.moving && <span className="nvr-motion">движение</span>}
       {off && <span className="nvr-offline">нет связи</span>}
@@ -99,7 +102,7 @@ function NvrCell({ cam, box, sel, drag, live, quality, muted, tick, cellRef, onD
 // The wall of one recorder: pages scroll sideways (scroll-snap), only the visible page plays live.
 // editing (after a long press): the windows jiggle, a camera follows the finger at once, «−» hides it; the bar under the card
 // sets how many cameras each window holds. Without setEditing (the «Ещё» page) a long press only swaps two cameras.
-function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, tick, wallRef, onSwap, sizes, editing, setEditing, onHide, onPage }) {
+function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, tick, wallRef, onSwap, sizes, editing, setEditing, onHide, onPage, ptzInfo }) {
   const box = useRef(null);
   const pageEls = useRef({});
   const cellEls = useRef({});
@@ -155,7 +158,7 @@ function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, t
   const down = id => e => {
     const t = tap.current;
     t.x = e.clientX; t.y = e.clientY; t.dragged = false; clearTimeout(t.timer);
-    if (single && !setEditing) return;
+    if (single) return;
     if (!onSwap && !setEditing) return;
     const pid = e.pointerId, target = e.currentTarget;
     const start = () => {
@@ -201,7 +204,7 @@ function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, t
         {pages.map((pg, i) => <div key={single ? pg[0].id : 'p' + i} className="nvr-page" ref={el => { pageEls.current[i] = el; }}>
           {pg.map((c, k) => <NvrCell key={c.id} cam={c} box={lays[i].boxes[k]} sel={!single && c.id === sel} drag={dragId === c.id}
             live={live && i === cur} quality={sound && c.id === sel ? 'main' : single ? quality : 'sub'} muted={!(sound && c.id === sel)} tick={tick}
-            cellRef={el => { cellEls.current[c.id] = el; }} onDown={down(c.id)} onUp={up(c.id)} onHide={editing && onHide ? onHide : null} />)}
+            single={single} ptzInfo={c.id === sel ? ptzInfo : undefined} cellRef={el => { cellEls.current[c.id] = el; }} onDown={down(c.id)} onUp={up(c.id)} onHide={editing && onHide ? onHide : null} />)}
         </div>)}
       </div>
       {pages.length > 1 && <>
@@ -267,6 +270,7 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
   const [flash, setFlash] = useState(0);
   const [shot, setShot] = useState(null);
   const [ptz, setPtz] = useState(null);
+  const [lightInfo, setLightInfo] = useState(null);
   const [arch, openArch, closeArch] = useLeave(260);
   const [leaving, setLeaving] = useState(false);
   const hidden = useHidden();
@@ -274,7 +278,7 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
   const cam = cams.find(c => c.id === sel) || cams[0];
   useEffect(() => { if (start === 'archive') openArch(); }, []);
   useEffect(() => { document.documentElement.classList.add('viewer-open'); return () => document.documentElement.classList.remove('viewer-open'); }, []);
-  useEffect(() => { setPtz(null); setPanel(''); if (cam && !cam.demo) api('GET', 'cameras/' + cam.id + '/ptz').then(setPtz).catch(() => setPtz({ ptz: false })); }, [cam && cam.id]);
+  useEffect(() => { let alive = true; setPtz(null); setLightInfo(null); setPanel(''); if (cam && canRight(cam, 'manage')) { if (!cam.demo) api('GET', 'cameras/' + cam.id + '/ptz').then(r => { if (alive) setPtz(r); }).catch(() => {}); api('GET', 'cameras/' + cam.id + '/light').then(r => { if (alive) setLightInfo(r); }).catch(() => {}); } return () => { alive = false; }; }, [cam && cam.id]);
   // the archive and the live picture don't need both: when the archive opens we stop the live streams,
   // otherwise the NAS keeps transcoding for nobody and the archive crawls
   useEffect(() => {
@@ -310,7 +314,7 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
     { id: 'arch', icon: 'film', label: 'Архив', on: () => { setPanel(''); openArch(); }, show: canRight(cam, 'archive') },
     { id: 'shot', icon: 'camera', label: 'Снимок', on: take, show: canRight(cam, 'manage') },
     { id: 'ptz', icon: 'joy', label: 'Поворот', on: () => setPanel(panel === 'ptz' ? '' : 'ptz'), show: !!(ptz && ptz.ptz && canRight(cam, 'manage')), act: panel === 'ptz' },
-    { id: 'light', icon: 'bulb', label: 'Свет', on: () => setPanel(panel === 'light' ? '' : 'light'), show: canRight(cam, 'manage'), act: panel === 'light' },
+    { id: 'light', icon: 'bulb', label: 'Свет', on: () => setPanel(panel === 'light' ? '' : 'light'), show: canRight(cam, 'manage') && hasCameraLight(cam, lightInfo), act: panel === 'light' },
     { id: 'gal', icon: 'photos', label: 'Снимки', on: () => setGallery(true) },
   ].filter(a => a.show !== false);
   const inArch = !!arch;
@@ -326,7 +330,7 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
           <div className="nvr-top">
             <div className="nvr-stage">
               <NvrWall cams={cams} sel={cam && cam.id} setSel={setSel} single={single} setSingle={setSingle} live={live && !hidden && !paused && !inArch}
-                quality={quality} sound={sound} tick={0} wallRef={wall} onSwap={onSwap} sizes={sizes} />
+                quality={quality} sound={sound} tick={0} wallRef={wall} onSwap={onSwap} sizes={sizes} ptzInfo={ptz} />
               {flash > 0 && <i key={flash} className="feed-flash" onAnimationEnd={() => setFlash(0)} />}
               {shot && <button key={shot.n} className="vshot" onClick={() => { setShot(null); setGallery(true); }} aria-label="Открыть снимки"><img src={shot.url} alt="" /></button>}
             </div>
@@ -346,8 +350,8 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
               <span className="nvr-thumb"><CamThumb id={c.id} />{on && <em><Icon n="play" />Просмотр</em>}</span>
               <span className="nvr-rname"><b>{c.name}</b><small>{c.online === false ? 'нет связи' : c.rec && c.rec.state === 'recording' ? 'идёт запись' : c.online ? 'на связи' : ''}{c.height ? ' · ' + c.height + 'p' : ''}</small></span>
               <span className="nvr-rbtns">
-                <button className={'nvr-chip' + (fav ? ' on' : '')} onClick={e => { e.stopPropagation(); toggleFav(c.id); }}><Icon n="star" /><span>Избранное</span></button>
-                {admin && onEdit && <button className="nvr-chip" onClick={e => { e.stopPropagation(); onEdit(c.id); }}><Icon n="gear" /><span>Настройки</span></button>}
+                <button className={'nvr-chip' + (fav ? ' on' : '')} aria-label={fav ? 'Убрать из избранного' : 'В избранное'} aria-pressed={fav} onClick={e => { e.stopPropagation(); toggleFav(c.id); }}><Icon n="star" /></button>
+                {admin && onEdit && <button className="nvr-chip" aria-label="Настройки камеры" onClick={e => { e.stopPropagation(); onEdit(c.id); }}><Icon n="gear" /></button>}
               </span>
             </div>;
           })}</div>
