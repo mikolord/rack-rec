@@ -86,8 +86,8 @@ function LightPanel({ cam, onClose }) {
       {d.ircut && <><div className="light-caption">Режим изображения</div><IrSeg d={d} op={op} /><div className="light-explain">Авто — камера сама выбирает день или ночь.</div></>}
       {pairs.map(p => <div key={p.name} className="vpanel-row"><span><Icon n="bulb" /> {p.relay ? 'Подсветка' : p.name}</span>
         <span className="vpanel-btns">
-          {(p.on || p.relay) && <button onClick={() => op(p.relay ? { op: 'relay', token: p.relay, on: true } : { op: 'aux', cmd: p.on }).then(ok => ok && toast(p.name + ': включена'))}>Включить</button>}
-          {(p.off || p.relay) && <button onClick={() => op(p.relay ? { op: 'relay', token: p.relay, on: false } : { op: 'aux', cmd: p.off }).then(ok => ok && toast(p.name + ': выключена'))}>Выключить</button>}
+          {(p.on || p.relay) && <button onClick={() => op(p.relay ? { op: 'relay', token: p.relay, on: true } : { op: 'aux', cmd: p.on }).then(ok => ok && toast('Команда отправлена. Камера не сообщает состояние света'))}>Включить</button>}
+          {(p.off || p.relay) && <button onClick={() => op(p.relay ? { op: 'relay', token: p.relay, on: false } : { op: 'aux', cmd: p.off }).then(ok => ok && toast('Команда отправлена. Камера не сообщает состояние света'))}>Выключить</button>}
         </span></div>)}
       {!d.ircut && !pairs.length && <div className="vpanel-msg">Камера не сообщила о доступном управлении светом</div>}
     </>}

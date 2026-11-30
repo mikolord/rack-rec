@@ -3,7 +3,7 @@
 - lights: PTZ «auxiliary commands» the camera lists itself (Hikvision/Tiandy/Dahua name them tt:Light|On, tt:IRLamp|On,
   tt:Wiper|On …) and relay outputs (some cameras wire a white light or a siren to a relay).
 Nothing is guessed: only what the camera reports is offered."""
-import contextlib, re
+import contextlib, re, time
 from . import onvif
 
 IMG = 'http://www.onvif.org/ver20/imaging/wsdl'
@@ -112,6 +112,19 @@ def set_ircut(ip, user, pw, mode):
         c.call('<timg:SetImagingSettings xmlns:timg="%s"><timg:VideoSourceToken>%s</timg:VideoSourceToken>'
                '<timg:ImagingSettings><tt:IrCutFilter>%s</tt:IrCutFilter></timg:ImagingSettings>'
                '<timg:ForcePersistence>true</timg:ForcePersistence></timg:SetImagingSettings>' % (IMG, onvif.esc(src), mode), img)
+        # Some devices acknowledge the write but silently keep the previous mode.
+        observed = ''
+        for attempt in range(3):
+            if attempt:
+                time.sleep(0.4)
+            try:
+                state = c.call('<timg:GetImagingSettings xmlns:timg="%s"><timg:VideoSourceToken>%s</timg:VideoSourceToken></timg:GetImagingSettings>' % (IMG, onvif.esc(src)), img)
+                observed = next((e.text.strip().upper() for e in state.iter() if onvif.tag(e) == 'IrCutFilter' and e.text), '')
+                if observed == mode:
+                    return
+            except onvif.OnvifError:
+                continue
+        raise onvif.OnvifError('Камера приняла команду, но не подтвердила смену режима день/ночь')
 
 
 def aux(ip, user, pw, cmd):
