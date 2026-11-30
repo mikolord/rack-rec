@@ -4,7 +4,7 @@
   tt:Wiper|On …) and relay outputs (some cameras wire a white light or a siren to a relay).
 Nothing is guessed: only what the camera reports is offered."""
 import contextlib, re, time
-from . import onvif
+from . import onvif, tiandy_light
 
 IMG = 'http://www.onvif.org/ver20/imaging/wsdl'
 PTZ = 'http://www.onvif.org/ver20/ptz/wsdl'
@@ -79,6 +79,14 @@ def state(ip, user, pw):
                     out['ircut'] = {'mode': mode, 'modes': [m for m in IRCUT if m in (modes or IRCUT)]}
             except onvif.OnvifError:
                 pass
+        if out['ircut']:
+            try:
+                if 'tiandy' in c.info().get('manufacturer', '').lower():
+                    vendor_state = tiandy_light.state(c)
+                    if vendor_state:
+                        out['ircut'] = vendor_state
+            except onvif.OnvifError:
+                pass
         ptz = _xaddr(c, 'PTZ')
         if ptz:
             try:
@@ -106,6 +114,14 @@ def set_ircut(ip, user, pw, mode):
     if mode not in IRCUT:
         raise ValueError('Режим: AUTO | ON | OFF')
     with session(ip, user, pw) as c:
+        try:
+            vendor = 'tiandy' in c.info().get('manufacturer', '').lower()
+            vendor_state = tiandy_light.state(c) if vendor else None
+        except onvif.OnvifError:
+            vendor_state = None
+        if vendor_state:
+            tiandy_light.set_mode(c, mode)
+            return
         img, src = _xaddr(c, 'Imaging'), _source(c)
         if not img or not src:
             raise onvif.OnvifError('Камера не даёт менять изображение по ONVIF')
