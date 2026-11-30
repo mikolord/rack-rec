@@ -240,6 +240,7 @@ def token_set(h, app, match):
 
 @ext.route('POST', r'update/check')
 def check_route(h, app, match):
+    h.body()
     global _latest
     from .server import VERSION
     try:
@@ -251,7 +252,8 @@ def check_route(h, app, match):
 
 @ext.route('POST', r'update/apply')
 def apply(h, app, match):
-    if h.confirm(what='обновление программы'):
+    data = h.body()
+    if h.confirm(data, what='обновление программы'):
         return
     from .server import VERSION
     if not _can_apply():
@@ -270,7 +272,8 @@ def apply(h, app, match):
 
 @ext.route('POST', r'update/rollback')
 def rollback(h, app, match):
-    if h.confirm(what='откат программы'):
+    data = h.body()
+    if h.confirm(data, what='откат программы'):
         return
     if not _can_apply():
         return h.err(400, 'Откат доступен только в Docker')

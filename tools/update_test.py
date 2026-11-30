@@ -1,6 +1,7 @@
 """Safe GitHub updates: private access, archive validation, boot and rollback."""
 import contextlib
 import http.cookiejar
+import http.client
 import io
 import json
 import os
@@ -156,6 +157,19 @@ with TestServer() as s:
     check('anonymous cannot access updates', s.call('GET', '/api/update', anon=True)[0] == 401)
     status = s.call('GET', '/api/update')[1]
     check('administrator sees no token', status.get('configured') is False and 'token' not in status)
+    jar = next(handler.cookiejar for handler in s.op.handlers if hasattr(handler, 'cookiejar'))
+    cookie = next(iter(jar))
+    connection = http.client.HTTPConnection('127.0.0.1', s.port, timeout=10)
+    headers = {'Cookie': cookie.name + '=' + cookie.value, 'Content-Type': 'application/json'}
+    for endpoint in ('check', 'apply', 'rollback'):
+        connection.request('POST', '/api/update/' + endpoint, body='{}', headers=headers)
+        first = connection.getresponse()
+        first.read()
+        connection.request('GET', '/api/update', headers={'Cookie': cookie.name + '=' + cookie.value})
+        second = connection.getresponse()
+        second.read()
+        check('update ' + endpoint + ' keeps connection usable', first.status == 400 and second.status == 200)
+    connection.close()
     token = 'github_pat_' + 'x' * 30
     check('administrator can save token', s.call('POST', '/api/update/token', {'token': token})[0] == 200)
     status = s.call('GET', '/api/update')[1]
