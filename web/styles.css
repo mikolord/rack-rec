@@ -507,7 +507,7 @@ html[data-look="aurora"] .set-split.wide .set-pane { animation: au-in .3s ease b
 html[data-look="aurora"] .set-split.wide .set-pane > .page-head { margin-top: 14px; }
 html[data-look="aurora"] .nav-back { display: inline-flex; align-items: center; gap: 2px; margin: 6px 0 -4px -6px; padding: 6px 8px; border: 0; background: none; color: var(--accent); font-size: 17px; }
 html[data-look="aurora"] .nav-back svg.ic { width: 24px; height: 24px; stroke-width: 2.4; }
-html:not([data-look="aurora"]) .set-side .set-me, html:not([data-look="aurora"]) .nav-back svg { display: none; }
+html:not([data-look="aurora"]) .nav-back svg { display: none; }
 
 /* листы: ручка, крупный заголовок */
 html[data-look="aurora"] .sheet { padding: 10px 18px calc(20px + var(--sab)); }
@@ -1546,3 +1546,8 @@ html[data-look="aurora"][data-theme="dark"] .sheet { background: linear-gradient
 .perm-chips { gap: 3px; flex-wrap: nowrap; }
 .perm-chips .chip { min-height: 34px; font-size: 10px; padding: 4px 6px; letter-spacing: 0; }
 @media (max-width: 370px) { .perm-row { grid-template-columns: 1fr; } .perm-chips { justify-content: flex-start; } }
+
+html:not([data-look="aurora"]) .settings .set-me { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); text-align: left; }
+html:not([data-look="aurora"]) .settings .set-me img { width: 42px; height: 42px; border-radius: 10px; }
+html:not([data-look="aurora"]) .settings .set-me span { flex: 1; min-width: 0; display: grid; }
+html:not([data-look="aurora"]) .settings .set-me small { color: var(--text2); }

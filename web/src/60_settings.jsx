@@ -437,7 +437,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
           <span><b>{(s.settings || {}).name || 'Rack Rec'}</b><small>{s.user ? s.user.name + ' · ' + (s.user.role === 'admin' ? 'администратор' : 'зритель') : 'администратор'} · версия {s.version}</small></span>
           <Icon n="chev" />
         </button>
-        {[1, 2, 3].map(g => { const items = secs.filter(x => x[5] === g); return items.length ? <div key={g} className="set-section"><div className="set-group-label">{['', 'Учётные записи', 'Регистратор', 'Дополнительно'][g]}</div><div className="set-group">
+        {[1, 2, 3].map(g => { const items = secs.filter(x => x[5] === g && x[0] !== 'about'); return items.length ? <div key={g} className="set-section"><div className="set-group-label">{['', 'Учётные записи', 'Регистратор', 'Дополнительно'][g]}</div><div className="set-group">
           {items.map(([k, l, , ic, col]) => <button key={k} className={'set-cell' + (wide && sec === k ? ' on' : '')} onClick={() => pick(k)}>
             <SetTile icon={ic} color={col} /><span>{l}</span><Icon n="chev" />
           </button>)}

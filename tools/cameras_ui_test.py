@@ -336,16 +336,26 @@ with sync_playwright() as playwright:
         check('camera permissions have a compact scrollable list', page.locator('.perm-list').count() > 0 and page.locator('.perm-list .perm-row').count() >= 2)
         check('permission buttons expose selected state', page.locator('.perm-list button[aria-pressed]').count() >= 3)
         check('users have their own settings section', page.get_by_text('Новый пользователь', exact=True).is_visible())
+        moved = page.locator('.set-pane').evaluate("""el => {
+          const fire=(type,x,y)=>{ const t={identifier:1,target:el,clientX:x,clientY:y}, e=new Event(type,{bubbles:true,cancelable:true});
+            Object.defineProperty(e,'touches',{value:type==='touchend'?[]:[t]}); Object.defineProperty(e,'changedTouches',{value:[t]}); el.dispatchEvent(e); };
+          fire('touchstart',5,300); fire('touchmove',55,302); const transform=el.style.transform; fire('touchend',55,302); return transform;
+        }""")
+        check('screen follows finger during swipe', '50px' in moved)
+        page.wait_for_timeout(250)
+        check('short swipe returns to same section', page.get_by_text('Новый пользователь', exact=True).is_visible() and page.locator('.set-pane').evaluate("el => el.style.transform === ''"))
         page.locator('.set-pane').evaluate("""el => {
           const fire=(type,x,y)=>{ const t={identifier:1,target:el,clientX:x,clientY:y}, e=new Event(type,{bubbles:true,cancelable:true});
             Object.defineProperty(e,'touches',{value:type==='touchend'?[]:[t]}); Object.defineProperty(e,'changedTouches',{value:[t]}); el.dispatchEvent(e); };
           fire('touchstart',5,300); fire('touchmove',100,302); fire('touchend',120,302);
         }""")
+        page.get_by_role('button', name='Безопасность', exact=True).wait_for()
         check('swipe from left returns to settings list', page.get_by_role('button', name='Безопасность', exact=True).is_visible())
         page.get_by_role('button', name='Безопасность', exact=True).click()
         check('privacy retains password settings without user management', page.get_by_text('Новый пользователь', exact=True).count() == 0 and page.get_by_text('Мой пароль', exact=False).count() > 0)
         page.locator('.nav-back').click()
-        page.get_by_role('button', name='Система', exact=True).click()
+        check('duplicate system item removed', page.get_by_role('button', name='Система', exact=True).count() == 0)
+        page.locator('.set-me').click()
         check('backup remains in system', page.get_by_text('Резервная копия', exact=False).count() > 0)
         check('no uncaught browser errors', not page_errors)
         browser.close()

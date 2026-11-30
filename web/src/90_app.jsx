@@ -91,33 +91,54 @@ function App() {
     addEventListener('hashchange', h); return () => removeEventListener('hashchange', h);
   }, []);
   useEffect(() => {
-    let start = null;
+    let start = null, finishing = false, timer = null;
+    const restore = d => {
+      if (!d || !d.panel) return;
+      d.panel.style.transform = d.transform;
+      d.panel.style.transition = d.transition;
+      d.panel.style.animation = d.animation;
+      d.panel.style.willChange = d.willChange;
+    };
     const down = e => {
-      if (e.touches.length !== 1 || e.touches[0].clientX > 24 || document.querySelector('.overlay')) return;
+      if (finishing || e.touches.length !== 1 || e.touches[0].clientX > 24 || document.querySelector('.overlay')) return;
       if (e.target.closest('input, textarea, select, video, .cg-layer, .ptz-stick, .timeline, [role="slider"]')) return;
       const buttons = [...document.querySelectorAll('.nav-back, .vback, .nvr-back')].filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
       if (!buttons.length) return;
-      start = { x: e.touches[0].clientX, y: e.touches[0].clientY, button: buttons[buttons.length - 1], horizontal: false };
+      const button = buttons[buttons.length - 1], panel = button.closest('.set-pane, .viewer, .nvr-full');
+      start = { x: e.touches[0].clientX, y: e.touches[0].clientY, button, panel, horizontal: false,
+        transform: panel ? panel.style.transform : '', transition: panel ? panel.style.transition : '',
+        animation: panel ? panel.style.animation : '', willChange: panel ? panel.style.willChange : '' };
     };
     const move = e => {
-      if (!start || e.touches.length !== 1) { start = null; return; }
+      if (!start || e.touches.length !== 1) { restore(start); start = null; return; }
       const dx = e.touches[0].clientX - start.x, dy = e.touches[0].clientY - start.y;
       if (!start.horizontal && Math.abs(dy) > 15 && Math.abs(dy) > Math.abs(dx)) { start = null; return; }
       if (dx > 12 && dx > Math.abs(dy) * 1.4) start.horizontal = true;
-      if (start.horizontal && e.cancelable) e.preventDefault();
+      if (start.horizontal) {
+        if (e.cancelable) e.preventDefault();
+        if (start.panel) {
+          start.panel.style.animation = 'none'; start.panel.style.transition = 'none'; start.panel.style.willChange = 'transform';
+          start.panel.style.transform = `translate3d(${Math.max(0, Math.min(dx, innerWidth))}px, 0, 0)`;
+        }
+      }
     };
     const end = e => {
       const d = start; start = null;
-      if (!d || !d.horizontal || !e.changedTouches.length) return;
-      const t = e.changedTouches[0];
-      if (t.clientX - d.x > 75 && Math.abs(t.clientY - d.y) < 85 && d.button.isConnected) d.button.click();
+      if (!d || !d.horizontal || !e.changedTouches.length) { restore(d); return; }
+      const t = e.changedTouches[0], go = t.clientX - d.x > 75 && Math.abs(t.clientY - d.y) < 85 && d.button.isConnected;
+      if (!d.panel) { if (go) d.button.click(); return; }
+      const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200;
+      finishing = true;
+      d.panel.style.transition = `transform ${duration}ms cubic-bezier(.2,.8,.2,1)`;
+      d.panel.style.transform = go ? `translate3d(${innerWidth}px, 0, 0)` : 'translate3d(0, 0, 0)';
+      timer = setTimeout(() => { restore(d); if (go && d.button.isConnected) d.button.click(); finishing = false; timer = null; }, duration);
     };
-    const cancel = () => { start = null; };
+    const cancel = () => { const d = start; start = null; restore(d); };
     document.addEventListener('touchstart', down, { passive: true });
     document.addEventListener('touchmove', move, { passive: false });
     document.addEventListener('touchend', end, { passive: true });
     document.addEventListener('touchcancel', cancel, { passive: true });
-    return () => { document.removeEventListener('touchstart', down); document.removeEventListener('touchmove', move); document.removeEventListener('touchend', end); document.removeEventListener('touchcancel', cancel); };
+    return () => { clearTimeout(timer); restore(start); document.removeEventListener('touchstart', down); document.removeEventListener('touchmove', move); document.removeEventListener('touchend', end); document.removeEventListener('touchcancel', cancel); };
   }, []);
   useEffect(() => {
     load();
