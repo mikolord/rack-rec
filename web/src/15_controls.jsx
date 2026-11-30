@@ -14,7 +14,8 @@ function Check() { return <svg className="pop-check" viewBox="0 0 24 24"><path d
 
 // The floating layer. `anchor` is a ref to the button it belongs to.
 function Pop({ anchor, onClose, children, title, minWidth, foot }) {
-  const ref = useRef(null);
+  const ref = useRef(null), stack = useRef(null);
+  useSwipeDismiss(stack, onClose, ".pop-drag, .pop-title");
   const [phone] = useState(phoneNow);
   const [pos, setPos] = useState(null);
   const close = useRef(onClose); close.current = onClose;
@@ -45,12 +46,15 @@ function Pop({ anchor, onClose, children, title, minWidth, foot }) {
   const stop = e => e.stopPropagation();
   if (phone) return ReactDOM.createPortal(
     <div className="pop-dim" onPointerDown={e => { if (e.target === e.currentTarget) { e.preventDefault(); onClose(); } }} onClick={stop} onMouseDown={stop}>
+      <div className="pop-stack" ref={stack}>
       <div className="pop phone" ref={ref} role="dialog">
+        <div className="pop-drag" aria-hidden="true"><i /></div>
         {title && <div className="pop-title">{title}</div>}
         <div className="pop-body">{children}</div>
         {foot}
       </div>
       <button type="button" className="pop-cancel" onClick={onClose}>{foot ? 'Закрыть' : 'Отмена'}</button>
+      </div>
     </div>, document.body);
   return ReactDOM.createPortal(
     <div className={'pop' + (pos && pos.up ? ' up' : '')} ref={ref} role="dialog" onClick={stop} onMouseDown={stop}

@@ -62,12 +62,38 @@ with sync_playwright() as playwright:
         page.route('**/api/discover', discover)
         page.route('**/api/discover/start', start)
         page.goto(server.base + '/#cameras')
+        page.evaluate("""() => { window.__touchSwipe=(el, distance) => {
+          const fire=(type,y)=>{ const t={identifier:1,target:el,clientX:100,clientY:y}, e=new Event(type,{bubbles:true,cancelable:true});
+            Object.defineProperty(e,'touches',{value:type==='touchend'?[]:[t]}); Object.defineProperty(e,'changedTouches',{value:[t]}); el.dispatchEvent(e); };
+          fire('touchstart',100); fire('touchmove',100+distance);
+          const moving=(el.closest('.sheet') || el.closest('.pop-stack')).style.transform;
+          fire('touchend',100+distance); return moving;
+        }; }""")
         page.get_by_role('button', name='Вручную').click()
         page.locator('.sheet-drag').wait_for()
-        page.locator('.sheet-drag').evaluate("""el => { el.setPointerCapture=()=>{};
-          const f=(type,y)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:12,pointerType:'touch',clientY:y}));
-          f('pointerdown',30); f('pointermove',150); f('pointerup',150); }""")
-        check('sheet closes by dragging its handle', page.locator('.sheet').count() == 0)
+        moved = page.locator('.sheet-drag').evaluate("el => window.__touchSwipe(el, 40)")
+        check('sheet follows finger during touch', '40px' in moved)
+        page.wait_for_timeout(250)
+        check('short sheet swipe stays open', page.locator('.sheet').count() == 1)
+        page.locator('.sheet h3 span').evaluate("el => window.__touchSwipe(el, 120)")
+        page.locator('.sheet').wait_for(state='detached')
+        check('sheet closes from its title with touch', page.locator('.sheet').count() == 0)
+        page.evaluate("""() => { const host=document.createElement('div'); host.id='pop-test'; document.body.appendChild(host);
+          window.__popRoot=ReactDOM.createRoot(host);
+          window.__popRoot.render(React.createElement(Select,{value:'a',options:[['a','One'],['b','Two']],onChange:()=>{},title:'Тип записи'})); }""")
+        page.locator('#pop-test .sel').evaluate('el => el.click()')
+        page.locator('.pop-title').wait_for()
+        moved = page.locator('.pop-title').evaluate("el => window.__touchSwipe(el, 120)")
+        check('action menu follows finger', '120px' in moved)
+        page.locator('.pop-stack').wait_for(state='detached')
+        check('action menu closes from title', page.locator('.pop-stack').count() == 0)
+        page.evaluate("""() => { window.__popRoot.render(React.createElement(DateField,{value:'2026-11-20',onChange:()=>{},title:'День записи'})); }""")
+        page.locator('#pop-test .sel').evaluate('el => el.click()')
+        page.locator('.pop-drag').wait_for()
+        page.locator('.pop-drag').evaluate("el => window.__touchSwipe(el, 120)")
+        page.locator('.pop-stack').wait_for(state='detached')
+        check('calendar closes from handle', page.locator('.pop-stack').count() == 0)
+        page.evaluate("() => { window.__popRoot.unmount(); document.getElementById('pop-test').remove(); }")
         more = page.get_by_role('button', name='Действия: Test One')
         more.wait_for()
         check('connected camera in its own panel', page.get_by_role('region', name='Подключённые камеры').count() == 1)
