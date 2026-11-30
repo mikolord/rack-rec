@@ -91,7 +91,7 @@ function CameraForm({ cam, onClose, onSaved }) {
     <div className="actions" style={{ justifyContent: 'flex-start', marginTop: 0 }}><button type="button" className="btn sm" disabled={!!busy || !f.url} onClick={check}>{busy === 'check' ? 'Проверяю…' : 'Проверить связь'}</button></div>
   </>;
   const recHint = f.record === 'continuous' ? 'Пишет без перерыва кусками по 5 минут, без перекодирования. Старое удаляется само по сроку хранения.' : f.record === 'motion' ? 'В архиве остаётся только само событие с запасом до и после: тишина вырезается точно.' : f.record === 'schedule' ? 'Режим меняется сам по дням и времени.' : 'Камеру можно смотреть вживую, но в архив она не пишется.';
-  const detHint = f.motion.source === 'camera' ? 'Движение сообщает сама камера (ONVIF): почти не нагружает регистратор. Зоны охраны тогда задаются в камере.' : f.motion.source === 'video' ? 'Rack Rec смотрит лёгкий поток камеры и ищет изменения.' : f.record === 'motion' || f.guard !== 'off' ? 'Для записи по движению и охраны включится детектор Rack Rec.' : 'События движения не записываются.';
+  const detHint = f.motion.source === 'camera' ? 'Движение сообщает сама камера (ONVIF): почти не нагружает регистратор. Зоны охраны тогда задаются в камере.' : f.motion.source === 'video' ? 'Viora смотрит лёгкий поток камеры и ищет изменения.' : f.record === 'motion' || f.guard !== 'off' ? 'Для записи по движению и охраны включится детектор Viora.' : 'События движения не записываются.';
   return (
     <Sheet title={edit ? cam.name : 'Добавить камеру'} onClose={onClose}>
       {!edit && <div className="seg wide" style={{ marginBottom: 14 }}>{[['onvif', 'ONVIF'], ['rtsp', 'RTSP-ссылка'], ['demo', 'Демо']].map(([k, l]) =>
@@ -145,7 +145,7 @@ function CameraForm({ cam, onClose, onSaved }) {
           <Select title="Охранять камеру" value={f.guard} onChange={v => setF({ ...f, guard: v })} options={GUARD_ROLE} />
         </Field>
         <Field group label="Детектор движения" hint={detHint}>
-          <div className="seg wide">{[['off', 'Выключен'], ['video', 'Rack Rec'], ['camera', 'Камеры']].map(([k, l]) =>
+          <div className="seg wide">{[['off', 'Выключен'], ['video', 'Viora'], ['camera', 'Камеры']].map(([k, l]) =>
             <button key={k} type="button" className={f.motion.source === k ? 'on' : ''} onClick={() => setF({ ...f, motion: { ...f.motion, source: k } })}>{l}</button>)}</div>
         </Field>
         {f.motion.source !== 'camera' && (f.motion.source === 'video' || f.guard !== 'off' || f.record === 'motion') && <>

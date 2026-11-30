@@ -570,7 +570,7 @@ function ArchiveTab({ s, onEdit, seek, admin }) {
   useEffect(() => { if (seek && seek.cid && seek.cid !== cid) setCid(seek.cid); }, [seek && seek.n]);
   useEffect(() => { if (cid) lsSet('rr_arch_cam', cid); }, [cid]);
   const cam = cams.find(c => c.id === cid) || cams[0];
-  const name = (s.settings && s.settings.name) || 'Rack Rec';
+  const name = (s.settings && s.settings.name) || 'Viora';
   return <div className="archive">
     <div className="page-head"><h2>Архив</h2></div>
     <div className="ar-recorder-select"><span>Регистратор</span><b>{name}</b></div>

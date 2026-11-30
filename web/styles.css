@@ -1562,3 +1562,11 @@ html:not([data-look="aurora"]) .settings .set-me small { color: var(--text2); }
 /* Keep overscroll inside dialogs and never chain it to the view behind. */
 .overlay, .pop-dim { overscroll-behavior: contain; }
 .sheet, .pop-body { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+
+/* Swipe along the dock to change tabs. */
+.dock { touch-action: pan-y; }
+@keyframes dock-enter-left { from { opacity: .65; transform: translateX(22px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes dock-enter-right { from { opacity: .65; transform: translateX(-22px); } to { opacity: 1; transform: translateX(0); } }
+main.dock-slide-left { animation: dock-enter-left .22s ease-out; }
+main.dock-slide-right { animation: dock-enter-right .22s ease-out; }
+@media (prefers-reduced-motion: reduce) { main.dock-slide-left, main.dock-slide-right { animation: none; } }

@@ -113,7 +113,7 @@ function ConnectBody({ item, manual, onAdded }) {
         <Field label="Порт ONVIF" hint="Пусто — найду сам"><input value={port} onChange={e => setPort(e.target.value.replace(/\D/g, ''))} placeholder="80" inputMode="numeric" style={{ maxWidth: 140 }} /></Field>
       </div>}
       <LoginPicker creds={creds} v={lg} set={setLg} onEnter={identify} />
-      <div className="note">Камера сама расскажет по ONVIF, какие у неё потоки. Если ONVIF выключен, Rack Rec переберёт типичные адреса марки. При неверном пароле сразу остановится, чтобы камера не заблокировала вход.</div>
+      <div className="note">Камера сама расскажет по ONVIF, какие у неё потоки. Если ONVIF выключен, Viora переберёт типичные адреса марки. При неверном пароле сразу остановится, чтобы камера не заблокировала вход.</div>
       {res && res.ok === false && <div className="note bad">{res.error}</div>}
       <div className="actions"><button className="btn primary" disabled={busy || (lg.mode === 'new' && !lg.user)} onClick={identify}>{busy ? 'Спрашиваю камеру…' : 'Подключиться'}</button></div>
     </>}
@@ -166,7 +166,7 @@ function BulkConnect({ items, onClose, onDone }) {
     <Sheet title={`Подключить камеры: ${items.length}`} onClose={onClose}>
       {!job && lg && <>
         <LoginPicker creds={creds} v={lg} set={setLg} />
-        <div className="note">Rack Rec по очереди спросит каждую камеру, возьмёт основной и лёгкий поток и подключит. Если пароль к какой-то не подойдёт, остальные всё равно подключатся.</div>
+        <div className="note">Viora по очереди спросит каждую камеру, возьмёт основной и лёгкий поток и подключит. Если пароль к какой-то не подойдёт, остальные всё равно подключатся.</div>
         {err && <div className="note bad">{err}</div>}
         <div className="actions"><button className="btn primary" disabled={lg.mode === 'new' && !lg.user} onClick={go}>Подключить все</button></div>
       </>}

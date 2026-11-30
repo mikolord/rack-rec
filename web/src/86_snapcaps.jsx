@@ -74,7 +74,7 @@ function CapsPanel({ cam }) {
         <div className="caps-list">
           {d.features.map(f => <div key={f.id} className="caps-row"><span>{f.label}{f.detail && <small>{f.detail}</small>}</span><span className={f.ok ? 'caps-yes' : 'caps-no'}>{f.ok ? 'есть' : 'нет'}</span></div>)}
         </div>
-        {d.features.some(f => /^ev_(human|vehicle|animal)/.test(f.id) && f.ok) && <div className="hint-line">Камера сама различает людей и машины. Позже Rack Rec сможет присылать такие события как «человек у калитки».</div>}
+        {d.features.some(f => /^ev_(human|vehicle|animal)/.test(f.id) && f.ok) && <div className="hint-line">Камера сама различает людей и машины. Позже Viora сможет присылать такие события как «человек у калитки».</div>}
       </>}
     </div>
   );

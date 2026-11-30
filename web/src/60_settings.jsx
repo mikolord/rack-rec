@@ -16,7 +16,7 @@ function SavedCreds() {
   return (
     <section className="panel">
       <h3 className="sec">Пароли камер <span>{list ? list.length : ''}</span></h3>
-      <div className="hint-line" style={{ paddingTop: 0 }}>Rack Rec подставляет их сам при подключении камер: сначала тот, что подошёл к большему числу камер. Пароли хранятся только на сервере и сюда не показываются.</div>
+      <div className="hint-line" style={{ paddingTop: 0 }}>Viora подставляет их сам при подключении камер: сначала тот, что подошёл к большему числу камер. Пароли хранятся только на сервере и сюда не показываются.</div>
       {list && list.map(c => (
         <div key={c.id} className="kv">
           <span><b style={{ color: 'var(--text)' }}>{c.user}</b>{c.label ? ' · ' + c.label : ''}{c.used ? ` · камер: ${c.used}` : ''}</span>
@@ -400,7 +400,7 @@ function RecName({ s }) {
   };
   return <section className="panel">
     <h3 className="sec">Название регистратора</h3>
-    <Field label="Как его называть" hint="Видно на карточке в «Просмотре». Пусто — «Rack Rec»."><input value={v} maxLength={40} placeholder="Например, Табачка Сельсовет" onChange={e => setV(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && v !== saved) save(); }} /></Field>
+    <Field label="Как его называть" hint="Видно на карточке в «Просмотре». Пусто — «Viora»."><input value={v} maxLength={40} placeholder="Например, Табачка Сельсовет" onChange={e => setV(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && v !== saved) save(); }} /></Field>
     <div className="actions"><button className="btn primary" disabled={busy || v.trim() === saved} onClick={save}>Сохранить</button></div>
   </section>;
 }
@@ -434,7 +434,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
         <div className="page-head"><h2>Настройки</h2></div>
         <button className="set-me" onClick={() => pick('about')}>
           <img src="/icon.svg" alt="" />
-          <span><b>{(s.settings || {}).name || 'Rack Rec'}</b><small>{s.user ? s.user.name + ' · ' + (s.user.role === 'admin' ? 'администратор' : 'зритель') : 'администратор'} · версия {s.version}</small></span>
+          <span><b>{(s.settings || {}).name || 'Viora'}</b><small>{s.user ? s.user.name + ' · ' + (s.user.role === 'admin' ? 'администратор' : 'зритель') : 'администратор'} · версия {s.version}</small></span>
           <Icon n="chev" />
         </button>
         {[1, 2, 3].map(g => { const items = secs.filter(x => x[5] === g && x[0] !== 'about'); return items.length ? <div key={g} className="set-section"><div className="set-group-label">{['', 'Учётные записи', 'Регистратор', 'Дополнительно'][g]}</div><div className="set-group">

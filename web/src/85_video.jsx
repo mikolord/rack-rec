@@ -60,7 +60,7 @@ function VideoProfile({ camId, p, onDone }) {
         <span className="vs-est">{gb ? `≈ ${gb} ГБ в сутки при записи этого потока` : ''}</span>
         <button className="btn sm primary" disabled={!changed || busy} onClick={apply}>{busy ? 'Применяю…' : 'Применить в камере'}</button>
       </div>
-      {d.codec === 'h265' && <div className="hint-line">H.265 занимает вдвое меньше места, но Chrome и Firefox его не показывают (Safari — да). Для просмотра Rack Rec будет перекодировать поток.</div>}
+      {d.codec === 'h265' && <div className="hint-line">H.265 занимает вдвое меньше места, но Chrome и Firefox его не показывают (Safari — да). Для просмотра Viora будет перекодировать поток.</div>}
     </div>
   );
 }

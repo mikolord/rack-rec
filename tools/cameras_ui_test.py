@@ -72,6 +72,7 @@ with sync_playwright() as playwright:
         page.evaluate("() => { window.__oldMinHeight=document.body.style.minHeight; document.body.style.minHeight='2500px'; window.scrollTo(0, 180); }")
         page.get_by_role('button', name='Вручную').click()
         page.locator('.sheet-drag').wait_for()
+        page.evaluate("window.__lockY = -parseFloat(document.body.style.top || '0')")
         check('background page locked while sheet is open', page.evaluate("document.body.style.position === 'fixed' && document.documentElement.style.overflow === 'hidden'"))
         page.evaluate("""() => { const host=document.createElement('div'); host.id='nested-pop'; document.body.appendChild(host);
           window.__nestedRoot=ReactDOM.createRoot(host); window.__nestedRoot.render(React.createElement(Select,{value:'a',options:[['a','One']],onChange:()=>{},title:'Choice'})); }""")
@@ -88,7 +89,7 @@ with sync_playwright() as playwright:
         page.locator('.sheet h3 span').evaluate("el => window.__touchSwipe(el, 120)")
         page.locator('.sheet').wait_for(state='detached')
         check('sheet closes from its title with touch', page.locator('.sheet').count() == 0)
-        check('page lock restores scroll position on close', page.evaluate("document.body.style.position !== 'fixed' && Math.abs(window.scrollY - 180) < 3"))
+        check('page lock restores scroll position on close', page.evaluate("document.body.style.position !== 'fixed' && Math.abs(window.scrollY - window.__lockY) < 3"))
         page.evaluate("() => { document.body.style.minHeight=window.__oldMinHeight; window.scrollTo(0,0); }")
         page.evaluate("""() => { const host=document.createElement('div'); host.id='pop-test'; document.body.appendChild(host);
           window.__popRoot=ReactDOM.createRoot(host);
@@ -395,6 +396,22 @@ with sync_playwright() as playwright:
         check('duplicate system item removed', page.get_by_role('button', name='Система', exact=True).count() == 0)
         page.locator('.set-me').click()
         check('backup remains in system', page.get_by_text('Резервная копия', exact=False).count() > 0)
+        page.goto(server.base + '/#cameras')
+        page.get_by_role('button', name='Действия: Test One').wait_for()
+        page.locator('.dock').evaluate("""el => {
+          const fire=(type,x,y)=>{ const t={identifier:1,target:el,clientX:x,clientY:y}, e=new Event(type,{bubbles:true,cancelable:true});
+            Object.defineProperty(e,'touches',{value:type==='touchend'?[]:[t]}); Object.defineProperty(e,'changedTouches',{value:[t]}); el.dispatchEvent(e); };
+          fire('touchstart',280,800); fire('touchend',120,801);
+        }""")
+        page.locator('main.dock-slide-left').wait_for()
+        check('swiping dock changes tab with animation', page.locator('.dock button.on').inner_text().strip() == 'Настройки')
+        page.locator('.dock').evaluate("""el => {
+          const fire=(type,x,y)=>{ const t={identifier:1,target:el,clientX:x,clientY:y}, e=new Event(type,{bubbles:true,cancelable:true});
+            Object.defineProperty(e,'touches',{value:type==='touchend'?[]:[t]}); Object.defineProperty(e,'changedTouches',{value:[t]}); el.dispatchEvent(e); };
+          fire('touchstart',120,800); fire('touchend',280,801);
+        }""")
+        page.locator('main.dock-slide-right').wait_for()
+        check('swiping dock back selects previous tab', page.locator('.dock button.on').inner_text().strip() == 'Камеры')
         check('no uncaught browser errors', not page_errors)
         browser.close()
 print('ВСЁ OK')

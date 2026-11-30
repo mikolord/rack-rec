@@ -21,7 +21,7 @@ function AuthScreen({ setup, onDone }) {
   return (
     <form className="auth" onSubmit={submit}>
       <img src="/icon.svg" alt="" />
-      <h1>{setup ? 'Первый запуск' : 'Rack Rec'}</h1>
+      <h1>{setup ? 'Первый запуск' : 'Viora'}</h1>
       <p>{setup ? 'Придумай пароль администратора. Он нужен, чтобы никто чужой не смотрел камеры.' : 'Введи пароль, чтобы смотреть камеры.'}</p>
       {!setup && <Field label="Имя"><input value={name} onChange={e => setName(e.target.value)} autoCapitalize="off" autoCorrect="off" autoComplete="username" /></Field>}
       {!codeOnly && <Field label="Пароль"><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoFocus autoComplete={setup ? 'new-password' : 'current-password'} /></Field>}
@@ -58,6 +58,7 @@ const TABS = [
 // «Аврора» dock: a glass capsule, the highlight lens slides to the open tab; scrolling down shrinks it to the open tab only.
 function AuDock({ tabs, tab, setTab }) {
   const [mini, setMini] = useState(false);
+  const touch = useRef(null);
   useEffect(() => {
     let last = scrollY;
     const on = () => { const y = scrollY; if (Math.abs(y - last) > 12) { setMini(y > last && y > 80); last = y; } };
@@ -65,7 +66,18 @@ function AuDock({ tabs, tab, setTab }) {
   }, []);
   useEffect(() => { setMini(false); }, [tab]);
   const i = Math.max(0, tabs.findIndex(t => t.id === tab));
-  return <nav className={'dock' + (mini ? ' mini' : '')} style={{ '--i': i, '--n': tabs.length }} onClick={() => mini && setMini(false)}>
+  const start = e => { if (e.touches.length === 1) touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }; };
+  const end = e => {
+    const d = touch.current; touch.current = null;
+    if (!d || !e.changedTouches.length) return;
+    const dx = e.changedTouches[0].clientX - d.x, dy = e.changedTouches[0].clientY - d.y;
+    if (Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    e.preventDefault(); setMini(false);
+    const next = Math.max(0, Math.min(tabs.length - 1, i + (dx < 0 ? 1 : -1)));
+    if (next !== i) setTab(tabs[next].id, dx < 0 ? 'left' : 'right');
+  };
+  return <nav className={'dock' + (mini ? ' mini' : '')} style={{ '--i': i, '--n': tabs.length }} onTouchStart={start} onTouchEnd={end} onTouchCancel={() => { touch.current = null; }} onClick={() => mini && setMini(false)} aria-label="Вкладки приложения">
+
     <i className="dock-lens" />
     {tabs.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={e => { if (mini) { e.stopPropagation(); setMini(false); return; } setTab(t.id); }}><Icon n={t.icon} /><span>{t.label}</span></button>)}
   </nav>;
@@ -76,13 +88,14 @@ function App() {
   const [invite, setInvite] = useState(() => { const m = /^#invite=([A-Za-z0-9_-]{32,80})$/.exec(location.hash); return m ? m[1] : ''; });
   const [theme, toggleTheme, mode, setMode] = useTheme();
 
+  const [dockDirection, setDockDirection] = useState('');
   const [tab, setTabState] = useState(() => { const h = location.hash.slice(1); return [...TABS, ...EXT.tabs].some(t => t.id === h) ? h : 'live'; });
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [seek, setSeek] = useState(null);
 
-  const setTab = t => { setTabState(t); try { history.replaceState(null, '', '#' + t); } catch (e) {} window.scrollTo(0, 0); };
+  const setTab = (t, direction = '') => { setDockDirection(direction); setTabState(t); try { history.replaceState(null, '', '#' + t); } catch (e) {} window.scrollTo(0, 0); };
   const load = useCallback(async () => {
     try { setS(await api('GET', 'state')); } catch (e) { /* offline: keep the last state */ }
   }, []);
@@ -167,23 +180,23 @@ function App() {
         <div className="brand">
           <img src="/icon.svg" alt="" />
           <div style={{ minWidth: 0 }}>
-            <b>{(s.settings || {}).name || 'Rack Rec'}</b>
+            <b>{(s.settings || {}).name || 'Viora'}</b>
             <div className="sub">{cams.length ? `${online} из ${shown.length} в сети` : 'нет камер'}</div>
           </div>
         </div>
         <nav className="tabs">{tabs.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}><Icon n={t.icon} />{t.label}</button>)}</nav>
         <button className="icon-btn" onClick={toggleTheme} aria-label="Тема"><Icon n={theme === 'dark' ? 'sun' : 'moon'} /></button>
       </header>
-      <main>
+      <main key={tab} className={dockDirection ? 'dock-slide-' + dockDirection : ''}>
         {tab === 'live' && (shown.length === 0
           ? <div className="empty">
               <div className="lens"><i /></div>
               <h2>{cams.length ? 'Все камеры выключены' : 'Камер пока нет'}</h2>
-              <p>{cams.length ? 'Включи их во вкладке «Камеры».' : 'Rack Rec уже ищет камеры в сети. Открой вкладку «Камеры», чтобы подключить найденные.'}</p>
+              <p>{cams.length ? 'Включи их во вкладке «Камеры».' : 'Viora уже ищет камеры в сети. Открой вкладку «Камеры», чтобы подключить найденные.'}</p>
               <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
             </div>
           : <LiveView s={s} cams={shown} onOpen={openCam} onEdit={admin ? setEditing : null} arm={(s.settings || {}).arm || 'off'} reload={load} admin={admin}
-              name={(s.settings || {}).name || 'Rack Rec'} paused={!!viewCam} onRecSettings={sec => { lsSet('rr_set_sec', typeof sec === 'string' ? sec : 'about'); lsSet('rr_set_open', '1'); setTab('settings'); }}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
+              name={(s.settings || {}).name || 'Viora'} paused={!!viewCam} onRecSettings={sec => { lsSet('rr_set_sec', typeof sec === 'string' ? sec : 'about'); lsSet('rr_set_open', '1'); setTab('settings'); }}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
         {tab === 'archive' && <ArchiveTab s={s} onEdit={admin ? setEditing : null} seek={seek} admin={admin} />}
         {tab === 'events' && <EventsTab s={s} onArchive={(cid, t) => { setSeek({ cid, t, n: Date.now() }); setTab('archive'); }} />}
         {tab === 'cameras' && admin && <CamerasTab s={s} reload={load} onView={openCam} onEdit={setEditing} onAdd={() => setAdding(true)} />}
