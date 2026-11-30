@@ -69,8 +69,18 @@ with sync_playwright() as playwright:
           const moving=(el.closest('.sheet') || el.closest('.pop-stack')).style.transform;
           fire('touchend',100+distance); return moving;
         }; }""")
+        page.evaluate("() => { window.__oldMinHeight=document.body.style.minHeight; document.body.style.minHeight='2500px'; window.scrollTo(0, 180); }")
         page.get_by_role('button', name='Вручную').click()
         page.locator('.sheet-drag').wait_for()
+        check('background page locked while sheet is open', page.evaluate("document.body.style.position === 'fixed' && document.documentElement.style.overflow === 'hidden'"))
+        page.evaluate("""() => { const host=document.createElement('div'); host.id='nested-pop'; document.body.appendChild(host);
+          window.__nestedRoot=ReactDOM.createRoot(host); window.__nestedRoot.render(React.createElement(Select,{value:'a',options:[['a','One']],onChange:()=>{},title:'Choice'})); }""")
+        page.locator('#nested-pop .sel').evaluate('el => el.click()')
+        page.locator('.pop-stack').wait_for()
+        page.locator('.pop-cancel').evaluate('el => el.click()')
+        page.locator('.pop-stack').wait_for(state='detached')
+        check('closing nested menu keeps background locked', page.evaluate("document.body.style.position === 'fixed'"))
+        page.evaluate("() => { window.__nestedRoot.unmount(); document.getElementById('nested-pop').remove(); }")
         moved = page.locator('.sheet-drag').evaluate("el => window.__touchSwipe(el, 40)")
         check('sheet follows finger during touch', '40px' in moved)
         page.wait_for_timeout(250)
@@ -78,6 +88,8 @@ with sync_playwright() as playwright:
         page.locator('.sheet h3 span').evaluate("el => window.__touchSwipe(el, 120)")
         page.locator('.sheet').wait_for(state='detached')
         check('sheet closes from its title with touch', page.locator('.sheet').count() == 0)
+        check('page lock restores scroll position on close', page.evaluate("document.body.style.position !== 'fixed' && Math.abs(window.scrollY - 180) < 3"))
+        page.evaluate("() => { document.body.style.minHeight=window.__oldMinHeight; window.scrollTo(0,0); }")
         page.evaluate("""() => { const host=document.createElement('div'); host.id='pop-test'; document.body.appendChild(host);
           window.__popRoot=ReactDOM.createRoot(host);
           window.__popRoot.render(React.createElement(Select,{value:'a',options:[['a','One'],['b','Two']],onChange:()=>{},title:'Тип записи'})); }""")

@@ -17,6 +17,7 @@ function Pop({ anchor, onClose, children, title, minWidth, foot }) {
   const ref = useRef(null), stack = useRef(null);
   useSwipeDismiss(stack, onClose, ".pop-drag, .pop-title");
   const [phone] = useState(phoneNow);
+  usePageLock(phone);
   const [pos, setPos] = useState(null);
   const close = useRef(onClose); close.current = onClose;
   React.useLayoutEffect(() => {

@@ -1,3 +1,25 @@
+// Freeze the page while any mobile dialog is open; nested dialogs share the lock.
+let modalLocks = 0, modalPage = null;
+function usePageLock(enabled = true) {
+  useEffect(() => {
+    if (!enabled) return;
+    const body = document.body, root = document.documentElement;
+    if (modalLocks++ === 0) {
+      modalPage = { y: window.scrollY, position: body.style.position, top: body.style.top,
+        width: body.style.width, overflow: root.style.overflow };
+      body.style.position = 'fixed'; body.style.top = `-${modalPage.y}px`; body.style.width = '100%'; root.style.overflow = 'hidden';
+    }
+    return () => {
+      modalLocks = Math.max(0, modalLocks - 1);
+      if (modalLocks === 0 && modalPage) {
+        const saved = modalPage; modalPage = null;
+        body.style.position = saved.position; body.style.top = saved.top; body.style.width = saved.width; root.style.overflow = saved.overflow;
+        window.scrollTo(0, saved.y);
+      }
+    };
+  }, [enabled]);
+}
+
 // Touch-based drag for mobile sheets and action menus; content scrolling stays independent.
 function useSwipeDismiss(ref, onClose, handleSelector) {
   const close = useRef(onClose); close.current = onClose;
@@ -50,6 +72,7 @@ function useSwipeDismiss(ref, onClose, handleSelector) {
 
 function Sheet({ title, onClose, children }) {
   const sheet = useRef(null);
+  usePageLock();
   useSwipeDismiss(sheet, onClose, '.sheet-drag, .sheet h3');
   useEffect(() => {
     const k = e => { if (e.key === 'Escape') onClose(); };
