@@ -153,6 +153,11 @@ with patch.object(u.urllib.request, 'build_opener', return_value=unsafe):
     else:
         raise AssertionError('untrusted redirect accepted')
 
+with patch.object(u, '_json', return_value=[{'name': 'v9.0.0', 'commit': {'sha': 'a' * 40}}]) as github:
+    with patch.object(u, '_token', side_effect=AssertionError('token must not be read')):
+        result = u.check('0.56.2')
+    check('public version check needs no token', result['newer'] and github.call_args.args[1] == '')
+
 with TestServer() as s:
     check('anonymous cannot access updates', s.call('GET', '/api/update', anon=True)[0] == 401)
     status = s.call('GET', '/api/update')[1]
@@ -168,7 +173,7 @@ with TestServer() as s:
         connection.request('GET', '/api/update', headers={'Cookie': cookie.name + '=' + cookie.value})
         second = connection.getresponse()
         second.read()
-        check('update ' + endpoint + ' keeps connection usable', first.status == 400 and second.status == 200)
+        check('update ' + endpoint + ' keeps connection usable', first.status in (200, 400) and second.status == 200)
     connection.close()
     token = 'github_pat_' + 'x' * 30
     check('administrator can save token', s.call('POST', '/api/update/token', {'token': token})[0] == 200)

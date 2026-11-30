@@ -351,12 +351,12 @@ function SharePanel({ s }) {
 }
 
 function UpdatePanel({ s }) {
-  const [data, setData] = useState(null), [token, setToken] = useState(''), [editingToken, setEditingToken] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [data, setData] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const load = useCallback(() => api('GET', 'update').then(setData).catch(() => {}), []);
   useEffect(() => { load(); const timer = setInterval(() => { if (!document.hidden) load(); }, 3000); return () => clearInterval(timer); }, [load]);
   const run = async (path, body, confirm) => {
     setBusy(true); setError('');
-    try { await (confirm ? apiConfirm('POST', path, body, 'Пароль администратора') : api('POST', path, body)); if (path === 'update/token') { setToken(''); setEditingToken(false); } await load(); }
+    try { await (confirm ? apiConfirm('POST', path, body, 'Пароль администратора') : api('POST', path, body)); await load(); }
     catch (e) { setError(e.message); }
     setBusy(false);
   };
@@ -364,12 +364,9 @@ function UpdatePanel({ s }) {
   return <section className="panel">
     <h3 className="sec">Обновление Viora</h3>
     <div className="kv"><span>Установленная версия</span><b>{s.version}</b></div>
-    <div className="hint-line">Проверка версий в закрытом GitHub. В GitHub создай fine-grained token для этого репозитория с правом Contents: Read-only. Записи и настройки сохраняются.</div>
-    {data && (!data.configured || editingToken) && <Field label="Токен GitHub"><input type="password" value={token} onChange={e => setToken(e.target.value)} autoComplete="off" placeholder="Токен для чтения репозитория" /></Field>}
-    {data && (!data.configured || editingToken) && <div className="actions"><button className="btn sm primary" disabled={busy || !token} onClick={() => run('update/token', { token })}>Сохранить доступ</button></div>}
-    {data && data.configured && <>
-      <div className="kv"><span>GitHub</span><b>{latest.version ? 'версия ' + latest.version : 'доступ настроен'}</b></div>
-      <button className="btn sm" onClick={() => setEditingToken(!editingToken)}>{editingToken ? 'Отмена' : 'Изменить доступ'}</button>
+    <div className="hint-line">Новые версии доступны на GitHub. Записи и настройки сохраняются.</div>
+    {data && <>
+      <div className="kv"><span>GitHub</span><b>{latest.version ? 'версия ' + latest.version : 'готов к проверке'}</b></div>
       {latest.version && !latest.newer && <div className="hint-line">Установлена актуальная версия.</div>}
       <div className="actions">
         <button className="btn sm" disabled={busy || job.running} onClick={() => run('update/check', {})}>Проверить</button>

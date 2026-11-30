@@ -68,7 +68,7 @@ def _get(url, token='', limit=2_000_000, allow_redirect=False):
                 # The credential is deliberately never forwarded to the archive host.
                 response = opener.open(urllib.request.Request(location, headers={'User-Agent': 'Viora-updater'}), timeout=60)
             elif e.code in (401, 403, 404):
-                raise UpdateError('Нет доступа к GitHub: проверь токен и права репозитория')
+                raise UpdateError('GitHub не разрешил доступ к обновлению. Попробуй позже')
             else:
                 raise UpdateError('GitHub не вернул обновление')
         with response:
@@ -98,10 +98,7 @@ def _version(tag):
 
 
 def check(current):
-    token = _token()
-    if not token:
-        raise UpdateError('Для закрытого репозитория добавь токен GitHub с правом чтения')
-    tags = _json(API + '/tags?per_page=100', token)
+    tags = _json(API + '/tags?per_page=100', '')
     if not isinstance(tags, list):
         raise UpdateError('Не удалось получить список версий')
     choices = [x for x in tags if isinstance(x, dict) and TAG.fullmatch(str(x.get('name') or ''))
@@ -197,7 +194,7 @@ def _run(tag, sha, current):
         if not fresh['newer'] or fresh['tag'] != tag or fresh['sha'] != sha:
             raise UpdateError('Версия изменилась; проверь обновления ещё раз')
         _job['stage'] = 'Скачиваем и проверяем версию'
-        blob = _get(API + '/zipball/' + sha, _token(), MAX_DOWNLOAD, allow_redirect=True)
+        blob = _get(API + '/zipball/' + sha, '', MAX_DOWNLOAD, allow_redirect=True)
         folder = _stage(blob, tag, sha)
         state = update_boot.read_state()
         state.update(previous=state.get('active') or '', active=folder, status='pending', attempts=0,
