@@ -351,13 +351,38 @@ function SharePanel({ s }) {
 }
 
 function UpdatePanel({ s }) {
-  return (
-    <section className="panel">
-      <h3 className="sec">Обновление</h3>
-      <div className="kv"><span>Установленная версия</span><b>{s.version}</b></div>
-      <div className="hint-line">Пока регистратор обновляется выкладкой с компьютера владельца (записи и настройки не затрагиваются, кроме перезапуска на несколько секунд). Обновление прямо из этого окна появится позже.</div>
-    </section>
-  );
+  const [data, setData] = useState(null), [token, setToken] = useState(''), [editingToken, setEditingToken] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const load = useCallback(() => api('GET', 'update').then(setData).catch(() => {}), []);
+  useEffect(() => { load(); const timer = setInterval(() => { if (!document.hidden) load(); }, 3000); return () => clearInterval(timer); }, [load]);
+  const run = async (path, body, confirm) => {
+    setBusy(true); setError('');
+    try { await (confirm ? apiConfirm('POST', path, body, 'Пароль администратора') : api('POST', path, body)); if (path === 'update/token') { setToken(''); setEditingToken(false); } await load(); }
+    catch (e) { setError(e.message); }
+    setBusy(false);
+  };
+  const latest = (data && data.latest) || {}, job = (data && data.job) || {}, state = (data && data.state) || {};
+  return <section className="panel">
+    <h3 className="sec">Обновление Viora</h3>
+    <div className="kv"><span>Установленная версия</span><b>{s.version}</b></div>
+    <div className="hint-line">Проверка версий в закрытом GitHub. В GitHub создай fine-grained token для этого репозитория с правом Contents: Read-only. Записи и настройки сохраняются.</div>
+    {data && (!data.configured || editingToken) && <Field label="Токен GitHub"><input type="password" value={token} onChange={e => setToken(e.target.value)} autoComplete="off" placeholder="Токен для чтения репозитория" /></Field>}
+    {data && (!data.configured || editingToken) && <div className="actions"><button className="btn sm primary" disabled={busy || !token} onClick={() => run('update/token', { token })}>Сохранить доступ</button></div>}
+    {data && data.configured && <>
+      <div className="kv"><span>GitHub</span><b>{latest.version ? 'версия ' + latest.version : 'доступ настроен'}</b></div>
+      <button className="btn sm" onClick={() => setEditingToken(!editingToken)}>{editingToken ? 'Отмена' : 'Изменить доступ'}</button>
+      {latest.version && !latest.newer && <div className="hint-line">Установлена актуальная версия.</div>}
+      <div className="actions">
+        <button className="btn sm" disabled={busy || job.running} onClick={() => run('update/check', {})}>Проверить</button>
+        {latest.newer && <button className="btn sm primary" disabled={busy || job.running} onClick={() => run('update/apply', {}, true)}>Обновить до {latest.version}</button>}
+        {state.active && <button className="btn sm" disabled={busy || job.running} onClick={() => run('update/rollback', {}, true)}>Откатить</button>}
+      </div>
+      {!data.canApply && <div className="hint-line">Установка доступна в Docker.</div>}
+    </>}
+    {(job.running || job.stage) && <div className="hint-line">{job.stage}</div>}
+    {state.status === 'rolled_back' && state.error && <div className="note bad">{state.error}</div>}
+    {(error || job.error) && <div className="note bad">{error || job.error}</div>}
+    <div className="hint-line">Обновляются файлы приложения. Для обновления Docker-образа потребуется выкладка с компьютера.</div>
+  </section>;
 }
 
 function AiSettings() {
@@ -482,7 +507,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
           <div className="kv"><span>Работает</span><b>{up < 3600 ? Math.round(up / 60) + ' мин' : up < 86400 ? Math.round(up / 3600) + ' ч' : Math.round(up / 86400) + ' дн'}</b></div>
           <div className="kv"><span>Камер</span><b>{(s.cameras || []).length}</b></div>
         </section>
-        {admin && <><ExtList list={EXT.settings} section="update" s={s} /><ExtList list={EXT.settings} section="about" s={s} /><ExtList list={EXT.settings} section="ai" s={s} /></>}
+        {admin && <><UpdatePanel s={s} /><ExtList list={EXT.settings} section="update" s={s} /><ExtList list={EXT.settings} section="about" s={s} /><ExtList list={EXT.settings} section="ai" s={s} /></>}
         <button className="btn danger wide-btn" onClick={onLogout}><Icon n="logout" /> Выйти</button>
       </>}
       </div>}

@@ -396,6 +396,7 @@ with sync_playwright() as playwright:
         check('duplicate system item removed', page.get_by_role('button', name='Система', exact=True).count() == 0)
         page.locator('.set-me').click()
         check('backup remains in system', page.get_by_text('Резервная копия', exact=False).count() > 0)
+        check('GitHub update panel is in system', page.get_by_text('Обновление Viora', exact=True).count() == 1)
         page.goto(server.base + '/#cameras')
         page.get_by_role('button', name='Действия: Test One').wait_for()
         page.locator('.dock').evaluate("""el => {
