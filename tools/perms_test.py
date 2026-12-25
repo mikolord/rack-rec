@@ -3,6 +3,7 @@ The rights of a camera win over the default for all cameras ('*'), old accounts 
 and a dangerous action asks for the password once more when the setting is on.
     python tools/perms_test.py"""
 import http.cookiejar, json, os, sys, urllib.request
+from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -96,6 +97,26 @@ with TestServer() as s:
     st = v('GET', '/api/state')[1]
     rights = {x['id']: x.get('rights') for x in st['cameras']}
     check('в состоянии видно разные права', rights.get(a) == ['view'] and rights.get(c) == ['archive', 'view'], str(rights))
+
+    # Explicit revocations must not be interpreted as legacy unrestricted accounts.
+    s.call('PUT', '/api/users/vera', {'perms': {'*': ['view'], a: []}})
+    visible = {x['id'] for x in v('GET', '/api/state')[1]['cameras']}
+    check('исключение одной камеры из общего доступа', visible == {b, c})
+    for label, perms in [('все права сняты', {}), ('пустой список прав', {'*': []}),
+                         ('удалённая камера', {'unknown': ['view']})]:
+        code, result = s.call('PUT', '/api/users/vera', {'perms': perms})
+        check(label, code == 200 and v('GET', '/api/state')[1]['cameras'] == [])
+    check('ошибка смены пароля отменяет всю правку',
+          s.call('PUT', '/api/users/vera', {'role': 'admin', 'password': 'short'})[0] == 400
+          and v('GET', '/api/state')[1]['user']['role'] == 'viewer')
+    new_name = 'Наблюдатель'
+    code, result = s.call('POST', '/api/users', {'name': new_name, 'role': 'viewer',
+                                               'password': 'viewer-example', 'perms': {}})
+    check('новый зритель без разрешений', code == 200 and result['user']['perms'] == {})
+    check('редактирование длинного имени на кириллице',
+          s.call('PUT', '/api/users/' + quote(new_name), {'perms': {a: ['view']}})[0] == 200)
+    check('удаление тестового пользователя с кириллическим именем',
+          s.call('DELETE', '/api/users/' + quote(new_name))[0] == 200)
 
     # --- an old account (a list of cameras without rights) keeps working
     s.call('POST', '/api/users', {'name': 'old', 'password': 'old-pass-1', 'role': 'viewer', 'cams': [a]})

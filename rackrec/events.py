@@ -81,13 +81,13 @@ class Events:
             stream.write(encoded.encode('utf-8'))
         os.chmod(path, 0o600)
 
-    def add(self, kind, cam_id='', text='', data=None, snapshot=None):
+    def add(self, kind, cam_id='', text='', data=None, snapshot=None, *, started=None):
         if kind not in KINDS:
             raise ValueError('Неизвестный вид события')
         if snapshot is not None and not isinstance(snapshot, bytes):
             raise ValueError('Снимок должен быть JPEG в байтах')
         with self.lock:
-            now = time.time()
+            now = time.time() if started is None else float(started)
             existing = self._index
             eid = secrets.token_hex(6)
             while eid in existing or (self.snaps / (eid + '.jpg')).exists():

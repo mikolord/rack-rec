@@ -17,24 +17,31 @@ class Live:
 
     def running(self, cid):
         with self.lock:
-            s = self.s.get(cid)
-            return bool(s and s['proc'].poll() is None)
+            return any(key in self.s and self.s[key]['proc'].poll() is None for key in (cid, cid + '-s'))
 
-    def touch(self, cid):
+    @staticmethod
+    def _touch(session, viewer):
+        now = time.time()
+        session['last'] = now
+        viewers = session['viewers']
+        for key in list(viewers):
+            if now - viewers[key] > IDLE:
+                del viewers[key]
+        viewers[viewer] = now
+
+    def touch(self, cid, viewer=None):
         with self.lock:
             if cid in self.s:
-                self.s[cid]['last'] = time.time()
+                self._touch(self.s[cid], viewer)
 
     def folder(self, cid):
         return os.path.join(self.root, cid)
 
-    def start(self, cam, codec):
+    def start(self, cam, codec, viewer=None):
         cid = cam['id']
         with self.lock:
             s = self.s.get(cid)
-            if s and s['proc'].poll() is None:
-                s['last'] = time.time()
-            else:
+            if not s or s['proc'].poll() is not None:
                 if s:
                     self._drop(cid)
                 if sum(1 for x in self.s.values() if x['proc'].poll() is None) >= MAX_STREAMS:
@@ -46,7 +53,8 @@ class Live:
                 cmd = ff.live_cmd(cam, d, codec)
                 proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True)
                 self.s[cid] = {'proc': proc, 'last': time.time(), 'dir': d, 'codec': codec, 'err': err, 'cmd': cmd,
-                               'started': time.time(), 'restarts': 0}
+                               'started': time.time(), 'restarts': 0, 'viewers': {}}
+            self._touch(self.s[cid], viewer)
         self._wait_ready(cam)
 
     def _wait_ready(self, cam):
@@ -94,6 +102,20 @@ class Live:
     def stop(self, cid):
         with self.lock:
             self._drop(cid)
+
+    def stop_camera(self, cid, viewer=None):
+        # A camera has a main and a grid stream. A configuration change stops
+        # both, but closing one viewer must not interrupt another session.
+        with self.lock:
+            for key in (cid, cid + '-s'):
+                session = self.s.get(key)
+                if session is None:
+                    continue
+                if viewer is not None:
+                    session['viewers'].pop(viewer, None)
+                    if any(time.time() - seen <= IDLE for seen in session['viewers'].values()):
+                        continue
+                self._drop(key)
 
     def stop_all(self):
         with self.lock:

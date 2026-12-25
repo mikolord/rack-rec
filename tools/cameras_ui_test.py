@@ -16,6 +16,28 @@ def check(label, condition):
         raise AssertionError(label)
 
 
+def drag(page, target, x, y, dx, dy, hold=0):
+    # Mobile WebKit emulates taps but does not deliver mouse drags to the page.
+    if page.context.browser.browser_type.name == 'webkit':
+        def pointer(kind, px, py):
+            target.evaluate("""(el, [type, x, y]) => {
+              el.dispatchEvent(new PointerEvent(type, {bubbles:true, cancelable:true,
+                pointerId:1, pointerType:'touch', clientX:x, clientY:y}));
+            }""", [kind, px, py])
+        pointer('pointerdown', x, y)
+        pointer('pointermove', x + dx, y + dy)
+        if hold:
+            page.wait_for_timeout(hold)
+        pointer('pointerup', x + dx, y + dy)
+    else:
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + dx, y + dy, steps=4)
+        if hold:
+            page.wait_for_timeout(hold)
+        page.mouse.up()
+
+
 with sync_playwright() as playwright:
     engine = getattr(playwright, os.environ.get('RR_UI_ENGINE', 'chromium'))
     if not os.path.isfile(engine.executable_path):
@@ -69,8 +91,10 @@ with sync_playwright() as playwright:
           const moving=(el.closest('.sheet') || el.closest('.pop-stack')).style.transform;
           fire('touchend',100+distance); return moving;
         }; }""")
-        page.evaluate("() => { window.__oldMinHeight=document.body.style.minHeight; document.body.style.minHeight='2500px'; window.scrollTo(0, 180); }")
-        page.get_by_role('button', name='Вручную').click()
+        page.get_by_role('button', name='Вручную').wait_for()
+        page.evaluate("() => { window.__oldMinHeight=document.body.style.minHeight; document.body.style.minHeight='2500px'; window.scrollTo(0, 100); }")
+        page.wait_for_function('window.scrollY > 0')
+        page.get_by_role('button', name='Вручную').tap()
         page.locator('.sheet-drag').wait_for()
         page.evaluate("window.__lockY = -parseFloat(document.body.style.top || '0')")
         check('background page locked while sheet is open', page.evaluate("document.body.style.position === 'fixed' && document.documentElement.style.overflow === 'hidden'"))
@@ -114,15 +138,15 @@ with sync_playwright() as playwright:
         check('camera actions initially collapsed', more.get_attribute('aria-expanded') == 'false' and page.locator('.cam-connected-row').get_by_role('button', name='Настройки').count() == 0)
         check('no new scan on opening tab', not searches)
         check('connected devices excluded from discovery', page.get_by_text('Already Added').count() == 0 and page.get_by_text('Already Activated').count() == 0)
-        more.click()
+        more.tap()
         check('camera actions expand in the card', more.get_attribute('aria-expanded') == 'true' and page.locator('.cam-action-buttons').is_visible())
         check('watch, settings and power available', page.locator('.cam-action-buttons').get_by_role('button').count() == 3)
-        page.locator('.cam-connected-row .cam-power').click()
+        page.locator('.cam-connected-row .cam-power').tap()
         page.wait_for_function("document.querySelector('.cam-connected-row')?.classList.contains('disabled')")
         check('power action still works', page.locator('.cam-connected-row .cam-power').get_attribute('aria-pressed') == 'false')
-        more.click()
+        more.tap()
         check('camera actions collapse again', more.get_attribute('aria-expanded') == 'false')
-        page.get_by_role('button', name='Найти камеры').click()
+        page.get_by_role('button', name='Найти камеры').tap()
         page.get_by_text('New Camera').wait_for()
         check('button starts search and shows new camera', len(searches) == 1 and page.get_by_text('New Camera').count() == 1)
         check('already connected camera remains hidden after scan', page.get_by_text('Already Added').count() == 0)
@@ -150,7 +174,7 @@ with sync_playwright() as playwright:
         page.wait_for_function("before => document.querySelector('.cg-demo-picture').getAttribute('style') !== before", arg=pan_before)
         check('enlarged image can be dragged', page.locator('.cg-demo-picture').get_attribute('style') != pan_before)
         check('zoom buttons and long-press joystick are gone', page.locator('.cg-tools, .cg-pad').count() == 0)
-        page.get_by_role('button', name='Закрыть демо').click()
+        page.get_by_role('button', name='Закрыть демо').tap()
         check('unsupported light control is hidden', page.evaluate("!hasCameraLight({}, {ok:true, aux:[], relays:[{token:'unknown'}]})"))
         check('reported light control is available', page.evaluate("hasCameraLight({}, {ok:true, aux:[{name:'Подсветка',state:'on',cmd:'test'}], relays:[]})"))
         page.evaluate("""() => {
@@ -187,10 +211,7 @@ with sync_playwright() as playwright:
         layer.wait_for()
         rect = layer.bounding_box()
         x, y = rect['x'] + rect['width'] * .8, rect['y'] + rect['height'] * .5
-        page.mouse.move(x,y)
-        page.mouse.down()
-        page.mouse.move(x-100,y,steps=4)
-        page.mouse.up()
+        drag(page, layer, x, y, -100, 0)
         page.wait_for_function("document.querySelector('#wall-test .nvr-pages').scrollLeft > 0")
         check('camera swipe still works with the gesture layer', page.locator('#wall-test .nvr-pages').evaluate('(el) => el.scrollLeft > 0'))
         page.evaluate("""() => {const root=document.getElementById('wall-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi; window.LiveVideo=window.__originalLiveVideo;}""")
@@ -207,7 +228,7 @@ with sync_playwright() as playwright:
           ReactDOM.render(React.createElement(NvrPage,{name:'Test',cams:[cam],favs:[],toggleFav:()=>{},sel:id,setSel:()=>{},single:true,setSingle:()=>{},onClose:()=>{},onEdit:()=>{},onRecSettings:()=>{},onSwap:()=>{},admin:true,paused:false,live:false,sizes:[]}),document.getElementById('nvr-page-test')); }""")
         quality = page.locator('.nvr-tools .nvr-q')
         initial = quality.inner_text()
-        quality.click()
+        quality.tap()
         check('first quality tap changes quality only', quality.inner_text() != initial and page.locator('.nvr-panel').count() == 0)
         page.evaluate("window.__showNvr('00000001')")
         page.wait_for_timeout(150)
@@ -215,7 +236,7 @@ with sync_playwright() as playwright:
         check('light button hidden for unsupported camera', page.locator('.nvr-acts button').filter(has_text='Свет').count() == 0)
         page.evaluate("window.__showNvr('00000002')")
         page.locator('.nvr-acts button').filter(has_text='Свет').wait_for()
-        page.locator('.nvr-acts button').filter(has_text='Свет').click()
+        page.locator('.nvr-acts button').filter(has_text='Свет').tap()
         page.get_by_text('Режим изображения').wait_for()
         check('supported light presents clear modes', page.get_by_text('Авто — камера сама выбирает день или ночь.').is_visible() and page.get_by_role('button', name='Включить', exact=True).is_visible())
         check('unrelated relay and wiper hidden in light panel', page.get_by_text('Дворник').count() == 0 and page.get_by_text('Реле unknown').count() == 0)
@@ -231,11 +252,11 @@ with sync_playwright() as playwright:
         event_root.get_by_text('Test camera').wait_for()
         check('events grouped by day and camera', event_root.locator('.ev-day').count() == 2 and event_root.locator('.ev-group-head').count() == 1)
         check('event actions hidden until selected', event_root.locator('.ev-entry-actions').count() == 0)
-        event_root.locator('.ev-group-head').click()
+        event_root.locator('.ev-group-head').tap()
         check('camera expands event list', event_root.locator('.ev-entry-head').count() == 1)
-        event_root.locator('.ev-entry-head').click()
+        event_root.locator('.ev-entry-head').tap()
         check('event actions appear on selection', event_root.get_by_role('button', name='В архив').is_visible() and event_root.get_by_text('Скачать').is_visible())
-        event_root.get_by_role('button', name='Снимок').click()
+        event_root.get_by_role('button', name='Снимок').tap()
         page.locator('.ev-preview .cg-layer').evaluate("""el => {
           el.setPointerCapture=()=>{}; const r=el.getBoundingClientRect();
           const f=(type,id,x)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,pointerType:'touch',clientX:r.left+x,clientY:r.top+r.height/2}));
@@ -243,11 +264,11 @@ with sync_playwright() as playwright:
         }""")
         page.wait_for_function("document.querySelector('.ev-big').style.transform.includes('scale(2)')")
         check('event image supports pinch zoom', page.locator('.ev-big').evaluate("el => el.style.transform.includes('scale(2)')"))
-        page.get_by_role('button', name='Закрыть снимок').click()
-        event_root.get_by_role('button', name='В архив').click()
+        page.get_by_role('button', name='Закрыть снимок').tap()
+        event_root.get_by_role('button', name='В архив').tap()
         check('event opens the camera archive', page.evaluate("window.__eventArchive === '00000001'"))
         photo_height = event_root.locator('.ev-group-head').bounding_box()['height']
-        event_root.get_by_role('button', name='Показать события списком').click()
+        event_root.get_by_role('button', name='Показать события списком').tap()
         check('compact event view hides thumbnails', event_root.locator('.ev-group-head img, .ev-entry-head img').count() == 0)
         check('compact event group is thinner', event_root.locator('.ev-group-head').bounding_box()['height'] < photo_height)
         page.evaluate("""() => {const root=document.getElementById('events-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__originalApi;}""")
@@ -261,11 +282,7 @@ with sync_playwright() as playwright:
         stick.wait_for()
         rect = stick.bounding_box()
         x, y = rect['x'] + rect['width']/2, rect['y'] + rect['height']/2
-        page.mouse.move(x, y)
-        page.mouse.down()
-        page.mouse.move(x+45, y-15, steps=4)
-        page.wait_for_timeout(260)
-        page.mouse.up()
+        drag(page, stick, x, y, 45, -15, hold=260)
         count = page.evaluate('window.__ptzCalls.length')
         page.wait_for_timeout(350)
         check('PTZ stick sends bounded movement without overlapping', count > 0 and page.evaluate("window.__ptzMax === 1 && window.__ptzCalls.every(c => c.op === 'move' && c.seconds <= .35 && c.x > 0)") )
@@ -281,7 +298,7 @@ with sync_playwright() as playwright:
         }""")
         check('next camera starts in advance', page.locator('[data-live-camera="00000002"]').count() == 1)
         page.evaluate("window.__preloadedNode = document.querySelector('[data-live-camera=\"00000002\"]')")
-        page.locator('.nvr-full .nvr-row').nth(1).click()
+        page.locator('.nvr-full .nvr-row').nth(1).tap()
         page.wait_for_timeout(250)
         check('choosing a camera changes the visible live page', page.locator('.nvr-pages').evaluate('(el) => Math.round(el.scrollLeft / el.clientWidth)') == 1 and page.locator('[data-live-camera="00000002"]').count() == 1)
         check('switching retains prepared video element', page.evaluate("window.__preloadedNode === document.querySelector('[data-live-camera=\"00000002\"]')"))
@@ -314,19 +331,19 @@ with sync_playwright() as playwright:
           const root=document.createElement('div'); root.id='patrol-ui-test'; root.style.cssText='position:fixed;left:0;top:0;width:300px;height:300px;z-index:10';document.body.appendChild(root);
           ReactDOM.render(React.createElement(Ptz,{cam:{id:'00000001'},info:{ptz:true,presets:[]},setInfo:()=>{},admin:true}),root);
         }""")
-        page.locator('#patrol-ui-test').get_by_role('button', name='Обход').click()
+        page.locator('#patrol-ui-test').get_by_role('button', name='Обход').tap()
         dialog = page.get_by_role('dialog', name='Обход · позиции камеры')
-        dialog.get_by_role('button', name='+ Новый маршрут').click()
-        dialog.get_by_role('button', name='Двор', exact=True).click()
-        dialog.get_by_role('button', name='Ворота', exact=True).click()
+        dialog.get_by_role('button', name='+ Новый маршрут').tap()
+        dialog.get_by_role('button', name='Двор', exact=True).tap()
+        dialog.get_by_role('button', name='Ворота', exact=True).tap()
         check('patrol positions retain selection order', dialog.locator('.pz-step').count() == 2 and 'Двор' in dialog.locator('.pz-step').nth(0).inner_text())
         dialog.locator('.pz-step input').nth(0).fill('15')
         dialog.get_by_label('Название маршрута').fill('Ночной')
-        dialog.get_by_label('Только по расписанию').check()
-        dialog.get_by_role('button', name='Сохранить', exact=True).click()
+        dialog.get_by_label('Только по расписанию').tap()
+        dialog.get_by_role('button', name='Сохранить', exact=True).tap()
         page.wait_for_function('window.__savedPatrol !== null')
         check('patrol sends camera, positions, durations and schedule', page.evaluate("window.__savedPatrol.cam === '00000001' && window.__savedPatrol.name === 'Ночной' && window.__savedPatrol.presets.join(',') === 'one,two' && window.__savedPatrol.holds.join(',') === '15,30' && window.__savedPatrol.schedule.days.length === 7"))
-        dialog.get_by_role('button', name='Закрыть').click()
+        dialog.get_by_role('button', name='Закрыть').tap()
         page.evaluate("""() => {const root=document.getElementById('patrol-ui-test'); ReactDOM.unmountComponentAtNode(root); root.remove(); window.api=window.__origApiPatrol;}""")
         page.evaluate("""() => {
           const root=document.createElement('div'); root.id='frame-test'; root.style.cssText='position:fixed;width:300px;height:180px;z-index:9';document.body.appendChild(root);
@@ -354,12 +371,12 @@ with sync_playwright() as playwright:
         check('connected camera list scrolls inside its panel', page.locator('.cam-connected-list').evaluate('(el) => el.scrollHeight > el.clientHeight'))
         check('both camera panels fit above the dock', page.evaluate("""() => { const a=document.querySelector('.cam-section-connected').getBoundingClientRect(), b=document.querySelector('.cam-section-add').getBoundingClientRect(), dock=document.querySelector('.dock').getBoundingClientRect(); return a.height > 100 && b.height > 100 && Math.abs(a.height-b.height) < 3 && b.bottom <= dock.top + 3; }"""))
         check('add panel scrolls independently', page.locator('.cam-section-add').evaluate("el => ['auto','scroll'].includes(getComputedStyle(el).overflowY)"))
-        page.get_by_role('button', name='Показать камеры списком').click()
+        page.get_by_role('button', name='Показать камеры списком').tap()
         check('compact view hides previews', page.locator('.cam-connected-row .cam-thumb-btn').count() == 0)
         page.reload()
         page.get_by_role('button', name='Показать камеры с превью').wait_for()
         check('camera view preference is saved', page.locator('.cam-connected-row .cam-thumb-btn').count() == 0)
-        page.get_by_role('button', name='Показать камеры с превью').click()
+        page.get_by_role('button', name='Показать камеры с превью').tap()
         check('preview view can be restored', page.locator('.cam-connected-row .cam-thumb-btn').count() == 10)
         check('no horizontal overflow', not page.evaluate('document.documentElement.scrollWidth > innerWidth'))
         if os.environ.get('RR_CAMERA_SCREENSHOT'):
@@ -370,10 +387,23 @@ with sync_playwright() as playwright:
         check('settings rows fit touch targets', page.locator('.set-cell').first.evaluate('el => el.getBoundingClientRect().height >= 44 && el.getBoundingClientRect().height <= 48'))
         if os.environ.get('RR_SETTINGS_SCREENSHOT'):
             page.screenshot(path=os.environ['RR_SETTINGS_SCREENSHOT'])
-        page.get_by_role('button', name='Пользователи', exact=True).click()
+        page.get_by_role('button', name='Пользователи', exact=True).tap()
         page.get_by_text('Новый пользователь', exact=True).wait_for()
         check('camera permissions have a compact scrollable list', page.locator('.perm-list').count() > 0 and page.locator('.perm-list .perm-row').count() >= 2)
         check('permission buttons expose selected state', page.locator('.perm-list button[aria-pressed]').count() >= 3)
+        rows = page.locator('.perm-list .perm-row')
+        first_cam = rows.nth(1)
+        chips = first_cam.locator('.perm-chips button')
+        check('camera inherits viewing and archive by default', chips.nth(0).get_attribute('aria-pressed') == 'true'
+              and chips.nth(1).get_attribute('aria-pressed') == 'true')
+        chips.nth(0).tap()
+        check('removing view revokes every right for this camera', first_cam.locator('[aria-pressed=true]').count() == 0)
+        first_cam.get_by_role('button', name='Как у всех').tap()
+        check('reset restores inherited permissions', first_cam.locator('[aria-pressed=true]').count() == 2)
+        chips.nth(2).tap()
+        chips.nth(1).tap()
+        check('removing archive also removes management', first_cam.locator('[aria-pressed=true]').count() == 1
+              and chips.nth(0).get_attribute('aria-pressed') == 'true')
         check('users have their own settings section', page.get_by_text('Новый пользователь', exact=True).is_visible())
         moved = page.locator('.set-pane').evaluate("""el => {
           const fire=(type,x,y)=>{ const t={identifier:1,target:el,clientX:x,clientY:y}, e=new Event(type,{bubbles:true,cancelable:true});
@@ -390,11 +420,11 @@ with sync_playwright() as playwright:
         }""")
         page.get_by_role('button', name='Безопасность', exact=True).wait_for()
         check('swipe from left returns to settings list', page.get_by_role('button', name='Безопасность', exact=True).is_visible())
-        page.get_by_role('button', name='Безопасность', exact=True).click()
+        page.get_by_role('button', name='Безопасность', exact=True).tap()
         check('privacy retains password settings without user management', page.get_by_text('Новый пользователь', exact=True).count() == 0 and page.get_by_text('Мой пароль', exact=False).count() > 0)
-        page.locator('.nav-back').click()
+        page.locator('.nav-back').tap()
         check('duplicate system item removed', page.get_by_role('button', name='Система', exact=True).count() == 0)
-        page.locator('.set-me').click()
+        page.locator('.set-me').tap()
         check('backup remains in system', page.get_by_text('Резервная копия', exact=False).count() > 0)
         check('GitHub update panel is in system', page.get_by_text('Обновление Viora', exact=True).count() == 1)
         page.goto(server.base + '/#cameras')

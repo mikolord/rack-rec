@@ -565,7 +565,7 @@ function CamPicker({ cams, value, onChange }) {
 }
 
 function ArchiveTab({ s, onEdit, seek, admin }) {
-  const cams = s.cameras || [];
+  const cams = (s.cameras || []).filter(c => canRight(c, 'archive'));
   const [cid, setCid] = useState(() => { const v = lsGet('rr_arch_cam', ''); return cams.some(c => c.id === v) ? v : (cams.find(c => c.record !== 'off') || cams[0] || {}).id || ''; });
   useEffect(() => { if (seek && seek.cid && seek.cid !== cid) setCid(seek.cid); }, [seek && seek.n]);
   useEffect(() => { if (cid) lsSet('rr_arch_cam', cid); }, [cid]);
@@ -576,7 +576,7 @@ function ArchiveTab({ s, onEdit, seek, admin }) {
     <div className="ar-recorder-select"><span>Регистратор</span><b>{name}</b></div>
     {cam ? <><CamPicker cams={cams} value={cam.id} onChange={setCid} />
       <ArchivePlayer key={cam.id} cam={cam} admin={admin} onEdit={onEdit} seek={seek && seek.cid === cam.id ? seek : null} />
-    </> : <div className="empty"><h2>Архив пуст</h2><p>Сначала подключи камеры.</p></div>}
+    </> : <div className="empty"><h2>Архив пуст</h2><p>{admin ? 'Сначала подключи камеры.' : 'Нет доступных записей. Уточни права у администратора.'}</p></div>}
   </div>;
 }
 

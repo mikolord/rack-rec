@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import signal
+import shutil
 import stat
 import subprocess
 import sys
@@ -138,6 +139,7 @@ def _stage(blob, tag, sha):
         folder = tag + '-' + secrets.token_hex(6)
         root = os.path.join(update_boot.UPDATES, 'versions', folder)
         os.makedirs(root, exist_ok=False)
+        validated = False
         try:
             for item, parts in chosen:
                 destination = os.path.join(root, *parts)
@@ -172,10 +174,13 @@ def _stage(blob, tag, sha):
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
             if result.returncode:
                 raise UpdateError('Новая версия не прошла проверку запуска')
-        except UpdateError:
-            raise
+            validated = True
         except (OSError, ValueError, SyntaxError, UnicodeError, zipfile.BadZipFile, subprocess.TimeoutExpired) as e:
             raise UpdateError('Не удалось проверить обновление') from e
+        finally:
+            if not validated:
+                # Only this newly created staging folder, never an installed version.
+                shutil.rmtree(root, ignore_errors=True)
     return folder
 
 
@@ -200,7 +205,7 @@ def _run(tag, sha, current):
         state.update(previous=state.get('active') or '', active=folder, status='pending', attempts=0,
                      fromVersion=current, toVersion=tag[1:], error='', time=int(time.time()))
         update_boot.save_state(state)
-        _job.update(running=False, done=True, stage='Перезапуск')
+        _job.update(running=True, done=True, stage='Перезапуск')
         _latest = {}
         threading.Timer(2, _restart).start()
     except UpdateError as e:
@@ -240,11 +245,20 @@ def check_route(h, app, match):
     h.body()
     global _latest
     from .server import VERSION
+    with _lock:
+        if _job.get('running'):
+            return h.err(409, 'Обновление уже выполняется')
+        _latest = {}
+        _job.clear()
+        _job['running'] = False
     try:
-        _latest = check(VERSION)
+        latest = check(VERSION)
     except UpdateError as e:
         return h.err(400, str(e))
-    return h.send(200, {'ok': True, 'latest': _latest})
+    with _lock:
+        if not _job.get('running'):
+            _latest = latest
+    return h.send(200, {'ok': True, 'latest': latest})
 
 
 @ext.route('POST', r'update/apply')
@@ -282,6 +296,7 @@ def rollback(h, app, match):
             return h.err(400, 'Нет предыдущей версии')
         state.update(active=state.get('previous') or '', previous='', status='rolled_back', attempts=0, error='')
         update_boot.save_state(state)
-        _job.update(running=False, done=True, stage='Перезапуск')
+        _job.clear()
+        _job.update(running=True, done=True, stage='Перезапуск')
         threading.Timer(2, _restart).start()
     return h.send(200, {'ok': True})

@@ -84,7 +84,8 @@ class Recorder:
             '-map', '0:v:0'] + audio + video + [
             '-f', 'segment', '-segment_time', str(segment), '-segment_atclocktime', '1',
             '-reset_timestamps', '1', '-strftime', '1', '-segment_format', 'mp4',
-            '-segment_format_options', 'movflags=+frag_keyframe+empty_moov+default_base_moof',
+            # Flush the inner MP4 muxer so even low-bitrate fragments are readable before rollover.
+            '-segment_format_options', 'movflags=+frag_keyframe+empty_moov+default_base_moof:flush_packets=1',
             '%Y-%m-%d/%H-%M-%S.mp4']
 
     @staticmethod
@@ -280,11 +281,39 @@ class Recorder:
         return sorted(result, key=lambda s: s['start'])
 
     def _latest(self, cid):
-        folder = self.path(cid)
+        # Called every few seconds for each recorder. Do not stat the entire archive.
+        folder = self.path(cid) if self._valid_id(cid) else None
         if not folder:
             return None
-        files = [p for p in Path(folder).glob('*/*.mp4') if not p.is_symlink()]
-        return max(files, key=lambda p: (p.parent.name, p.name), default=None)
+        try:
+            with os.scandir(folder) as entries:
+                days = sorted((e.name for e in entries if e.is_dir(follow_symlinks=False)
+                               and self._valid_day(e.name)), reverse=True)
+        except OSError:
+            return None
+        for day in days:
+            try:
+                with os.scandir(os.path.join(folder, day)) as entries:
+                    name = max((e.name for e in entries if e.is_file(follow_symlinks=False)
+                                and re.fullmatch(r'(?:[01]\d|2[0-3])-[0-5]\d-[0-5]\d\.mp4', e.name)), default=None)
+                if name:
+                    return Path(folder) / day / name
+            except OSError:
+                continue
+        return None
+
+    def latest_segment(self, cid):
+        """Use actual file mtime for freshness, even if the encoder is still running."""
+        path = self._latest(cid)
+        if path is None:
+            return None
+        try:
+            stat = path.stat()
+            start = datetime.strptime(path.parent.name + ' ' + path.stem, '%Y-%m-%d %H-%M-%S').timestamp()
+            return dict(file=f'{cid}/{path.parent.name}/{path.name}', start=start,
+                        end=stat.st_mtime, size=stat.st_size)
+        except (OSError, ValueError):
+            return None
 
     def _file_size(self, cid):
         latest = self._latest(cid)

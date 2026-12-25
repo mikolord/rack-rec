@@ -41,6 +41,8 @@ def snap_take(h, app, m):
     cam = app.cfg.camera(cid)
     if not cam or not h.may(cid, 'manage'):
         return h.err(404, 'Камера не найдена')
+    if not cam.get('enabled', True):
+        return h.err(409, 'Камера выключена')
     try:
         jpg = ff.snapshot(cam, 0)                 # the main stream at its real size
     except ff.FFError as e:

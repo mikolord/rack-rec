@@ -95,7 +95,7 @@ def decide(h, app, match):
     try:
         role = users.Users._role(d.get('role', 'viewer')) if action == 'approve' else None
         perms = users.Users._perms(h.perms_of(d)) if role == 'viewer' else None
-        if role == 'viewer' and not perms:
+        if role == 'viewer' and not any((perms or {}).values()):
             return h.err(400, 'Выбери хотя бы одно право')
     except ValueError as e:
         return h.err(400, str(e))

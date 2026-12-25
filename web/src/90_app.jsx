@@ -85,11 +85,12 @@ function AuDock({ tabs, tab, setTab }) {
 
 function App() {
   const [s, setS] = useState(null);
+  const [offline, setOffline] = useState(false);
   const [invite, setInvite] = useState(() => { const m = /^#invite=([A-Za-z0-9_-]{32,80})$/.exec(location.hash); return m ? m[1] : ''; });
   const [theme, toggleTheme, mode, setMode] = useTheme();
 
   const [dockDirection, setDockDirection] = useState('');
-  const [tab, setTabState] = useState(() => { const h = location.hash.slice(1); return [...TABS, ...EXT.tabs].some(t => t.id === h) ? h : 'live'; });
+  const [requestedTab, setTabState] = useState(() => { const h = location.hash.slice(1); return [...TABS, ...EXT.tabs].some(t => t.id === h) ? h : 'live'; });
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(null);
   const [viewing, setViewing] = useState(null);
@@ -97,7 +98,18 @@ function App() {
 
   const setTab = (t, direction = '') => { setDockDirection(direction); setTabState(t); try { history.replaceState(null, '', '#' + t); } catch (e) {} window.scrollTo(0, 0); };
   const load = useCallback(async () => {
-    try { setS(await api('GET', 'state')); } catch (e) { /* offline: keep the last state */ }
+    try {
+      const state = await api('GET', 'state');
+      syncBuildVersion(state.version);
+      setOffline(false);
+      if (!state.authed) {
+        setAdding(false);
+        setEditing(null);
+        setViewing(null);
+        setSeek(null);
+      }
+      setS(state);
+    } catch (e) { setOffline(true); }
   }, []);
   useEffect(() => {
     const h = () => { const t = location.hash.slice(1); if ([...TABS, ...EXT.tabs].some(x => x.id === t)) setTabState(t); };
@@ -156,23 +168,38 @@ function App() {
   useEffect(() => {
     load();
     const t = setInterval(() => { if (!document.hidden) load(); }, 10000);
-    return () => clearInterval(t);
+    window.addEventListener('online', load);
+    return () => { clearInterval(t); window.removeEventListener('online', load); };
   }, [load]);
 
   if (invite) return <><InvitationRegister token={invite} onClose={() => { history.replaceState(null, '', location.pathname); setInvite(''); }} /><Toasts /></>;
+  if (!s && offline) return <div className="auth" role="status">
+    <img src="/icon.svg" alt="" />
+    <h1>Нет связи с Viora</h1>
+    <p>Проверь подключение к сети и доступность регистратора.</p>
+    <button className="btn primary" onClick={load}>Повторить</button>
+  </div>;
   if (!s) return <><div className="auth"><Spinner /></div><Toasts /></>;
   if (!s.authed) return <><AuthScreen setup={s.setupNeeded} onDone={load} /><Toasts /></>;
 
   window.RR_TEMPLATES = s.templates || [];
   const admin = !s.user || s.user.role === 'admin';
   const tabs = admin ? [...TABS.slice(0, -1), ...EXT.tabs, TABS[TABS.length - 1]] : TABS.filter(t => t.id !== 'cameras');
+  const tab = tabs.some(t => t.id === requestedTab) ? requestedTab : 'live';
   const cams = s.cameras || [];
   const shown = cams.filter(c => c.enabled);
   const online = shown.filter(c => c.online).length;
   const viewCam = viewing && cams.find(c => c.id === viewing.id);
   const openCam = (id, mode) => setViewing({ id, mode: mode || 'live' });
   const editCam = editing && cams.find(c => c.id === editing);
-  const logout = async () => { await api('POST', 'logout').catch(() => {}); load(); };
+  const logout = async () => {
+    try {
+      await api('POST', 'logout');
+      setS({ authed: false });
+      setTab('live');
+      load();
+    } catch (e) { toast('Не удалось выйти. Проверь соединение и повтори попытку.', true); }
+  };
 
   return (
     <>
@@ -192,8 +219,10 @@ function App() {
           ? <div className="empty">
               <div className="lens"><i /></div>
               <h2>{cams.length ? 'Все камеры выключены' : 'Камер пока нет'}</h2>
-              <p>{cams.length ? 'Включи их во вкладке «Камеры».' : 'Viora уже ищет камеры в сети. Открой вкладку «Камеры», чтобы подключить найденные.'}</p>
-              <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
+              {admin ? <>
+                <p>{cams.length ? 'Включи их во вкладке «Камеры».' : 'Открой вкладку «Камеры», чтобы найти и подключить устройства.'}</p>
+                <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
+              </> : <p>Обратись к администратору регистратора, чтобы получить доступ к камерам.</p>}
             </div>
           : <LiveView s={s} cams={shown} onOpen={openCam} onEdit={admin ? setEditing : null} arm={(s.settings || {}).arm || 'off'} reload={load} admin={admin}
               name={(s.settings || {}).name || 'Viora'} paused={!!viewCam} onRecSettings={sec => { lsSet('rr_set_sec', typeof sec === 'string' ? sec : 'about'); lsSet('rr_set_open', '1'); setTab('settings'); }}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
@@ -204,8 +233,8 @@ function App() {
         {tab === 'settings' && <SettingsTab s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} />}
       </main>
       <AuDock tabs={tabs} tab={tab} setTab={setTab} />
-      {adding && <CameraForm onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
-      {editCam && <CameraForm cam={editCam} onClose={() => setEditing(null)} onSaved={c => { setEditing(null); if (!c) setViewing(null); load(); }} />}
+      {admin && adding && <CameraForm onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
+      {admin && editCam && <CameraForm cam={editCam} onClose={() => setEditing(null)} onSaved={c => { setEditing(null); if (!c) setViewing(null); load(); }} />}
       {viewCam && <Viewer key={viewCam.id} cam={viewCam} start={viewing.mode} admin={admin} onClose={() => { api('POST', 'cameras/' + viewCam.id + '/live/stop').catch(() => {}); setViewing(null); }} onSettings={admin ? () => setEditing(viewCam.id) : null} />}
       <Toasts />
     </>

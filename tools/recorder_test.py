@@ -55,7 +55,7 @@ def fixture(root, cid, day, name='12-30-00.mp4', size=2048):
 def unit_tests(root):
     cameras, logs = [], []
     rec = Recorder(root, lambda: cameras, logs.append)
-    check('path: относительный путь внутри root', rec.path('cam/a.mp4') == str(Path(root) / 'cam' / 'a.mp4'))
+    check('path: относительный путь внутри root', rec.path('cam/a.mp4') == str(Path(root).resolve() / 'cam' / 'a.mp4'))
     check('path: выход и абсолютные пути запрещены', all(rec.path(p) is None for p in (
         '../x', 'cam/../../x', '/tmp/x', 'C:\\temp\\x', 'C:/temp/x', '\\\\host\\share',
         'cam\\..\\x', 'C:x', '', '.', 'a\x00b')))
@@ -112,7 +112,7 @@ def unit_tests(root):
     check('команда RTSP: copy и сегментация', command[command.index('-c:v') + 1] == 'copy'
           and command[command.index('-segment_time') + 1] == '300'
           and command[command.index('-segment_atclocktime') + 1] == '1'
-          and 'movflags=+frag_keyframe+empty_moov+default_base_moof' in command and '-an' in command)
+          and 'movflags=+frag_keyframe+empty_moov+default_base_moof:flush_packets=1' in command and '-an' in command)
     demo = dict(id='demo', url='demo://test', record='continuous')
     check('команда demo: libx264', 'libx264' in rec._command(demo) and 'yuv420p' in rec._command(demo))
     clock = [100.0]

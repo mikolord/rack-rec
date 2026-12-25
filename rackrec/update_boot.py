@@ -52,7 +52,7 @@ def boot():
         return
     state = read_state()
     active = state.get('active') or ''
-    m = TAG.fullmatch(active)
+    m = TAG.fullmatch(active) if isinstance(active, str) else None
     if not m:
         return
     path = os.path.join(UPDATES, 'versions', active)
@@ -66,7 +66,8 @@ def boot():
         save_state(state)
         return
     if state.get('status') == 'pending':
-        attempts = int(state.get('attempts') or 0) + 1
+        previous_attempts = state.get('attempts', 0)
+        attempts = previous_attempts + 1 if type(previous_attempts) is int and previous_attempts >= 0 else 3
         if attempts >= 3:
             state.update(active=state.get('previous') or '', previous='', status='rolled_back', attempts=0,
                          error='Новая версия не запустилась; возвращена предыдущая')

@@ -77,6 +77,7 @@ with tempfile.TemporaryDirectory() as temp:
                 print('ok   ' + label)
             else:
                 raise AssertionError(label)
+        check('failed validation leaves only the valid package', os.listdir(os.path.join(updates, 'versions')) == [folder])
         def symlink(z):
             entry = zipfile.ZipInfo('repo/web/link')
             entry.create_system = 3
@@ -97,6 +98,7 @@ with tempfile.TemporaryDirectory() as temp:
             u._job.clear()
             u._job['running'] = True
             u._run('v9.0.0', 'a' * 40, '0.56.0')
+        check('restarts prevent a second simultaneous update', u._job.get('running') and u._job.get('done'))
         staged = boot.read_state()
         check('complete update stages a pending version', u._job.get('done') and staged.get('status') == 'pending' and staged.get('toVersion') == '9.0.0')
         boot.save_state({'active': folder, 'previous': '', 'status': 'pending', 'attempts': 0})
@@ -110,6 +112,12 @@ with tempfile.TemporaryDirectory() as temp:
                     check('boot attempt ' + str(n), boot.read_state()['attempts'] == n)
             boot.boot()
             check('failed update rolls back after three starts', boot.read_state()['status'] == 'rolled_back' and not boot.read_state()['active'])
+        boot.save_state({'active': ['invalid']})
+        boot.boot()
+        check('invalid active version does not block the base image', boot.read_state()['active'] == ['invalid'])
+        boot.save_state({'active': folder, 'status': 'pending', 'attempts': 'invalid'})
+        boot.boot()
+        check('invalid boot counter rolls back', boot.read_state()['status'] == 'rolled_back')
         boot.save_state({'active': folder, 'status': 'pending', 'attempts': 1})
         with patch.dict(os.environ, {'RR_UPDATE_ACTIVE': folder}):
             boot.mark_healthy()

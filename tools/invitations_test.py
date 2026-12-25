@@ -37,6 +37,8 @@ with TestServer() as s:
     check('pending response contains no password hashes', len(pending) == 1 and 'auth' not in json.dumps(pending))
     ident = pending[0]['id']
     check('empty permissions refused', s.call('POST', '/api/invitations/pending/' + ident, {'action': 'approve', 'role': 'viewer', 'perms': {}})[0] == 400)
+    check('empty camera grants refused', s.call('POST', '/api/invitations/pending/' + ident,
+          {'action': 'approve', 'role': 'viewer', 'perms': {'*': []}})[0] == 400)
     check('approval succeeds', s.call('POST', '/api/invitations/pending/' + ident, {'action': 'approve', 'role': 'viewer', 'perms': {camera: ['view']}})[0] == 200)
     check('approved user logs in', guest('POST', '/api/login', {'name': 'guest', 'password': 'password-123'})[0] == 200)
     state = guest('GET', '/api/state')[1]

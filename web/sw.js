@@ -1,23 +1,24 @@
-/* Rack Rec — offline cache for the installed app (PWA).
-   The static files are cached under the version name; a new version drops the old cache.
-   Live data (API, live video, recordings) is never cached. */
-const VERSION = '0.56.3';
+/* Viora: keep one complete version of the app shell, never live or private data. */
+const VERSION = '0.56.4';
 const CACHE = 'rackrec-' + VERSION;
 const STATIC = [
-  '/', '/index.html', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png',
+  '/index.html', '/icon.svg', '/manifest.json?v=3', '/icon.svg?v=3', '/icon-192.png?v=3',
+  '/icon-512.png?v=3', '/apple-touch-icon.png?v=3',
   '/app.js?v=' + VERSION, '/styles.css?v=' + VERSION,
   '/vendor/react.production.min.js', '/vendor/react-dom.production.min.js', '/vendor/hls.min.js',
 ];
 
 self.addEventListener('install', event => {
+  // If any file is unavailable, keep the previous working offline version.
   event.waitUntil(caches.open(CACHE)
-    .then(cache => cache.addAll(STATIC).catch(() => undefined))
+    .then(cache => cache.addAll(STATIC))
     .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key))))
+    .then(keys => Promise.all(keys.filter(key => /^rackrec-\d+\.\d+\.\d+$/.test(key) && key !== CACHE)
+      .map(key => caches.delete(key))))
     .then(() => self.clients.claim()));
 });
 
@@ -26,18 +27,10 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // live data is never served from the cache
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/live/') ||
-      url.pathname.startsWith('/rec/') || url.pathname.startsWith('/s/')) return;
-  if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(() => caches.match('/index.html')));
+  if (request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html')) {
+    event.respondWith(fetch(request).catch(() => caches.match('/index.html', { cacheName: CACHE })));
     return;
   }
-  event.respondWith(caches.match(request).then(hit => hit || fetch(request).then(response => {
-    if (response && response.ok && response.type === 'basic') {
-      const copy = response.clone();
-      caches.open(CACHE).then(cache => cache.put(request, copy));
-    }
-    return response;
-  })));
+  if (!STATIC.includes(url.pathname + url.search)) return;
+  event.respondWith(caches.match(request, { cacheName: CACHE }).then(hit => hit || fetch(request)));
 });

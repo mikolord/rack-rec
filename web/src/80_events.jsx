@@ -57,8 +57,8 @@ function EventsTab({ s, onArchive }) {
                 </button>
                 {isSelected && <div className="ev-entry-actions">
                   {e.snap && <button className="btn sm" onClick={() => { setImageZoom(1); setBig(e); }}>Снимок</button>}
-                  {e.cam && camera(e.cam) && <button className="btn sm primary" onClick={() => onArchive(e.cam, Math.max(0, e.t - 3))}><Icon n="film" /> В архив</button>}
-                  {e.cam && camera(e.cam) && e.kind === 'motion' && e.end && <a className="btn sm" href={`/api/archive/${e.cam}/clip?from=${Math.floor(e.t - 5)}&to=${Math.ceil(Math.min(e.end, e.t + 3540) + 5)}`} download><Icon n="download" /> Скачать</a>}
+                  {e.cam && camera(e.cam) && canRight(camera(e.cam), 'archive') && <button className="btn sm primary" onClick={() => onArchive(e.cam, Math.max(0, e.t - 3))}><Icon n="film" /> В архив</button>}
+                  {e.cam && camera(e.cam) && canRight(camera(e.cam), 'archive') && e.kind === 'motion' && e.end && <a className="btn sm" href={`/api/archive/${e.cam}/clip?from=${Math.floor(e.t - 5)}&to=${Math.ceil(Math.min(e.end, e.t + 3540) + 5)}`} download><Icon n="download" /> Скачать</a>}
                 </div>}
               </div>;
             })}</div>}

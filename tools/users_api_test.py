@@ -52,6 +52,9 @@ with TestServer() as s:
     check('неверное имя — 401', session(s)('POST', '/api/login', {'name': 'nobody', 'password': 'vera-pass-1'})[0] == 401)
     st = v('GET', '/api/state')[1]
     check('зритель видит только свою камеру', [c['id'] for c in st['cameras']] == [a] and st['user']['role'] == 'viewer')
+    check('зрителю не передаются адреса и логины камер или настройки уведомлений',
+          not set(st['cameras'][0]).intersection({'url', 'sub', 'user', 'hasPassword', 'transport', 'host'})
+          and not set(st['settings']).intersection({'searchNets', 'telegram', 'notify'}))
     check('зритель: своя камера — снимок/архив доступны', v('GET', f'/api/archive/{a}')[0] == 200)
     check('зритель: чужая камера — 403', v('GET', f'/api/archive/{b}')[0] == 403 and v('GET', f'/api/cameras/{b}/snapshot.jpg')[0] == 403
           and v('POST', f'/api/cameras/{b}/live')[0] == 403)

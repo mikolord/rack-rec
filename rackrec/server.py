@@ -2,9 +2,9 @@
 import gzip, html, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, live, locks, mfa, notify, problems, ptz, quota, recorder, share, storage, store, users
+from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, live, locks, mfa, notify, problems, ptz, quota, recorder, share, snapgrab, storage, store, users
 
-VERSION = '0.56.3'
+VERSION = '0.56.4'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -268,24 +268,32 @@ class App:
             list(pool.map(one, [c for c in cams if c.get('enabled', True)]))
             time.sleep(45)
 
-    def snapshot(self, c):
+    def snapshot(self, c, preview=False):
         """a preview frame of the camera.
         Not more than two ffmpeg at a time (the NAS has no spare cores), and a saved frame is
         given away as long as the camera is alive: the archive must not wait for every camera."""
         lock = self.snap_locks.setdefault(c['id'], threading.Lock())
         path = os.path.join(self.snapdir, c['id'] + '.jpg')
         with lock:
-            exists = os.path.exists(path)
-            age = time.time() - os.path.getmtime(path) if exists else 1e9
+            try:
+                age = time.time() - os.path.getmtime(path)
+            except OSError:
+                age = float('inf')
             alive = self.live.running(c['id']) or bool(self.status.get(c['id'], {}).get('online'))
-            if age < SNAP_TTL or (exists and alive and age < SNAP_MAX_AGE):
+            # A preview may be cached for minutes. An alarm needs a current picture.
+            ttl = (SNAP_MAX_AGE if alive else SNAP_TTL) if preview else 2
+            if 0 <= age < ttl:
                 try:
                     return open(path, 'rb').read()
                 except OSError:
                     pass
             try:
                 with self.snap_sem:
-                    jpg = ff.snapshot(dict(c, url=c['sub']) if c.get('sub') else c, timeout=SNAP_TIMEOUT)
+                    jpg = None
+                    if c.get('record', 'off') != 'off':
+                        jpg = snapgrab.latest(self.recorder, c['id'], width=1280, max_age=3)
+                    if not jpg:
+                        jpg = ff.snapshot(dict(c, url=c['sub']) if c.get('sub') else c, timeout=SNAP_TIMEOUT)
             except ff.FFError as e:
                 self.status[c['id']] = {'online': False, 'checked': int(time.time()), 'error': str(e)}
                 raise
@@ -324,6 +332,7 @@ def is_private(ip):
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
+    timeout = 60
     server_version = 'RackRec'
 
     def log_message(self, fmt, *a):
@@ -332,6 +341,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     # ---- plumbing
     def ip(self):
         return self.client_address[0]
+
+    def viewer_key(self):
+        # Only an ephemeral in-process identity, never keep the session cookie in Live.
+        return hash((self.cookie(), self.ip()))
 
     def send(self, code, body=b'', ctype='application/json; charset=utf-8', headers=None):
         if isinstance(body, (dict, list)):
@@ -347,6 +360,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('X-Content-Type-Options', 'nosniff')
+        if self.close_connection:
+            self.send_header('Connection', 'close')
         for k, v in h.items():
             self.send_header(k, v)
         self.end_headers()
@@ -356,17 +371,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def err(self, code, text):
         self.send(code, {'error': text}, headers={'Cache-Control': 'no-store'})
 
-    def body(self):
-        try:
-            n = int(self.headers.get('Content-Length') or 0)
-        except ValueError:
-            raise ValueError('bad length')
-        if n < 0 or n > 65536:
-            raise ValueError('bad length')
+    def read_payload(self, method, path):
+        # Consume even an unused JSON body (logout, stop, denied requests) before
+        # reusing this connection. Large raw backups are restricted to admins.
+        lengths = self.headers.get_all('Content-Length', [])
+        value = lengths[0].strip() if lengths else '0'
+        if ('Transfer-Encoding' in self.headers or len(lengths) > 1
+                or not re.fullmatch(r'[0-9]{1,10}', value)):
+            self.close_connection = True
+            raise ValueError('Неверная длина запроса')
+        n = int(value)
+        if n > 65536:
+            backup = method == 'POST' and path in ('/api/backup/preview', '/api/backup/restore')
+            if not backup or n > 10 * 1024 * 1024 or not self.admin():
+                self.close_connection = True
+                raise ValueError('Слишком большой запрос')
         raw = self.rfile.read(n) if n else b''
-        if not raw:
+        if len(raw) != n:
+            self.close_connection = True
+            raise ValueError('Запрос получен не полностью')
+        return raw
+
+    def body(self):
+        if not self.payload:
             return {}
-        d = json.loads(raw.decode('utf-8'))
+        d = json.loads(self.payload.decode('utf-8'))
         if not isinstance(d, dict):
             raise ValueError('object expected')
         return d
@@ -442,7 +471,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def route(self, method):
         self._u = False
         try:
+            self.payload = b''
             path = urllib.parse.urlsplit(self.path).path
+            self.payload = self.read_payload(method, path)
             if method != 'GET':
                 origin = self.headers.get('Origin')
                 if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get('Host'):
@@ -458,8 +489,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if method == 'GET':
                 return self.static(path)
             return self.err(404, 'Не найдено')
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
         except ValueError as e:
             self.err(400, str(e))
         except Exception:
@@ -468,6 +499,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.err(500, 'Внутренняя ошибка')
             except Exception:
                 pass
+        finally:
+            self.payload = b''
 
     # ---- static
     def static(self, path):
@@ -606,7 +639,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 data = f.read()
         except OSError:
             return self.err(404, 'Нет такого куска потока')
-        APP.live.touch(cid)
+        APP.live.touch(cid, self.viewer_key())
         self.send(200, data, 'application/vnd.apple.mpegurl' if name.endswith('.m3u8') else 'video/mp2t',
                   {'Cache-Control': 'no-store'})
 
@@ -634,6 +667,13 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                                          'arm': APP.alarms.arm_mode(),
                                          'telegram': telegram_public(cfg.data['settings'].get('telegram') or {}),
                                          'notify': dict(alarms.DEFAULT_NOTIFY, **(cfg.data['settings'].get('notify') or {}))}})
+                if not self.admin():
+                    # Viewers use the recorder's own streams, never the camera connection details.
+                    for camera in out['cameras']:
+                        for field in ('url', 'sub', 'user', 'hasPassword', 'transport', 'host'):
+                            camera.pop(field, None)
+                    for field in ('searchNets', 'telegram', 'notify'):
+                        out['settings'].pop(field, None)
             return self.send(200, out, headers={'Cache-Control': 'no-store'})
 
         if p == 'setup' and method == 'POST':
@@ -813,7 +853,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             except ValueError as e:
                 return self.err(400, str(e))
             return self.send(200, {'ok': True, 'user': u})
-        m = re.fullmatch(r'users/([^/]{2,32})', p)
+        m = re.fullmatch(r'users/([^/]{2,384})', p)
         if m and method in ('PUT', 'DELETE'):
             name = urllib.parse.unquote(m.group(1))
             rec = APP.user_rec(name)
@@ -829,17 +869,11 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 return self.send(200, {'ok': True})
             d = self.body()
             try:
-                if 'role' in d:
-                    APP.users.set_role(rec['name'], str(d['role']))
                 if 'perms' in d:
-                    APP.users.set_perms(rec['name'], self.perms_of(d))
+                    d['perms'] = self.perms_of(d)
                 elif 'cams' in d:
-                    APP.users.set_cams(rec['name'], self.cams_of(d))
-                if d.get('password'):
-                    APP.users.set_password(rec['name'], str(d['password']))
-                    with cfg.lock:
-                        rec['epoch'] = int(rec.get('epoch', 1)) + 1
-                        cfg.save()
+                    d['cams'] = self.cams_of(d)
+                APP.users.edit(rec['name'], d)
             except ValueError as e:
                 return self.err(400, str(e))
             return self.send(200, {'ok': True, 'users': APP.users.list()})
@@ -1141,7 +1175,10 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                         cam.pop('schedule', None)
                     if changed:
                         cam.pop('codec', None)
-                        APP.live.stop(cid)
+                        cam.pop('sub_codec', None)
+                    if changed or not cam['enabled']:
+                        APP.live.stop_camera(cid)
+                        APP.status.pop(cid, None)
                         try:
                             os.remove(os.path.join(APP.snapdir, cid + '.jpg'))
                         except OSError:
@@ -1153,7 +1190,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 need = self.confirm(self.body(), 'удаление камеры')
                 if need:
                     return
-                APP.live.stop(cid)
+                APP.live.stop_camera(cid)
                 with cfg.lock:
                     cfg.data['cameras'] = [c for c in cfg.cameras if c['id'] != cid]
                     cfg.save()
@@ -1164,9 +1201,11 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 except OSError:
                     pass
                 return self.send(200, {'ok': True})
+            if sub in ('snapshot.jpg', 'live') and not cam.get('enabled', True):
+                return self.err(409, 'Камера выключена')
             if sub == 'snapshot.jpg' and method == 'GET':
                 try:
-                    jpg = APP.snapshot(cam)
+                    jpg = APP.snapshot(cam, preview=True)
                 except ff.FFError as e:
                     return self.err(502, str(e))
                 return self.send(200, jpg, 'image/jpeg', {'Cache-Control': 'no-store'})
@@ -1185,7 +1224,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                                 cam.update(info)
                             cfg.save()
                         codec = info['codec']
-                    APP.live.start(src, codec or 'h264')
+                    APP.live.start(src, codec or 'h264', self.viewer_key())
                 except ff.FFError as e:
                     return self.err(502, str(e))
                 return self.send(200, {'ok': True, 'url': f'/live/{key}/index.m3u8', 'quality': 'sub' if light else 'main'})
@@ -1196,10 +1235,10 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                     discover.reboot(APP.host(cam), cam.get('user', ''), cam.get('password', ''))
                 except discover.CamError as e:
                     return self.send(200, {'ok': False, 'error': str(e)})
-                APP.live.stop(cid)
+                APP.live.stop_camera(cid)
                 return self.send(200, {'ok': True})
             if sub == 'live/stop' and method == 'POST':
-                APP.live.stop(cid)
+                APP.live.stop_camera(cid, self.viewer_key())
                 return self.send(200, {'ok': True})
         fn, m, role = ext.find(method, p, False)          # extension routes (rackrec/api_*.py)
         if fn:
@@ -1245,22 +1284,10 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
 
     def perms_of(self, d):
         """{camera id (or '*'): ['view','archive','manage']} from a request; unknown cameras are dropped"""
-        perms = d.get('perms')
-        if perms is None:
+        if 'perms' not in d:
             return None
-        if not isinstance(perms, dict):
-            raise ValueError('Права по камерам — списком')
-        out = {}
-        for cid, rights in list(perms.items())[:200]:
-            cid = str(cid)[:64]
-            if cid != users.ALL_CAMS and not APP.cfg.camera(cid):
-                continue
-            if not isinstance(rights, (list, tuple)):
-                raise ValueError('Права по камерам — списком')
-            picked = [str(r) for r in rights if str(r) in users.RIGHTS]
-            if picked:
-                out[cid] = list(dict.fromkeys(picked))
-        return out
+        perms = users.Users._perms(d['perms']) or {}
+        return {cid: rights for cid, rights in perms.items() if cid == users.ALL_CAMS or APP.cfg.camera(cid)}
 
     def cam_from(self, d, old):
         return camera_fields(d, old)
@@ -1430,7 +1457,7 @@ def main():
     ext.load(APP)
     if ext.FAILED:
         print('extensions failed:', ', '.join(ext.FAILED), flush=True)
-    srv = Server(('0.0.0.0', PORT), Handler)
+    srv = Server((os.environ.get('RR_BIND', '0.0.0.0'), PORT), Handler)
     from . import update_boot
     update_boot.mark_healthy()
 

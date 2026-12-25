@@ -1,53 +1,144 @@
-"""Deploy Rack Rec to the NAS: pack code -> /tmp/rr.tgz -> docker build -> smoke test INSIDE the new image -> recreate the container.
-The NAS password is read from racklive_deploy.py (not copied here). data/ and recordings/ are never touched.
-Run: python deploy.py   (python build.py and python tools/smoke.py first)"""
-import io, os, re, sys, tarfile, paramiko
+"""Build and test Viora on Synology using the Mac's private nas-run / nas-put helpers.
 
-SRC = os.path.dirname(os.path.abspath(__file__))
-DST = '/volume1/docker/rackrec'
-PORT = 9996
-PW = re.search(r"^PW = '([^']+)'", open(r'C:\Users\Admin\network-tools\racklive_deploy.py', encoding='utf-8').read(), re.M).group(1)
-FILES = ['rackrec', 'tools', 'Dockerfile', '.dockerignore', 'web/index.html', 'web/styles.css', 'web/app.js', 'web/manifest.json', 'web/icon.svg',
-         'web/icon-192.png', 'web/icon-512.png', 'web/apple-touch-icon.png', 'web/sw.js', 'web/vendor']
-RUN = (f'docker run -d --name rackrec --restart unless-stopped --network host -e RR_PORT={PORT} -e TZ=Europe/Moscow '
-       f'-v {DST}/data:/data -v {DST}/recordings:/recordings rackrec:1')
+python deploy.py --check-only       # isolated image, prints the checked job path
+python deploy.py --activate JOB     # switch to exactly those tested bytes
+python deploy.py                    # both steps, with automatic rollback
+"""
+import argparse
+import hashlib
+import io
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+import tempfile
 
-buf = io.BytesIO()
-with tarfile.open(fileobj=buf, mode='w:gz') as tar:
-    for f in FILES:
-        tar.add(os.path.join(SRC, f), arcname=f, filter=lambda ti: None if '__pycache__' in ti.name else ti)
-data = buf.getvalue()
+ROOT = Path(__file__).resolve().parent
+STATIC = ['Dockerfile', '.dockerignore', 'web/index.html', 'web/styles.css', 'web/app.js',
+          'web/manifest.json', 'web/icon.svg', 'web/icon-192.png', 'web/icon-512.png',
+          'web/apple-touch-icon.png', 'web/sw.js']
+JOB = re.compile(r'/tmp/viora\.[a-zA-Z0-9]{10}')
 
-c = paramiko.SSHClient()
-c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-c.connect('192.168.1.3', username='miko', password=PW, timeout=10, look_for_keys=False, allow_agent=False)
-i, o, e = c.exec_command('cat > /tmp/rr.tgz')
-i.write(data); i.channel.shutdown_write(); o.read()
-script = f'''export PATH=$PATH:/usr/local/bin
-set -e
-mkdir -p {DST}/data {DST}/recordings
-cd {DST}
-tar xzf /tmp/rr.tgz
-# rollback point = the image the RUNNING container uses (not rackrec:1: a failed earlier deploy may have retagged it)
-IMG=$(docker inspect -f '{{{{.Image}}}}' rackrec 2>/dev/null || true)
-[ -n "$IMG" ] && docker tag "$IMG" rackrec:1-prev || true
-docker build -q -t rackrec:1 .
-echo "--- smoke inside the image"
-docker run --rm rackrec:1 sh tools/run_tests.sh
-echo "--- recreate"
-docker stop -t 20 rackrec >/dev/null 2>&1 || true
-docker rm -f rackrec >/dev/null 2>&1 || true
-{RUN}
-sleep 5
-docker ps --filter name=rackrec --format '{{{{.Names}}}} {{{{.Status}}}}'
-docker logs --tail 5 rackrec
-'''
-i, o, e = c.exec_command("sudo -S -p '' sh -s", timeout=2400)
-i.write(PW + '\n' + script); i.channel.shutdown_write()
-print(o.read().decode(errors='replace'))
-err = e.read().decode(errors='replace')
-if err.strip():
-    print('STDERR:', err[-2500:])
-print(f'sent {len(data) // 1024} KB')
-code = o.channel.recv_exit_status()
-sys.exit(code)
+
+def remote(command):
+    result = subprocess.run(['nas-run', '--sudo'], input=command, text=True, stdout=subprocess.PIPE, check=True)
+    return result.stdout.strip()
+
+
+def package():
+    # Only tracked runtime files, never local data, logs, credentials or developer tools.
+    names = subprocess.check_output(['git', 'ls-files', '-z', 'rackrec', 'tools', 'web/vendor'],
+                                    cwd=ROOT).decode().split('\0')
+    files = STATIC + [name for name in names if name.endswith(('.py', '.sh', '.js'))]
+    version = re.search(r"^VERSION = '(\d+\.\d+\.\d+)'", (ROOT / 'rackrec/server.py').read_text(), re.M)[1]
+    if (not (ROOT / 'web/app.js').read_text().startswith(f"window.RR_BUILD='{version}';\n")
+            or f"const VERSION = '{version}'" not in (ROOT / 'web/sw.js').read_text()
+            or any(f'{asset}?v={version}' not in (ROOT / 'web/index.html').read_text()
+                   for asset in ('styles.css', 'app.js'))):
+        raise SystemExit('Run python build.py before deploying')
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode='w') as archive:
+        for name in sorted(files):
+            path = ROOT / name
+            if path.resolve() != path or not path.is_file():
+                raise SystemExit('Invalid package entry: ' + name)
+            raw = path.read_bytes()
+            info = tarfile.TarInfo(name)
+            info.size = len(raw)
+            info.mtime = int(path.stat().st_mtime)
+            info.mode = 0o644
+            archive.addfile(info, io.BytesIO(raw))
+    return version, data.getvalue()
+
+
+def checked_dir(job):
+    if not JOB.fullmatch(job):
+        raise SystemExit('Invalid deployment job')
+    return f"""set -eu
+umask 077
+export PATH="$PATH:/usr/local/bin"
+cd {job}
+test "$(stat -c '%u:%a' .)" = 0:700
+"""
+
+
+def check_image(version, data, digest):
+    job = remote('umask 077; mktemp -d /tmp/viora.XXXXXXXXXX')
+    prefix = checked_dir(job)
+    print(f'Viora {version}: {job}', flush=True)
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / 'source.tar'
+        path.write_bytes(data)
+        subprocess.run(['nas-put', '--sudo', str(path), job + '/source.tar'], check=True)
+    print('Building and testing without production mounts or network', flush=True)
+    result = remote(prefix + f"""
+echo '{digest}  source.tar' | sha256sum -c -
+docker inspect -f '{{{{.Id}}}}' rackrec > original
+docker build -q -t rackrec:check-{digest[:12]} - < source.tar > build.log 2>&1
+docker image inspect -f '{{{{.Id}}}}' rackrec:check-{digest[:12]} > image
+docker run --rm --network none -e RR_BIND=127.0.0.1 "$(cat image)" nice -n 10 sh tools/run_tests.sh > tests.log 2>&1 &
+runner=$!
+while kill -0 "$runner" 2>/dev/null; do
+    sleep 15
+    grep '^== ' tests.log | tail -1
+done
+if wait "$runner" && grep -qx 'ALL TESTS OK' tests.log; then
+    echo '{digest}' > passed
+    grep -c '^ok ' tests.log
+    grep '^SKIP ' tests.log || true
+    echo 'ALL TESTS OK'
+else
+    grep -E '^== |^FAIL |^Traceback|^docker: Error' tests.log | tail -10
+    echo 'TESTS FAILED'
+fi
+""")
+    print(result, flush=True)
+    if not result.endswith('ALL TESTS OK'):
+        raise SystemExit('Candidate rejected, the original container was not changed')
+    return job
+
+
+def activate(job, version, digest):
+    prefix = checked_dir(job)
+    script = (ROOT / 'deploy-nas.sh').read_text()
+    remote(prefix + f"""
+test "$(cat passed)" = '{digest}'
+test ! -e status
+echo '{digest}  source.tar' | sha256sum -c -
+cat > activate.sh <<'VIORA_SCRIPT'
+{script}
+VIORA_SCRIPT
+bash -n activate.sh
+nohup bash activate.sh {version} > activate.log 2>&1 </dev/null &
+""")
+    # The switch and rollback run on the NAS even if the SSH session disappears.
+    status = remote(prefix + """
+for i in $(seq 1 60); do
+    result=$(cat status 2>/dev/null || echo starting)
+    case "$result" in
+        starting|switching) sleep 3 ;;
+        *) echo "$result"; exit 0 ;;
+    esac
+done
+echo timed_out
+""")
+    if status != 'healthy':
+        raise SystemExit('Deployment: ' + status + ' (' + job + ')')
+    print('Viora ' + version + ' healthy')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check-only', action='store_true')
+    mode.add_argument('--activate', metavar='JOB')
+    args = parser.parse_args()
+    version, data = package()
+    digest = hashlib.sha256(data).hexdigest()
+    job = args.activate or check_image(version, data, digest)
+    if not args.check_only:
+        activate(job, version, digest)
+
+
+if __name__ == '__main__':
+    main()

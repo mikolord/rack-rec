@@ -21,7 +21,7 @@ def free_port():
 tmp = tempfile.mkdtemp(prefix='rr-smoke-')
 port = free_port()
 env = dict(os.environ, RR_DATA=os.path.join(tmp, 'data'), RR_REC=os.path.join(tmp, 'rec'), RR_LIVE=os.path.join(tmp, 'live'),
-           RR_PORT=str(port), RR_AUTOSEARCH='0', RR_WEB=os.path.join(ROOT, 'web'), PYTHONUNBUFFERED='1')
+           RR_PORT=str(port), RR_AUTOSEARCH='0', RR_BIND='127.0.0.1', RR_WEB=os.path.join(ROOT, 'web'), PYTHONUNBUFFERED='1')
 proc = subprocess.Popen([sys.executable, '-m', 'rackrec'], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 BASE = f'http://127.0.0.1:{port}'
 jar = http.cookiejar.CookieJar()

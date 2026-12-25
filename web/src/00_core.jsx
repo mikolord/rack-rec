@@ -6,15 +6,11 @@ function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 // The installed app (PWA) caches the files on its own: a service worker keeps them in step with the version,
 // so a new build never mixes an old script with a new stylesheet. A new version reloads the page once.
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').then(reg => {
-    reg.addEventListener('updatefound', () => {
-      const sw = reg.installing;
-      if (!sw) return;
-      sw.addEventListener('statechange', () => {
-        if (sw.state === 'installed' && navigator.serviceWorker.controller) location.reload();
-      });
-    });
-  }).catch(() => {});
+  const worker = navigator.serviceWorker;
+  if (worker.controller) {
+    worker.addEventListener('controllerchange', () => location.reload(), { once: true });
+  }
+  worker.register('/sw.js').catch(() => {});
 }
 
 // iOS in the installed app ignores "user-scalable=no": the page can stay zoomed, and then a tap
@@ -75,20 +71,18 @@ if (window.PointerEvent) {
   }, true);
 }
 
-// The phone may keep an old copy of the app. The version of the build must be the version of the server:
-// if they differ, the page is reloaded once, so an old script never works with a new stylesheet.
-(async () => {
+// Check on each state refresh as an update can restart the server while the app stays open.
+function syncBuildVersion(version) {
+  if (!version || !window.RR_BUILD) return;
   try {
-    const r = await fetch('/api/state', { credentials: 'same-origin' });
-    if (!r.ok) return;
-    const d = await r.json();
-    const build = window.RR_BUILD;
-    if (!build || !d.version || d.version === build) return;
-    if (sessionStorage.getItem('rr_verfix') === d.version) return;      // already reloaded once for this version
-    sessionStorage.setItem('rr_verfix', d.version);
-    location.reload();
+    if (version === window.RR_BUILD) {
+      sessionStorage.removeItem('rr_verfix');
+    } else if (sessionStorage.getItem('rr_verfix') !== version) {
+      sessionStorage.setItem('rr_verfix', version);
+      location.reload();
+    }
   } catch (e) {}
-})();
+}
 
 async function api(method, path, body, opts) {
   const headers = body ? { 'Content-Type': 'application/json' } : {};

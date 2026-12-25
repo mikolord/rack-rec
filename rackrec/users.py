@@ -64,16 +64,16 @@ class Users:
         """{camera id (or '*'): ['view', 'archive', 'manage']}"""
         if perms is None:
             return None
-        if not isinstance(perms, dict):
+        if not isinstance(perms, dict) or len(perms) > 200:
             raise ValueError('Права по камерам — список')
         out = {}
-        for cid, rights in list(perms.items())[:200]:
+        for cid, rights in perms.items():
             cid = str(cid)[:64]
             if not isinstance(rights, (list, tuple)):
                 raise ValueError('Права по камерам — списком')
             picked = [str(r) for r in rights if str(r) in RIGHTS]
-            if picked:
-                out[cid] = list(dict.fromkeys(picked))
+            # An empty list explicitly overrides a grant inherited from '*'.
+            out[cid] = list(dict.fromkeys(picked))
         return out
 
     @staticmethod
@@ -107,7 +107,7 @@ class Users:
             if current['role'] != 'viewer':
                 return set()
             perms = current.get('perms')
-            if isinstance(perms, dict) and perms:
+            if isinstance(perms, dict):
                 if cam_id is not None and cam_id in perms:
                     return self._expand(perms[cam_id])
                 if cam_id is None:
@@ -133,10 +133,13 @@ class Users:
             if current['role'] == 'admin':
                 return None                      # all cameras
             perms = current.get('perms')
-            if isinstance(perms, dict) and perms:
+            if isinstance(perms, dict):
                 star = self._expand(perms.get(ALL_CAMS) or [])
                 if star & {'view', 'archive'}:
-                    return None                  # the default covers every camera
+                    if all(self._expand(rights) for rights in perms.values()):
+                        return None
+                    return [c['id'] for c in self.store.data.get('cameras', [])
+                            if 'view' in self._expand(perms.get(c['id'], star))]
                 out = set()
                 for cid, rights in perms.items():
                     if cid != ALL_CAMS and self._expand(rights) & {'view', 'archive'}:
@@ -183,7 +186,7 @@ class Users:
             if self._find(name):
                 raise ValueError('Такое имя уже есть')
             user = dict(name=name, auth=record, role=role, cams=cams)
-            if perms:
+            if perms is not None:
                 user['perms'] = perms
             self.store.data['users'].append(user)
             return self._public(user)
@@ -208,16 +211,28 @@ class Users:
         return self._change(lambda: self._required(name).__setitem__('cams', cams))
 
     def set_perms(self, name, perms):
-        """rights per camera: {camera id (or '*'): ['view','archive','manage']}"""
-        perms = self._perms(perms)
+        return self.edit(name, {'perms': perms})
+
+    def edit(self, name, changes):
+        """Apply one form submission atomically, including session invalidation."""
+        record = self._password(changes['password']) if changes.get('password') else None
 
         def update():
             user = self._required(name)
-            if perms:
-                user['perms'] = perms
-                user.pop('cams', None)              # the rights speak for themselves now
-            else:
+            if 'role' in changes:
+                role = self._role(changes['role'])
+                if role != 'admin':
+                    self._protect(user)
+                user['role'] = role
+            if 'perms' in changes:
+                user['perms'] = self._perms(changes['perms']) or {}
+                user.pop('cams', None)
+            elif 'cams' in changes:
+                user['cams'] = self._cams(changes['cams'])
                 user.pop('perms', None)
+            if record:
+                user['auth'] = record
+                user['epoch'] = int(user.get('epoch', 1)) + 1
         return self._change(update)
 
     def remove(self, name):

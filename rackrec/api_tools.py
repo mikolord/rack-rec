@@ -157,11 +157,10 @@ def bm_del(h, app, m):
 
 
 # ---- settings backup
-def _raw(h, limit=10 * 1024 * 1024):
-    n = int(h.headers.get('Content-Length') or 0)
-    if n <= 0 or n > limit:
-        raise ValueError('Файл пустой или слишком большой')
-    return h.rfile.read(n)
+def _raw(h):
+    if not h.payload:
+        raise ValueError('Файл пустой')
+    return h.payload
 
 
 @ext.route('GET', r'backup')

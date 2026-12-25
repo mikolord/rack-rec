@@ -108,18 +108,27 @@ function PermsEditor({ cams, value, onChange }) {
   const star = perms['*'] || [];
   const toggle = (cid, right) => {
     const next = { ...perms };
-    const cur = new Set(next[cid] || []);
+    const cur = new Set(next[cid] || star);
     const on = cur.has(right);
     if (on) cur.delete(right);
     else { cur.add(right); if (right === 'archive') cur.add('view'); if (right === 'manage') { cur.add('archive'); cur.add('view'); } }
     if (right === 'view' && on) { cur.delete('archive'); cur.delete('manage'); }
+    if (right === 'archive' && on) cur.delete('manage');
     next[cid] = RIGHT_ORDER.filter(r => cur.has(r));
+    if (cid !== '*' && next[cid].join() === star.join()) delete next[cid];
     onChange(next);
   };
   const row = (cid, label, sub) => {
-    const cur = perms[cid] || [];
+    const cur = perms[cid] || star;
+    const custom = cid !== '*' && Object.prototype.hasOwnProperty.call(perms, cid);
     return <div className="perm-row" key={cid}>
-      <span className="perm-lbl">{label}{sub ? <small>{sub}</small> : null}</span>
+      <span className="perm-lbl">{label}{sub ? <small>{sub}</small> : null}
+        {custom && <button className="btn sm" type="button" onClick={() => {
+          const next = { ...perms };
+          delete next[cid];
+          onChange(next);
+        }}>Как у всех</button>}
+      </span>
       <span className="perm-chips">{RIGHT_ORDER.map(r =>
         <button key={r} type="button" aria-pressed={cur.includes(r)} className={'chip' + (cur.includes(r) ? ' on' : '')} onClick={() => toggle(cid, r)}>{RIGHT_TXT[r]}</button>)}</span>
     </div>;
@@ -156,9 +165,10 @@ function UsersPanel({ s }) {
   };
   const rightsText = u => {
     const perms = permsList(u.perms);
-    const names = Object.keys(perms).filter(cid => perms[cid].length).map(cid => {
+    if (u.perms && !Object.values(perms).some(rights => rights.length)) return 'нет доступа к камерам';
+    const names = Object.keys(perms).filter(cid => perms[cid].length || (cid !== '*' && perms['*']?.length)).map(cid => {
       const cam = cams.find(c => c.id === cid);
-      const t = perms[cid].map(r => RIGHT_TXT[r]).join('+');
+      const t = perms[cid].map(r => RIGHT_TXT[r]).join('+') || 'нет доступа';
       return cid === '*' ? 'все: ' + t : (cam ? cam.name : cid) + ': ' + t;
     });
     if (names.length) return names.join(', ');
@@ -191,7 +201,11 @@ function UsersPanel({ s }) {
 
 function UserEdit({ u, cams, onSave }) {
   const [role, setRole] = useState(u.role);
-  const [perms, setPerms] = useState(u.perms || { '*': ['view', 'archive'] });
+  const [perms, setPerms] = useState(() => {
+    if (u.perms) return u.perms;
+    if (Array.isArray(u.cams)) return Object.fromEntries(u.cams.map(id => [id, ['view', 'archive']]));
+    return { '*': ['view', 'archive'] };
+  });
   const [pw, setPw] = useState('');
   return (
     <div className="user-edit">
@@ -370,8 +384,8 @@ function UpdatePanel({ s }) {
       {latest.version && !latest.newer && <div className="hint-line">Установлена актуальная версия.</div>}
       <div className="actions">
         <button className="btn sm" disabled={busy || job.running} onClick={() => run('update/check', {})}>Проверить</button>
-        {latest.newer && <button className="btn sm primary" disabled={busy || job.running} onClick={() => run('update/apply', {}, true)}>Обновить до {latest.version}</button>}
-        {state.active && <button className="btn sm" disabled={busy || job.running} onClick={() => run('update/rollback', {}, true)}>Откатить</button>}
+        {data.canApply && latest.newer && <button className="btn sm primary" disabled={busy || job.running} onClick={() => run('update/apply', {}, true)}>Обновить до {latest.version}</button>}
+        {data.canApply && state.active && <button className="btn sm" disabled={busy || job.running} onClick={() => run('update/rollback', {}, true)}>Откатить</button>}
       </div>
       {!data.canApply && <div className="hint-line">Установка доступна в Docker.</div>}
     </>}

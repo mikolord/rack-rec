@@ -17,8 +17,7 @@ class Alarms:
         self.events = events.Events(folder, keep_days=int(s.get('eventDays', 30)))
         self.notifier = notify.Notifier(self.notify_settings, log=log)
         self.lock = threading.Lock()
-        self.open = {}               # camera id -> event id of the motion going on now ('' while its snapshot is taken)
-        self.ended = set()           # motion ended before its start was written
+        self.open = {}               # camera id -> pending timestamps or active event id
         self.fails = {}              # camera id -> failed checks in a row
         self.offline = set()
         self.listeners = []          # fn(camera id, 'start'|'end'|'object') — extensions that react to motion
@@ -95,22 +94,23 @@ class Alarms:
         if phase == 'object':
             threading.Thread(target=self._object, args=(cid, info.get('kind')), daemon=True).start()
             return
+        # Snapshot decoding can take longer than the motion itself. Keep each
+        # start/end pair independent, even when two snapshots finish out of order.
         with self.lock:
             if phase == 'start':
                 if cid in self.open:
                     return
-                self.open[cid] = ''
-                self.ended.discard(cid)
+                pending = {'start': time.time()}
+                self.open[cid] = pending
             else:
-                eid = self.open.get(cid)
+                eid = self.open.pop(cid, None)
                 if eid is None:
                     return
-                if eid == '':
-                    self.ended.add(cid)                 # its start is still being written: close it right after
+                if isinstance(eid, dict):
+                    eid['end'] = time.time()
                     return
-                del self.open[cid]
         if phase == 'start':
-            threading.Thread(target=self._start, args=(cid, info), daemon=True).start()
+            threading.Thread(target=self._start, args=(cid, info, pending), daemon=True).start()
         else:
             self._end(eid)
 
@@ -128,11 +128,12 @@ class Alarms:
             except Exception:
                 pass
 
-    def _start(self, cid, info):
+    def _start(self, cid, info, pending):
         cam = self.app.cfg.camera(cid)
         if not cam:
             with self.lock:
-                self.open.pop(cid, None)
+                if self.open.get(cid) is pending:
+                    self.open.pop(cid, None)
             return
         jpeg = None
         try:
@@ -146,20 +147,17 @@ class Alarms:
             data['alarm'] = self.arm_mode()
         try:
             ev = self.events.add('motion', cid, ('Тревога: движение в охраняемой зоне' if alarm else 'Движение') + (' (детектор камеры)' if src == 'camera' else ''),
-                                 data, jpeg)
+                                 data, jpeg, started=pending['start'])
         except Exception:
             with self.lock:
-                self.open.pop(cid, None)
+                if self.open.get(cid) is pending:
+                    self.open.pop(cid, None)
             return
         with self.lock:
-            done = cid in self.ended
-            self.ended.discard(cid)
-            if done:
-                self.open.pop(cid, None)
-            else:
+            if self.open.get(cid) is pending:
                 self.open[cid] = ev['id']
-        if done:
-            self._end(ev['id'])
+        if 'end' in pending:
+            self._end(ev['id'], pending['end'])
         self.hook('alarm' if alarm else 'motion', cid, ev.get('text') or 'Движение', data)
         if alarm:
             self.notifier.event(dict(ev, kind='alarm'), cam.get('name', ''), jpeg)
@@ -177,11 +175,11 @@ class Alarms:
         eid = ''
         for _ in range(20):
             with self.lock:
-                eid = self.open.get(cid, 'none')
-            if eid not in ('', 'none'):
+                eid = self.open.get(cid)
+            if isinstance(eid, str):
                 break
             time.sleep(.25)
-        if eid not in ('', 'none'):
+        if isinstance(eid, str):
             try:
                 self.events.tag(eid, kind)
             except Exception:
@@ -194,9 +192,9 @@ class Alarms:
         self.notifier.event({'kind': 'object', 'cam': cid, 'text': self.OBJECT_TEXT[kind]}, cam.get('name', ''), jpeg)
         self.hook('object', cid, self.OBJECT_TEXT[kind], {'kind': kind})
 
-    def _end(self, eid):
+    def _end(self, eid, ended=None):
         try:
-            self.events.end(eid)
+            self.events.end(eid, ended)
         except Exception:
             pass
 

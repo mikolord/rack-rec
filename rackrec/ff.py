@@ -2,6 +2,7 @@
 A camera is {url (no credentials), user, password, transport, codec, ...}; the password is only put into the address at the last moment
 and is masked out of every error text."""
 import json, re, shutil, socket, subprocess, urllib.parse
+from functools import lru_cache
 
 FFMPEG = shutil.which('ffmpeg')
 FFPROBE = shutil.which('ffprobe')
@@ -16,6 +17,7 @@ def available():
     return bool(FFMPEG and FFPROBE)
 
 
+@lru_cache(maxsize=1)
 def version():
     if not FFMPEG:
         return None

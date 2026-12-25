@@ -28,7 +28,7 @@ class TestServer:
                 json.dump(self.config, fh)
         s = socket.socket(); s.bind(('127.0.0.1', 0)); self.port = s.getsockname()[1]; s.close()
         env = dict(os.environ, RR_DATA=self.data_dir, RR_REC=self.rec_dir, RR_LIVE=os.path.join(self.tmp, 'live'), RR_PORT=str(self.port),
-                   RR_WEB=os.path.join(ROOT, 'web'), RR_AUTOSEARCH='0', PYTHONUNBUFFERED='1', **self.extra_env)
+                   RR_WEB=os.path.join(ROOT, 'web'), RR_AUTOSEARCH='0', RR_BIND='127.0.0.1', PYTHONUNBUFFERED='1', **self.extra_env)
         self.proc = subprocess.Popen([sys.executable, '-m', 'rackrec'], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.base = f'http://127.0.0.1:{self.port}'
         self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))

@@ -86,7 +86,7 @@ class FakeNotifier:
 
 
 al = alarms.Alarms.__new__(alarms.Alarms)
-al.app, al.lock, al.open, al.ended = App(None), threading.RLock(), {}, set()
+al.app, al.lock, al.open = App(None), threading.RLock(), {}
 al.hooks = []                      # the rules of action listen here; __init__ was skipped on purpose
 al.events = events.Events(tempfile.mkdtemp())
 al.notifier = FakeNotifier()
@@ -103,6 +103,35 @@ al.notifier.got.clear()
 al.on_motion('bbbbbbbb', 'object', {'kind': 'ufo'})
 time.sleep(.3)
 check('unknown object kind is ignored', not al.notifier.got)
+
+# A second movement must not disappear while the previous JPEG is delayed.
+entered = threading.Event()
+release = threading.Event()
+
+
+def delayed_snapshot(cam):
+    if not entered.is_set():
+        entered.set()
+        release.wait(5)
+    return b'fake JPEG'
+
+
+al.app.snapshot = delayed_snapshot
+al.on_motion('cccccccc', 'start', {'score': 1})
+check('first snapshot is pending', entered.wait(2))
+al.on_motion('cccccccc', 'end', {})
+second_start = time.time()
+al.on_motion('cccccccc', 'start', {'score': 2})
+al.on_motion('cccccccc', 'end', {})
+release.set()
+for _ in range(100):
+    rows = al.events.query(cam='cccccccc')
+    if len(rows) == 2 and all('end' in row for row in rows):
+        break
+    time.sleep(.02)
+check('two short movements retain their own detector timestamps', len(rows) == 2
+      and rows[1]['data']['score'] == 1 and rows[1]['t'] <= rows[1].get('end', 0) <= second_start
+      and second_start <= rows[0]['t'] <= rows[0].get('end', 0) and 'cccccccc' not in al.open)
 
 print('\nВСЁ OK' if not fails else '\nЕСТЬ ОШИБКИ: ' + ', '.join(fails))
 sys.exit(1 if fails else 0)
