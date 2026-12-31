@@ -182,7 +182,7 @@ def restore(store,data,replace=False):
                 if user['name'].casefold() in names or user['role']=='admin':continue
                 row=copy.deepcopy(user)
                 if row['cams'] is not None:row['cams']=[idmap[c] for c in row['cams'] if c in idmap]
-                row['auth']=None;existing.append(row);names.add(row['name'].casefold())
+                row['auth']=None;row['epoch']=secrets.randbits(96)+1;existing.append(row);names.add(row['name'].casefold())
             store.save()
             return dict(added=added,skipped=skipped)
         except Exception:

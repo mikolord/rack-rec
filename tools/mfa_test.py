@@ -42,8 +42,8 @@ with TestServer() as s:
     check('password and recovery code', status == 200 and result.get('ok'))
     s.call('POST', '/api/logout')
     check('recovery code cannot be reused', s.call('POST', '/api/login', {'name': 'admin', 'codeOnly': True, 'code': recovery[0]})[0] == 401)
-    status, result = s.call('POST', '/api/login', {'name': 'admin', 'codeOnly': True, 'code': recovery[1]})
-    check('passwordless recovery login', status == 200 and result.get('ok'))
+    check('another backup code with password grants access',
+          s.call('POST', '/api/login', {'name': 'admin', 'password': s.password, 'code': recovery[1]})[1].get('ok'))
     check('remaining count', s.call('GET', '/api/mfa')[1]['remaining'] == 6)
     check('disabling requires both password and code', s.call('POST', '/api/mfa/disable', {'password': s.password, 'code': 'bad'})[0] == 403)
     check('disable with password and recovery', s.call('POST', '/api/mfa/disable', {'password': s.password, 'code': recovery[2]})[0] == 200)
@@ -53,9 +53,14 @@ with TestServer() as s:
     s.call('POST', '/api/mfa/start', {'password': s.password})
     setup = s.call('POST', '/api/mfa/start', {'password': s.password})[1]
     current = mfa.code_at(setup['secret'], int(__import__('time').time() // 30))
-    s.call('POST', '/api/mfa/confirm', {'code': current})
+    recovery = s.call('POST', '/api/mfa/confirm', {'code': current})[1]['recovery']
     s.call('POST', '/api/logout')
-    for _ in range(6):
+    check('backup code alone never grants access', s.call('POST', '/api/login',
+          {'name': 'admin', 'codeOnly': True, 'code': recovery[0]})[0] == 401)
+    check('denied sign-in does not consume backup code', s.call('POST', '/api/login',
+          {'name': 'admin', 'password': s.password, 'code': recovery[0]})[1].get('ok'))
+    s.call('POST', '/api/logout')
+    for _ in range(5):
         status, _ = s.call('POST', '/api/login', {'name': 'admin', 'codeOnly': True, 'code': 'bad'})
         check('bad code rejected', status == 401)
     check('code guessing is throttled', s.call('POST', '/api/login', {'name': 'admin', 'codeOnly': True, 'code': 'bad'})[0] == 429)

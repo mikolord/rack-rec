@@ -1,10 +1,11 @@
 /* Viora: keep one complete version of the app shell, never live or private data. */
-const VERSION = '0.58.0';
+const VERSION = '0.59.0';
 const CACHE = 'rackrec-' + VERSION;
 const STATIC = [
   '/index.html', '/icon.svg', '/manifest.json?v=3', '/icon.svg?v=3', '/icon-192.png?v=3',
   '/icon-512.png?v=3', '/apple-touch-icon.png?v=3', '/demo-sites.webp',
   '/app.js?v=' + VERSION, '/styles.css?v=' + VERSION,
+  '/vendor/id-google.png', '/vendor/id-yandex.svg', '/vendor/id-telegram.svg',
   '/vendor/react.production.min.js', '/vendor/react-dom.production.min.js', '/vendor/hls.min.js',
 ];
 

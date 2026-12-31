@@ -424,7 +424,7 @@ with sync_playwright() as playwright:
         check('server security stays separate from personal login', page.get_by_text('Подтверждение действий', exact=True).is_visible() and page.get_by_text('Мой пароль Viora', exact=True).count() == 0)
         page.locator('.nav-back').tap()
         page.locator('.set-me').tap()
-        check('account owns password and MFA without server controls', page.get_by_text('Новый пользователь', exact=True).count() == 0 and page.get_by_text('Мой пароль Viora', exact=True).is_visible() and page.get_by_text('Вход по коду', exact=True).is_visible() and page.get_by_text('Подтверждение действий', exact=True).count() == 0)
+        check('account owns password and MFA without server controls', page.get_by_text('Новый пользователь', exact=True).count() == 0 and page.get_by_text('Мой пароль Viora', exact=True).is_visible() and page.get_by_text('Двухфакторная защита', exact=True).is_visible() and page.get_by_text('Подтверждение действий', exact=True).count() == 0)
         page.locator('.nav-back').tap()
         check('one explicit server system entry', page.get_by_role('button', name='Система', exact=True).count() == 1)
         page.get_by_role('button', name='Система', exact=True).tap()

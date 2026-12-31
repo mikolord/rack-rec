@@ -12,6 +12,7 @@ Older accounts (a list of camera ids without rights) keep the old behaviour:
 they see the cameras given to them and their archive, but never manage them.
 """
 import copy
+import secrets
 
 from . import auth
 
@@ -20,6 +21,11 @@ RIGHT_TEXT = {'view': 'Смотреть', 'archive': 'Архив', 'manage': 'У
 ALL_CAMS = '*'
 # what each right includes
 IMPLIES = {'view': (), 'archive': ('view',), 'manage': ('view', 'archive')}
+
+
+def new_epoch():
+    # A new account can reuse a deleted name, but never its outstanding login cookies.
+    return secrets.randbits(96) + 1
 
 
 class Users:
@@ -185,7 +191,7 @@ class Users:
         def update():
             if self._find(name):
                 raise ValueError('Такое имя уже есть')
-            user = dict(name=name, auth=record, role=role, cams=cams)
+            user = dict(name=name, auth=record, role=role, cams=cams, epoch=new_epoch())
             if perms is not None:
                 user['perms'] = perms
             self.store.data['users'].append(user)

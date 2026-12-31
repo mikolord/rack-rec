@@ -70,9 +70,9 @@ function MfaPanel() {
   const start = async () => { const r = await run('mfa/start', { password }); if (r) { setSetup(r); setCode(''); } };
   const confirm = async () => { const r = await run('mfa/confirm', { code }); if (r) { setCodes(r.recovery); setSetup(null); setPassword(''); setCode(''); load(); } };
   const disable = async () => { const r = await run('mfa/disable', { password, code }); if (r) { setPassword(''); setCode(''); setCodes(null); load(); toast('Защита выключена'); } };
-  return <section className="panel">
-    <h3 className="sec">Вход по коду</h3>
-    <div className="hint-line">Код из приложения защищает вход и поможет войти, если забудешь пароль. Настрой отдельно для своей учётной записи.</div>
+  return <section className="panel" data-private="">
+    <h3 className="sec">Двухфакторная защита</h3>
+    <div className="hint-line">Второй фактор защищает вход по паролю и через привязанные сервисы. На случай потери телефона сохрани запасные коды отдельно.</div>
     {!status ? <Spinner /> : <>
       <div className="kv"><span>Защита</span><b>{status.enabled ? 'Включена · запасных кодов: ' + status.remaining : 'Выключена'}</b></div>
       {codes && <div className="note good"><b>Сохрани эти одноразовые коды в надёжном месте. Повторно их показать нельзя.</b><div className="mono" style={{ whiteSpace: 'pre-wrap', marginTop: 8 }}>{codes.join('\n')}</div></div>}
@@ -419,6 +419,7 @@ const SET_SECS = [
   ['disk', 'Диск и запись', true, 'disk', '#8e8e93', 'server'],
   ['notify', 'Уведомления', true, 'bell', '#ff3b30', 'server'],
   ['users', 'Пользователи', true, 'user', '#0a84ff', 'server'],
+  ['identity', 'Вход и регистрация', true, 'key', '#5856d6', 'server'],
   ['security', 'Безопасность', true, 'lock', '#5856d6', 'server'],
   ['net', 'Сеть', true, 'net', '#0a84ff', 'server'],
   ['rules', 'Правила', true, 'joy', '#ff9f0a', 'server'],
@@ -463,6 +464,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onDe
   const [old, setOld] = useState('');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
+  const [pwFactor, setPwFactor] = useState(false), [pwCode, setPwCode] = useState('');
   const [busy, setBusy] = useState(false);
   const secs = SET_SECS.filter(x => admin || !x[2]);
   const [sec0, setSec] = useState(() => { const saved = lsGet('rr_set_sec', 'device'); return saved === 'update' ? 'about' : saved; });
@@ -475,9 +477,12 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onDe
   const change = async () => {
     if (pw !== pw2) { toast('Пароли не совпадают', true); return; }
     setBusy(true);
-    try { await api('POST', 'password', { old, password: pw }); toast('Пароль сменён'); setOld(''); setPw(''); setPw2(''); }
-    catch (e) { toast(e.message, true); }
-    setBusy(false);
+    try {
+      const result = await api('POST', 'password', { old, password: pw, ...(pwFactor ? { code: pwCode } : {}) });
+      if (result.needCode) { setPwFactor(true); return; }
+      toast('Пароль сменён'); setOld(''); setPw(''); setPw2(''); setPwFactor(false);
+    } catch (e) { toast(e.message, true); }
+    finally { setPwCode(''); setBusy(false); }
   };
   const up = s.uptime || 0;
   return (
@@ -526,18 +531,21 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onDe
       {sec === 'notify' && <><TelegramSettings s={s} /><ExtList list={EXT.settings} section="notify" s={s} /></>}
       {sec === 'rules' && <ExtList list={EXT.settings} section="rules" s={s} />}
       {sec === 'journal' && <ExtList list={EXT.settings} section="journal" s={s} />}
+      {sec === 'identity' && admin && <IdentityConfig />}
       {sec === 'users' && admin && <><InvitationSettings s={s} /><UsersPanel s={s} /></>}
       {sec === 'privacy' && <>
         <p className="vp-scope"><Icon n="user" /> {s.user?.name} · {admin ? 'Администратор' : 'Зритель'}</p>
-        <section className="panel">
+        <IdentityAccount />
+        <section className="panel" data-private="">
           <h3 className="sec">Мой пароль Viora</h3>
-          <p className="vp-hint">Для входа в этот аккаунт на всех устройствах. Данные подключения к камерам и регистраторам не изменятся.</p>
+          <p className="vp-hint">После смены пароля на других устройствах понадобится войти заново. Данные подключения к камерам и регистраторам сохранятся.</p>
           <Field label="Текущий пароль"><input type="password" value={old} onChange={e => setOld(e.target.value)} autoComplete="current-password" /></Field>
           <div className="row">
             <Field label="Новый пароль" hint="Не короче 8 знаков"><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" /></Field>
             <Field label="Ещё раз"><input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" /></Field>
           </div>
-          <div className="actions"><button className="btn primary" disabled={busy || !old || !pw} onClick={change}>Сменить пароль</button></div>
+          {pwFactor && <IdentityFactor code={pwCode} setCode={setPwCode} />}
+          <div className="actions"><button className="btn primary" disabled={busy || !old || !pw || !pw2 || (pwFactor && !pwCode)} onClick={change}>Сменить пароль</button></div>
         </section>
         <MfaPanel />
         <button className="btn danger wide-btn" onClick={onLogout}><Icon n="logout" /> Выйти из аккаунта</button>

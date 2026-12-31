@@ -1,6 +1,6 @@
 FROM python:3.12-alpine
-# ffmpeg (+ffprobe): snapshots, live view (HLS), later recording. tzdata for local time. Everything else is the Python standard library.
-RUN apk add --no-cache ffmpeg tzdata
+# ffmpeg (+ffprobe): snapshots, live view (HLS), later recording. tzdata for local time. OpenSSL verifies OIDC signatures. Python uses only the standard library.
+RUN apk add --no-cache ffmpeg tzdata openssl ca-certificates
 WORKDIR /app
 COPY rackrec ./rackrec
 COPY tools ./tools

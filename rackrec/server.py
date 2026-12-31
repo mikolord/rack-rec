@@ -2,9 +2,9 @@
 import gzip, html, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, live, locks, mfa, notify, problems, ptz, quota, recorder, recorders, retention, share, snapgrab, storage, store, users
+from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, identity, identity_mail, live, locks, mfa, notify, problems, ptz, quota, recorder, recorders, retention, share, snapgrab, storage, store, users
 
-VERSION = '0.58.0'
+VERSION = '0.59.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -37,9 +37,10 @@ class App:
         self.status = {}               # camera id -> {online, checked, error}
         self.snap_locks = {}
         self.snap_sem = threading.BoundedSemaphore(2)     # not more than two previews from ffmpeg at a time
-        self.fails = {}                # ip -> [times of failed logins]
+        self.fails = {}                # IP or local account -> times of failed logins
         self.auth_lock = threading.RLock()
         self.mfa_pending = {}
+        self.identity = identity.Transient()
         self.fast_archive = fastarchive.FastArchive()
         self.started = time.time()
         threading.Thread(target=self._poll, daemon=True).start()
@@ -324,8 +325,15 @@ class App:
 
     def throttle(self, ip):
         now = time.time()
+        if len(self.fails) >= 2048 and ip not in self.fails:
+            self.fails = {key: times for key, times in self.fails.items() if times and now - times[-1] < 300}
+            if len(self.fails) >= 2048:
+                return True
         recent = [t for t in self.fails.get(ip, []) if now - t < 300]
-        self.fails[ip] = recent
+        if recent:
+            self.fails[ip] = recent
+        else:
+            self.fails.pop(ip, None)
         return len(recent) >= 6
 
 
@@ -350,7 +358,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- plumbing
     def ip(self):
-        return self.client_address[0]
+        return identity.client_ip(self)
 
     def viewer_key(self):
         # Only an ephemeral in-process identity, never keep the session cookie in Live.
@@ -373,7 +381,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.close_connection:
             self.send_header('Connection', 'close')
         for k, v in h.items():
-            self.send_header(k, v)
+            if k.lower() == 'set-cookie' and isinstance(v, list):
+                for cookie in v:
+                    self.send_header(k, cookie)
+            else:
+                self.send_header(k, v)
         self.end_headers()
         if self.command != 'HEAD':
             self.wfile.write(body)
@@ -460,7 +472,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return True
 
     def session_headers(self, rec):
-        return {'Set-Cookie': f'{COOKIE}={auth.make_token(APP.cfg, rec)}; Path=/; HttpOnly; SameSite=Lax; Max-Age={auth.SESSION_DAYS * 86400}'}
+        secure = '; Secure' if identity.https_request(self) else ''
+        return {'Set-Cookie': f'{COOKIE}={auth.make_token(APP.cfg, rec)}; Path=/; HttpOnly; SameSite=Lax; Max-Age={auth.SESSION_DAYS * 86400}{secure}',
+                'Cache-Control': 'no-store'}
 
     # ---- dispatch
     def do_HEAD(self):
@@ -704,41 +718,34 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             if len(pw) < 8:
                 return self.err(400, 'Пароль не короче 8 знаков')
             APP.users.add('admin', pw, 'admin')
-            return self.send(200, {'ok': True}, headers=self.session_headers(APP.user_rec('admin')))
+            return self.send(200, {'ok': True}, headers=identity.clear_flow(self, APP, self.session_headers(APP.user_rec('admin'))))
 
         if p == 'login' and method == 'POST':
             d = self.body()
             name = str(d.get('name') or 'admin').strip()
             pw = str(d.get('password') or '')
             code = str(d.get('code') or '')
-            code_only = d.get('codeOnly') is True
-            # Serialize attempts and enforce a per-account limit as well as the IP limit.
-            with APP.auth_lock:
-                account_key = 'account:' + name.casefold()
-                if APP.throttle(ip) or APP.throttle(account_key):
+            # A TOTP or recovery code is the second factor, never a stand-alone password.
+            with APP.auth_lock, cfg.lock:
+                rec = APP.user_rec(name) or identity.verified_user(APP, name.lower())
+                account_key = 'account:' + rec['name'].casefold() if rec else None
+                if APP.throttle(ip) or (account_key and APP.throttle(account_key)):
                     return self.err(429, 'Слишком много попыток, подожди несколько минут')
-                with cfg.lock:
-                    rec = APP.user_rec(name)
-                    valid_password = bool(rec and rec.get('auth') and auth.check_password(pw, rec['auth']))
-                    factor = rec.get('mfa') if rec else None
-                    if not code_only and valid_password and factor and not code:
-                        return self.send(200, {'ok': False, 'needCode': True})
-                    factor_before = dict(factor, recovery=list(factor.get('recovery') or [])) if factor else None
-                    valid_factor = bool(factor and code and mfa.verify(factor, code)) if (code_only or valid_password) else False
-                    valid = bool(rec and rec.get('auth') and ((code_only and valid_factor) or
-                                 (not code_only and valid_password and (not factor or valid_factor))))
-                    if not valid:
-                        now = time.time()
-                        APP.fails.setdefault(ip, []).append(now)
+                # Also perform the password check for an unknown name or address.
+                password_record = rec.get('auth') if rec else None
+                matched = auth.check_password(pw, password_record or {'salt': 'unknown', 'hash': '0' * 64})
+                valid = bool(password_record and matched)
+                if valid and rec.get('mfa'):
+                    if not code:
+                        return self.send(200, {'ok': False, 'needCode': True}, headers=identity.NO_STORE)
+                    valid = identity.verify_factor(cfg, rec, code)
+                if not valid:
+                    now = time.time()
+                    APP.fails.setdefault(ip, []).append(now)
+                    if account_key:
                         APP.fails.setdefault(account_key, []).append(now)
-                        return self.err(401, 'Неверное имя, пароль или код')
-                    if factor:
-                        try:
-                            cfg.save()
-                        except Exception:
-                            rec['mfa'] = factor_before
-                            raise
-                    headers = self.session_headers(rec)
+                    return self.err(401, 'Неверное имя, пароль или код')
+                headers = identity.clear_flow(self, APP, self.session_headers(rec))
                 APP.fails.pop(account_key, None)
             journal = getattr(APP, 'journal', None)
             if journal is not None:
@@ -746,7 +753,10 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             return self.send(200, {'ok': True}, headers=headers)
 
         if p == 'logout' and method == 'POST':
-            return self.send(200, {'ok': True}, headers={'Set-Cookie': f'{COOKIE}=; Path=/; HttpOnly; Max-Age=0'})
+            secure = '; Secure' if identity.https_request(self) else ''
+            headers = {'Set-Cookie': f'{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}',
+                       'Cache-Control': 'no-store'}
+            return self.send(200, {'ok': True}, headers=identity.clear_flow(self, APP, headers))
 
         fn, m, _ = ext.find(method, p, True)              # public extension routes
         if fn:
@@ -853,14 +863,21 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
 
         if p == 'password' and method == 'POST':
             d = self.body()
-            rec = APP.user_rec(self.current_user()['name'])
-            if not auth.check_password(str(d.get('old') or ''), rec.get('auth')):
-                return self.err(403, 'Старый пароль неверный')
-            APP.users.set_password(rec['name'], str(d.get('password') or ''))
-            with cfg.lock:
-                rec['epoch'] = int(rec.get('epoch', 1)) + 1           # other sessions of this user end
-                cfg.save()
-            return self.send(200, {'ok': True}, headers=self.session_headers(rec))
+            with APP.auth_lock, cfg.lock:
+                if not isinstance(d.get('password'), str) or len(d['password']) < 8:
+                    return self.err(400, 'Пароль должен содержать хотя бы 8 символов')
+                try:
+                    rec = identity.confirm(self, APP, {'password': d.get('old'), 'code': d.get('code')})
+                except identity.Rejection as e:
+                    return self.err(e.status, str(e))
+                if not rec:
+                    return self.send(200, identity.FACTOR, headers=identity.NO_STORE)
+                with identity.change(cfg, rec):
+                    rec['auth'] = users.Users._password(d['password'])
+                    identity.bump(rec)
+                identity_mail.notify(APP, self, rec, 'Пароль Viora изменён. На других устройствах выполнен выход.')
+                headers = identity.clear_flow(self, APP, self.session_headers(rec))
+            return self.send(200, {'ok': True}, headers=headers)
 
         if p == 'users' and method == 'GET':
             return self.send(200, {'users': APP.users.list()})

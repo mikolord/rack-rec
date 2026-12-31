@@ -22,7 +22,7 @@ function TvPairing({ list }) {
   const cancel = async () => {
     try { await api('DELETE','tv/code'); setGrant(null); } catch (e) { toast(e.message, true); }
   };
-  return <div className="vi-device">
+  return <div className="vi-device" data-private="">
     <h3 className="sec">Android TV</h3>
     {!options.length ? <div className="hint-line">Создайте зрителя с доступом к нужным камерам для входа по коду.</div> :
       grant ? <div>

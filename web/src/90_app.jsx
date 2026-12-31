@@ -1,36 +1,50 @@
 function AuthScreen({ setup, onDone }) {
-  const [name, setName] = useState(lsGet('rr_last_name', 'admin'));
-  const [pw, setPw] = useState('');
-  const [pw2, setPw2] = useState('');
-  const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [needCode, setNeedCode] = useState(false);
-  const [codeOnly, setCodeOnly] = useState(false);
-  const [code, setCode] = useState('');
+  const options = useIdentityOptions();
+  const [name, setName] = useState(() => lsGet('rr_last_name', ''));
+  const [pw, setPw] = useState(''), [pw2, setPw2] = useState('');
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const [needCode, setNeedCode] = useState(false), [help, setHelp] = useState(false), [code, setCode] = useState('');
+  const site = options.server ? options.server.replace(/^https:\/\//, '') : '';
   const submit = async e => {
     e.preventDefault(); setErr('');
+    if (busy) return;
     if (setup && pw !== pw2) { setErr('Пароли не совпадают'); return; }
     setBusy(true);
     try {
-      const r = await api('POST', setup ? 'setup' : 'login', setup ? { password: pw } : { name, password: pw, code, codeOnly });
+      const r = await api('POST', setup ? 'setup' : 'login', setup ? { password: pw } : { name: name.trim(), password: pw, code });
       if (r.needCode) { setNeedCode(true); setBusy(false); return; }
-      lsSet('rr_last_name', name); onDone();
-    }
-    catch (x) { setErr(x.message); setBusy(false); }
+      lsSet('rr_last_name', setup ? 'admin' : name.includes('@') ? '' : name.trim());
+      setPw(''); setPw2(''); setCode(''); onDone();
+    } catch (x) { setErr(x.message); setBusy(false); setCode(''); }
   };
+  const reset = () => { setPw(''); setNeedCode(false); setCode(''); setErr(''); };
+  if (help) return <IdentityRecovery mail={options.mail} onClose={() => setHelp(false)} />;
   return (
-    <form className="auth" onSubmit={submit}>
+    <form className="auth vi-auth" onSubmit={submit}>
       <img src="/icon.svg" alt="" />
-      <h1>{setup ? 'Первый запуск' : 'Viora'}</h1>
-      <p>{setup ? 'Придумай пароль администратора. Он нужен, чтобы никто чужой не смотрел камеры.' : 'Введи пароль, чтобы смотреть камеры.'}</p>
-      {!setup && <Field label="Имя"><input value={name} onChange={e => setName(e.target.value)} autoCapitalize="off" autoCorrect="off" autoComplete="username" /></Field>}
-      {!codeOnly && <Field label="Пароль"><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoFocus autoComplete={setup ? 'new-password' : 'current-password'} /></Field>}
-      {setup && <Field label="Ещё раз" hint="Не короче 8 знаков"><input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" /></Field>}
-      {(needCode || codeOnly) && <Field label={codeOnly ? 'Код из приложения или запасной код' : 'Код второго фактора'}><input value={code} onChange={e => setCode(e.target.value)} autoComplete="one-time-code" autoCapitalize="off" /></Field>}
-      {err && <div className="note bad">{err}</div>}
-      <button className="btn primary" disabled={busy || (!codeOnly && !pw) || ((needCode || codeOnly) && !code)}>{setup ? 'Создать' : 'Войти'}</button>
-      {!setup && <button type="button" className="btn" onClick={() => { setCodeOnly(!codeOnly); setNeedCode(false); setCode(''); setErr(''); }}>{codeOnly ? 'Войти с паролем' : 'Забыл пароль · войти по коду'}</button>}
-      {!setup && codeOnly && <p>Используй код приложения или запасной код, настроенный заранее для этого пользователя.</p>}
+      <h1>{setup ? 'Первый запуск' : needCode ? 'Подтверди вход' : 'Viora'}</h1>
+      {setup ? <p>Придумай пароль для администратора. Логин для первого входа — <b>admin</b>.</p> :
+        needCode ? <p>{name}{site && ' · ' + site}</p> :
+        site ? <div className="vi-host">{site}</div> : <p>Вход на этот сервер</p>}
+      {!needCode && <>
+        {!setup && <Field label={options.emailLogin ? 'Логин или почта' : 'Имя пользователя'}>
+          <input value={name} onChange={e => setName(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+            autoComplete="username" placeholder={site ? '' : 'Например, admin'} maxLength={254} required />
+        </Field>}
+        <Field label="Пароль"><input type="password" value={pw} onChange={e => setPw(e.target.value)}
+          autoFocus={setup} autoComplete={setup ? 'new-password' : 'current-password'} required /></Field>
+        {setup && <Field label="Ещё раз" hint="Не короче 8 символов">
+          <input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" />
+        </Field>}
+      </>}
+      {needCode && <IdentityFactor code={code} setCode={setCode} />}
+      {err && <div role="alert" className="note bad">{err}</div>}
+      <button className="btn primary" disabled={busy || !pw || (setup ? !pw2 : !name.trim()) || (needCode && !code)}>
+        {setup ? 'Создать' : needCode ? 'Подтвердить' : 'Войти'}
+      </button>
+      {!setup && !needCode && <IdentityButtons options={options} intent="login" disabled={busy} />}
+      {needCode && <button type="button" className="vi-link" onClick={reset}>Другой способ входа</button>}
+      {!setup && <button type="button" className="vi-link" onClick={() => { reset(); setHelp(true); }}>Не получается войти?</button>}
     </form>
   );
 }
@@ -94,6 +108,7 @@ function App() {
   const [, updateDemo] = useState(0);
   const [s, setS] = useState(null);
   const [offline, setOffline] = useState(false);
+  const [identityResult, setIdentityResult] = useState(() => /^#identity=([a-z]+)$/.exec(location.hash)?.[1] || '');
   const [invite, setInvite] = useState(() => { const m = /^#invite=([A-Za-z0-9_-]{32,80})$/.exec(location.hash); return m ? m[1] : ''; });
   const [theme, toggleTheme, mode, setMode] = useTheme();
   const wideLive = useWide('(min-width: 1000px) and (min-height: 580px)');
@@ -199,6 +214,20 @@ function App() {
     setDemoView('');
   }, [demoView, s?.authed, requestedTab]);
 
+  useEffect(() => {
+    if (!identityResult) return;
+    history.replaceState(null, '', location.pathname);
+    if (identityResult === 'success') setIdentityResult('');
+  }, [identityResult]);
+  if (identityResult && identityResult !== 'success') {
+    return <><IdentityReturn result={identityResult} onClose={() => setIdentityResult('')}
+      onAccount={linked => {
+        lsSet('rr_set_sec', 'privacy'); lsSet('rr_set_open', '1');
+        setSettingsVisit(v => v + 1); setTab('settings'); setIdentityResult(''); load();
+        if (linked) toast('Способ входа привязан');
+      }}
+      onDone={() => { setIdentityResult(''); load(); }} /><Toasts /></>;
+  }
   if (invite) return <><InvitationRegister token={invite} onClose={() => { history.replaceState(null, '', location.pathname); setInvite(''); }} /><Toasts /></>;
   if (!s && offline) return <div className="auth" role="status">
     <img src="/icon.svg" alt="" />

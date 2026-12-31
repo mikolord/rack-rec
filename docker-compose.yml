@@ -12,6 +12,7 @@ services:
     environment:
       - RR_PORT=9996               # change if 9996 is taken
       - TZ=Europe/Moscow
+      - RR_TRUSTED_PROXIES=${RR_TRUSTED_PROXIES:-127.0.0.1,::1}
 
   # Optional. Prepare the socket directory first, see frigate/README.md.
   viora-openvino:

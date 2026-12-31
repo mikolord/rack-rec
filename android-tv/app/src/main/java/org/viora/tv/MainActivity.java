@@ -227,7 +227,7 @@ public final class MainActivity extends Activity {
         LinearLayout body = new LinearLayout(this); body.setGravity(Gravity.CENTER_VERTICAL); root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout copy = new LinearLayout(this); copy.setOrientation(LinearLayout.VERTICAL); body.addView(copy, new LinearLayout.LayoutParams(0, -2, 6));
         TextView title = text("Вход по коду", 46, Color.WHITE); title.setTypeface(Typeface.DEFAULT, Typeface.BOLD); copy.addView(title);
-        TextView guide = text("На телефоне открой Viora: Настройки → Пользователи → Android TV. Получи код и введи его здесь.", 18, 0xffc6c6d0); guide.setPadding(0, dp(14), dp(20), dp(25)); copy.addView(guide);
+        TextView guide = text("Попроси администратора открыть в Viora «Настройки → Пользователи → Android TV». Введи здесь код для зрителя.", 18, 0xffc6c6d0); guide.setPadding(0, dp(14), dp(20), dp(25)); copy.addView(guide);
         LinearLayout slots = new LinearLayout(this); copy.addView(slots); List<TextView> digits = new ArrayList<>(); StringBuilder code = new StringBuilder();
         int width = Math.max(dp(25), Math.min(dp(56), (getResources().getDisplayMetrics().widthPixels - dp(200)) / 18));
         for (int i = 0; i < 8; i++) { TextView d = text("", 25, Color.WHITE); d.setGravity(Gravity.CENTER); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(width, dp(66)); p.setMargins(0,0,dp(i == 3 ? 12 : 5),0); slots.addView(d,p); digits.add(d); }
@@ -243,20 +243,184 @@ public final class MainActivity extends Activity {
         } }
         if (first != null) { first.setFocusableInTouchMode(true); first.requestFocus(); }
     }
-    private void serverScreen() {
-        page("Сервер Viora"); immersive(); screenBack = this::connect; LinearLayout form=optionsPanel();
-        TextView help = text("Укажите локальный IP и порт или HTTPS-адрес сервера", 18, 0xffc6c6d0); form.addView(help);
-        EditText address = field(form, "Адрес сервера", false); address.setText(base); address.requestFocus();
-        button(form, "Продолжить", () -> { try { String next = validateServer(address.getText().toString().trim()); if (!next.equals(base)) { cookie = ""; getPreferences(0).edit().remove("session").apply(); } base = next; getPreferences(0).edit().putString("server",base).apply(); connect(); } catch (Exception e) { message(e.getMessage()); } });
-        button(form, "Назад", this::connect);
+    // Keep the address and password steps in the same visual language as TV pairing.
+    private final class LoginForm {
+        final TextView title;
+        final TextView guide;
+        final TextView destination;
+        final LinearLayout links;
+        final LinearLayout inputs;
+
+        LoginForm(String heading, String hint) {
+            page("");
+            immersive();
+            screenBack = MainActivity.this::connect;
+            root.removeAllViews();
+            root.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{0xff050507, 0xff0c111b, 0xff17171d}));
+            boolean compact = getResources().getConfiguration().screenWidthDp < 1000;
+            int edge = dp(compact ? 32 : 56);
+            root.setPadding(edge, dp(36), edge, dp(32));
+            root.addView(brandBar(null));
+            LinearLayout body = new LinearLayout(MainActivity.this);
+            body.setGravity(Gravity.CENTER_VERTICAL);
+            root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+            LinearLayout copy = new LinearLayout(MainActivity.this);
+            copy.setOrientation(LinearLayout.VERTICAL);
+            copy.setPadding(0, 0, edge, 0);
+            body.addView(copy, new LinearLayout.LayoutParams(0, -2, 6));
+            title = text(heading, compact ? 34 : 43, Color.WHITE);
+            title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            copy.addView(title);
+            guide = text(hint, compact ? 17 : 19, 0xffc6c6d0);
+            guide.setLineSpacing(dp(2), 1f);
+            guide.setPadding(0, dp(14), 0, dp(14));
+            copy.addView(guide);
+            destination = text("", 16, 0xffa4acbd);
+            destination.setVisibility(View.GONE);
+            copy.addView(destination);
+            links = new LinearLayout(MainActivity.this);
+            links.setPadding(0, dp(16), 0, 0);
+            copy.addView(links);
+            inputs = new LinearLayout(MainActivity.this);
+            inputs.setOrientation(LinearLayout.VERTICAL);
+            body.addView(inputs, new LinearLayout.LayoutParams(0, -2, 5));
+        }
+
+        EditText input(String label, boolean secret) {
+            EditText input = field(inputs, label, secret);
+            input.setId(View.generateViewId());
+            input.setContentDescription(label);
+            input.setTextSize(19);
+            input.setHintTextColor(0xffa3aab7);
+            input.setPadding(dp(20), 0, dp(20), 0);
+            input.setSaveEnabled(false);
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, dp(62));
+            layout.bottomMargin = dp(14);
+            input.setLayoutParams(layout);
+            input.setBackground(surface(0xff20222a, 17, 0xff373b44));
+            input.setOnFocusChangeListener((view, focus) ->
+                    view.setBackground(focus ? surface(0xff112948, 17, 0xff5d9fff)
+                                             : surface(0xff20222a, 17, 0xff373b44)));
+            return input;
+        }
+
+        Button primary(String label) {
+            Button button = button(inputs, label, () -> {});
+            button.setId(View.generateViewId());
+            button.setTextSize(19);
+            button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            button.setTextColor(Color.WHITE);
+            button.setBackground(surface(0xff2475e5, 28, 0));
+            button.setOnFocusChangeListener((view, focus) -> {
+                button.setTextColor(focus ? 0xff09101d : Color.WHITE);
+                button.setBackground(surface(focus ? 0xfff5f8ff : 0xff2475e5, 28, 0));
+            });
+            button.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(56)));
+            return button;
+        }
     }
+
+    private void serverScreen() { serverScreen(this::connect); }
+
+    private void serverScreen(Runnable nextStep) {
+        LoginForm form = new LoginForm("Сервер Viora",
+                "Введи адрес, по которому открываешь Viora на телефоне. В локальной сети подойдёт IP с портом, для удалённого входа нужен HTTPS.");
+        textLink(form.links, "back", "Назад", this::connect);
+        EditText address = form.input("Адрес сервера", false);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setText(base);
+        address.setSelection(address.length());
+        Button submit = form.primary("Продолжить");
+        address.setNextFocusDownId(submit.getId());
+        submit.setOnClickListener(v -> {
+            try {
+                String next = validateServer(address.getText().toString().trim());
+                if (!next.equals(base)) {
+                    cookie = "";
+                    getPreferences(0).edit().remove("session").apply();
+                }
+                base = next;
+                getPreferences(0).edit().putString("server", base).apply();
+                nextStep.run();
+            } catch (Exception e) {
+                message(e.getMessage());
+            }
+        });
+        address.requestFocus();
+    }
+
     private void passwordScreen() {
-        page("Вход с паролем"); immersive(); screenBack = this::connect;
-        LinearLayout form = optionsPanel();
-        if (base.isEmpty()) { button(form, "Указать сервер", this::serverScreen); }
-        EditText name = field(form, "Имя зрителя", false); name.setText("admin"); EditText password = field(form, "Пароль", true); EditText factor = field(form, "Код защиты, если включена", false);
-        button(form, "Войти", () -> { if (base.isEmpty()) { serverScreen(); return; } String user = name.getText().toString().trim(), pass = password.getText().toString(), code = factor.getText().toString(); background(() -> { JSONObject result = request("POST", "/api/login", new JSONObject().put("name",user).put("password",pass).put("code",code)); if (result.optBoolean("needCode")) { runOnUiThread(() -> message("Введите код защиты и повторите вход")); return; } if (!result.optBoolean("ok") || cookie.isEmpty()) throw new Exception("Вход не выполнен"); getPreferences(0).edit().putString("server",base).putString("session",cookie).apply(); runOnUiThread(this::load); }); });
-        button(form, "Назад", this::connect);
+        if (base.isEmpty()) { serverScreen(this::passwordScreen); return; }
+        LoginForm form = new LoginForm("Вход с паролем",
+                "Укажи логин или подтверждённую почту и пароль своего аккаунта Viora.");
+        form.destination.setText(base);
+        form.destination.setVisibility(View.VISIBLE);
+        textLink(form.links, "back", "Войти по коду", this::connect);
+        textLink(form.links, "wifi", "Сменить сервер", () -> serverScreen(this::passwordScreen));
+        EditText name = form.input("Логин или почта Viora", false);
+        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        EditText password = form.input("Пароль Viora", true);
+        EditText factor = form.input("Код второго фактора", true);
+        factor.setVisibility(View.GONE);
+        int pageId = generation;
+        Button submit = form.primary("Войти");
+        name.setNextFocusDownId(password.getId());
+        password.setNextFocusDownId(submit.getId());
+        factor.setNextFocusDownId(submit.getId());
+        submit.setOnClickListener(v -> {
+            if (base.isEmpty()) { serverScreen(); return; }
+            String user = name.getText().toString().trim();
+            String pass = password.getText().toString();
+            String code = factor.getText().toString().trim();
+            if (user.isEmpty() || pass.isEmpty()) {
+                (user.isEmpty() ? name : password).requestFocus();
+                message("Укажите логин или подтверждённую почту и пароль Viora");
+                return;
+            }
+            if (factor.getVisibility() == View.VISIBLE && code.isEmpty()) {
+                factor.requestFocus();
+                message("Введите код второго фактора");
+                return;
+            }
+            submit.setEnabled(false);
+            background(() -> {
+                try {
+                    JSONObject result = request("POST", "/api/login",
+                            new JSONObject().put("name", user).put("password", pass).put("code", code));
+                    if (result.optBoolean("needCode")) {
+                        runOnUiThread(() -> {
+                            if (generation != pageId) return;
+                            name.setVisibility(View.GONE);
+                            password.setVisibility(View.GONE);
+                            form.title.setText("Подтверди вход");
+                            form.guide.setText("Введи код из приложения или один из запасных кодов Viora.");
+                            form.destination.setText(user + "  ·  " + base);
+                            factor.setVisibility(View.VISIBLE);
+                            submit.setText("Подтвердить вход");
+                            factor.requestFocus();
+                        });
+                        return;
+                    }
+                    if (!result.optBoolean("ok") || cookie.isEmpty()) throw new Exception("Вход не выполнен");
+                    runOnUiThread(() -> {
+                        if (generation != pageId) return;
+                        getPreferences(0).edit().putString("server", base).putString("session", cookie).apply();
+                        password.setText("");
+                        factor.setText("");
+                        load();
+                    });
+                } finally {
+                    runOnUiThread(() -> {
+                        if (generation == pageId) {
+                            submit.setEnabled(true);
+                            factor.setText("");
+                        }
+                    });
+                }
+            });
+        });
+        name.requestFocus();
     }
     static String validateServer(String raw) throws Exception {
         if (raw.matches("[0-9.]+(:[0-9]{1,5})?/?")) raw = "http://" + raw;

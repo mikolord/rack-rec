@@ -54,6 +54,9 @@ if (window.PointerEvent) {
       if (!tgt || !tgt.closest) return;
       const el = document.elementFromPoint(e.clientX, e.clientY);
       if (!el || el === tgt || el.contains(tgt) || tgt.contains(el)) return;
+      // Never replay security actions or send sign-in, invitation or recovery details to diagnostics.
+      const sensitive = '.auth, .vi-id-panel, .vi-config, [data-private], input, textarea';
+      if (tgt.closest(sensitive) || el.closest(sensitive) || /^#(?:identity|invite)=/.test(location.hash)) return;
       const btn = el.closest('button,a,[role="button"],summary,input,select,textarea,label');
       if (!btn) return;
       redirect = btn;

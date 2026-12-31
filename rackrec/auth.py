@@ -34,15 +34,20 @@ def _sig(store, body):
 
 def make_token(store, user):
     exp = int(time.time()) + SESSION_DAYS * 86400
-    body = f"{exp}.{store.data['epoch']}.{_b64(user['name'])}.{int(user.get('epoch', 1))}"
+    # Two browsers signing in within the same second must have distinct sessions.
+    body = f"{exp}.{store.data['epoch']}.{_b64(user['name'])}.{int(user.get('epoch', 1))}.{secrets.token_urlsafe(16)}"
     return base64.urlsafe_b64encode(f'{body}.{_sig(store, body)}'.encode()).decode()
 
 
 def token_user(store, token):
     """-> (name, user_epoch) of a valid token, or None"""
     try:
-        exp, epoch, name, uepoch, sig = base64.urlsafe_b64decode(token.encode()).decode().split('.')
-        body = f'{exp}.{epoch}.{name}.{uepoch}'
+        body, sig = base64.urlsafe_b64decode(token.encode()).decode().rsplit('.', 1)
+        parts = body.split('.')
+        # Existing sessions issued before 0.59 remain valid until normal expiry.
+        if len(parts) not in (4, 5):
+            return None
+        exp, epoch, name, uepoch = parts[:4]
         if hmac.compare_digest(_sig(store, body), sig) and int(exp) > time.time() and int(epoch) == store.data['epoch']:
             return _unb64(name), int(uepoch)
     except Exception:

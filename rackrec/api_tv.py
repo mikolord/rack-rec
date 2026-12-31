@@ -3,7 +3,7 @@ import re
 import secrets
 import time
 
-from . import ext
+from . import ext, identity
 
 TTL = 120
 
@@ -64,7 +64,7 @@ def pair(h, app, m):
             app.fails.setdefault(key, []).append(time.time())
             return h.err(401, 'Код неверен или истёк. Создайте новый код на сервере')
         app.fails.pop(key, None)
-        headers = dict(h.session_headers(rec), **{'Cache-Control': 'no-store'})
+        headers = identity.clear_flow(h, app, h.session_headers(rec))
     if getattr(app, 'journal', None):
         app.journal.add('user', 'Подключение Android TV · ' + rec['name'], level='info')
     return h.send(200, {'ok': True}, headers=headers)

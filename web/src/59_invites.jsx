@@ -7,7 +7,7 @@ function InvitationSettings({ s }) {
   const load = () => api('GET', 'invitations').then(setData).catch(e => toast(e.message, true));
   useEffect(() => { load(); }, []);
   const create = async () => {
-    try { const r = await api('POST', 'invitations', {}); setLink(((s.settings || {}).publicUrl || location.origin) + '/#invite=' + r.token); load(); }
+    try { const r = await api('POST', 'invitations', {}); setLink((r.origin || (s.settings || {}).publicUrl || location.origin) + '/#invite=' + r.token); load(); }
     catch (e) { toast(e.message, true); }
   };
   const copy = async () => {
@@ -19,7 +19,7 @@ function InvitationSettings({ s }) {
     try { await api('POST', 'invitations/pending/' + id, { action, role, perms }); setSelected(null); toast(action === 'approve' ? 'Доступ подтверждён' : 'Заявка отклонена'); load(); }
     catch (e) { toast(e.message, true); }
   };
-  return <section className="panel">
+  return <section className="panel" data-private="">
     <h3 className="sec">Пригласить пользователя</h3>
     <div className="hint-line" style={{ paddingTop: 0 }}>Одноразовая ссылка действует 7 дней. После регистрации подтверди заявку и выбери права. Ссылка должна вести на адрес, доступный приглашённому.</div>
     <button className="btn primary" onClick={create}>Создать ссылку</button>
@@ -40,6 +40,7 @@ function InvitationSettings({ s }) {
 }
 
 function InvitationRegister({ token, onClose }) {
+  const options = useIdentityOptions();
   const [name, setName] = useState(''), [pw, setPw] = useState(''), [again, setAgain] = useState('');
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [done, setDone] = useState(false);
   const submit = async e => {
@@ -50,7 +51,7 @@ function InvitationRegister({ token, onClose }) {
     catch (e) { setError(e.message); }
     setBusy(false);
   };
-  return <form className="auth" onSubmit={submit}>
+  return <form className="auth vi-auth" onSubmit={submit}>
     <img src="/icon.svg" alt="" /><h1>Приглашение</h1>
     {done ? <><p>Заявка отправлена. После подтверждения администратора войди со своим именем и паролем.</p><button type="button" className="btn primary" onClick={onClose}>Перейти ко входу</button></> : <>
       <p>Создай учётную запись. Доступ появится после подтверждения администратора.</p>
@@ -59,6 +60,7 @@ function InvitationRegister({ token, onClose }) {
       <Field label="Повтори пароль"><input type="password" value={again} onChange={e => setAgain(e.target.value)} autoComplete="new-password" /></Field>
       {error && <div className="note bad">{error}</div>}
       <button className="btn primary" disabled={busy || !name || !pw || !again}>Отправить заявку</button>
+      <IdentityButtons options={options} intent="invite" invite={token} disabled={busy} />
       <button type="button" className="btn" onClick={onClose}>Ко входу</button>
     </>}
   </form>;

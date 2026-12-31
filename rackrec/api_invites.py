@@ -26,7 +26,9 @@ def create(h, app, match):
         item = {'id': secrets.token_hex(8), 'hash': _digest(token), 'expires': int(time.time()) + 7 * 86400}
         data['links'].append(item)
         app.cfg.save()
-    return h.send(200, {'ok': True, 'token': token, 'expires': item['expires']})
+        origin = app.cfg.data.get('identity', {}).get('origin', '')
+    return h.send(200, {'ok': True, 'token': token, 'expires': item['expires'], 'origin': origin},
+                  headers={'Cache-Control': 'no-store'})
 
 
 @ext.route('GET', r'invitations')
@@ -59,31 +61,42 @@ def register(h, app, match):
             return h.err(429, 'Слишком много попыток, попробуй позже')
         app.fails.setdefault(key, []).append(time.time())
     with app.cfg.lock:
-        data = _data(app)
-        link = next((x for x in data['links'] if x['expires'] > time.time() and secrets.compare_digest(x['hash'], _digest(token))), None)
-        if not link:
-            return h.err(400, 'Ссылка недействительна или истекла')
-        try:
-            name = users.Users._name(str(d.get('name') or '').strip())
-            password = d.get('password')
-            if not isinstance(password, str) or len(password) > 256:
-                raise ValueError('Некорректный пароль')
-            if app.users._find(name) or any(x['name'].casefold() == name.casefold() for x in data['pending']):
-                raise ValueError('Такое имя уже занято')
-            if len(data['pending']) >= 100:
-                raise ValueError('Слишком много заявок')
-            record = users.Users._password(password)
-        except ValueError as e:
-            return h.err(400, str(e))
-        before = copy.deepcopy(data)
-        data['links'].remove(link)
-        data['pending'].append({'id': secrets.token_hex(8), 'name': name, 'auth': record, 'created': int(time.time())})
-        try:
-            app.cfg.save()
-        except Exception:
-            app.cfg.data['registrations'] = before
-            raise
+        register_locked(app, _digest(token), d)
     return h.send(200, {'ok': True})
+
+
+def find_link(app, digest):
+    links = app.cfg.data.get('registrations', {}).get('links', [])
+    return next((x for x in links if x['expires'] > time.time()
+                 and secrets.compare_digest(x['hash'], digest)), None)
+
+
+def register_locked(app, digest, d, identities=None):
+    """Both invitation paths consume the same one-use link, only after validation."""
+    link = find_link(app, digest)
+    if not link:
+        raise ValueError('Ссылка недействительна или истекла')
+    data = _data(app)
+    name = users.Users._name(str(d.get('name') or '').strip())
+    password = d.get('password')
+    if not isinstance(password, str) or len(password) > 256:
+        raise ValueError('Некорректный пароль')
+    if app.users._find(name) or any(x['name'].casefold() == name.casefold() for x in data['pending']):
+        raise ValueError('Такое имя уже занято')
+    if len(data['pending']) >= 100:
+        raise ValueError('Слишком много заявок')
+    item = {'id': secrets.token_hex(8), 'name': name, 'auth': users.Users._password(password),
+            'created': int(time.time())}
+    if identities:
+        item['identities'] = identities
+    before = copy.deepcopy(data)
+    data['links'].remove(link)
+    data['pending'].append(item)
+    try:
+        app.cfg.save()
+    except Exception:
+        app.cfg.data['registrations'] = before
+        raise
 
 
 @ext.route('POST', r'invitations/pending/([0-9a-f]{16})')
@@ -109,7 +122,10 @@ def decide(h, app, match):
         before_data = copy.deepcopy(data)
         before_users = copy.deepcopy(app.cfg.data['users'])
         if action == 'approve':
-            rec = {'name': item['name'], 'auth': item['auth'], 'role': role, 'cams': None}
+            rec = {'name': item['name'], 'auth': item['auth'], 'role': role, 'cams': None,
+                   'epoch': users.new_epoch()}
+            if item.get('identities'):
+                rec['identities'] = item['identities']
             if perms:
                 rec['perms'] = perms
             app.cfg.data['users'].append(rec)
