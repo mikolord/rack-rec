@@ -151,16 +151,22 @@ class Alarms:
         if alarm:
             data['alarm'] = self.arm_mode()
         try:
-            ev = self.events.add('motion', cid, ('Тревога: движение в охраняемой зоне' if alarm else 'Движение') + (' (детектор камеры)' if src == 'camera' else ''),
-                                 data, jpeg, started=pending['start'])
+            # Serialize creation with camera removal, including a delayed snapshot.
+            with self.lock:
+                if not self.app.cfg.camera(cid):
+                    if self.open.get(cid) is pending:
+                        self.open.pop(cid, None)
+                    return
+                mode = 'archive' if schedule.needs_recording(cam, datetime.fromtimestamp(pending['start'])) else 'independent'
+                ev = self.events.add('motion', cid, ('Тревога: движение в охраняемой зоне' if alarm else 'Движение') + (' (детектор камеры)' if src == 'camera' else ''),
+                                     data, jpeg, started=pending['start'], retention=mode)
+                if self.open.get(cid) is pending:
+                    self.open[cid] = ev['id']
         except Exception:
             with self.lock:
                 if self.open.get(cid) is pending:
                     self.open.pop(cid, None)
             return
-        with self.lock:
-            if self.open.get(cid) is pending:
-                self.open[cid] = ev['id']
         if 'end' in pending:
             self._end(ev['id'], pending['end'])
         self.hook('alarm' if alarm else 'motion', cid, ev.get('text') or 'Движение', data)
@@ -233,6 +239,7 @@ class Alarms:
     # ---- background: record-on-motion pruning, journal cleanup
     def _loop(self):
         last_clean = 0
+        last_archive_check = None
         while not self._stop.wait(60):
             for cam in list(self.app.cfg.cameras):
                 try:
@@ -240,16 +247,35 @@ class Alarms:
                         # keep only the footage around the events, cut exactly (pre/post seconds per camera)
                         eventclip.prune_events(self.app.recorder, cam, self.events,
                                                int(cam.get('pre_rec') or 10), int(cam.get('post_rec') or 20),
-                                               locks=getattr(self.app, 'locks', None), log=self.log)
+                                               locks=getattr(self.app, 'locks', None), log=self.log, min_age=330,
+                                               on_removed=getattr(getattr(self.app, 'retention', None), 'recordings_removed', None))
                 except Exception:
                     self.log('Запись по движению: не удалось убрать лишние куски')
+            retention = getattr(self.app, 'retention', None)
+            if retention is not None:
+                retention.retry_pending()
             if time.time() - last_clean > 3600:
                 last_clean = time.time()
                 try:
                     self.events.keep_days = int(self.app.cfg.data['settings'].get('eventDays', 30))
-                    self.events.cleanup()
+                    active = getattr(self.app, '_active_events', self.active_event_ids)
+                    self.events.cleanup(active_ids=active())
+                    today = datetime.now().date()
+                    if retention is not None and last_archive_check != today:
+                        retention.expire_unrecorded()
+                        last_archive_check = today
                 except Exception:
                     pass
+
+    def active_event_ids(self):
+        with self.lock:
+            return {eid for eid in self.open.values() if isinstance(eid, str)}
+
+    def camera_removed(self, cid, retention):
+        """After config removal, block delayed motion creation and purge analytics."""
+        with self.lock:
+            self.open.pop(cid, None)
+            return retention.camera_removed(cid)
 
     def status(self):
         st = dict(self.motion.status())

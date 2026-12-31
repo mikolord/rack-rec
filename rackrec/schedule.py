@@ -45,7 +45,7 @@ def needs_recording(cam, dt):
     return bool(cam.get('enabled', True) and mode_at(cam, dt) in ('continuous', 'motion'))
 
 
-def prune_motion(recorder, events, cam, pre=10, post=20, min_age=300, now=None):
+def prune_motion(recorder, events, cam, pre=10, post=20, min_age=300, now=None, on_removed=None):
     now = time.time() if now is None else float(now)
     cid, removed = cam['id'], []
     # Open/long events must be included even if their start precedes the archive day.
@@ -55,6 +55,7 @@ def prune_motion(recorder, events, cam, pre=10, post=20, min_age=300, now=None):
         segments = [s for d in recorder.days(cid) for s in recorder.segments(cid, d)]
         state = recorder.status().get(cid, {}).get('state')
         current = max(segments, key=lambda s: s['start'], default=None) if state == 'recording' else None
+        candidates = []
         for s in segments:
             if s is current or s['end'] > now-max(0, min_age) or s['end'] <= s['start']:
                 continue
@@ -67,8 +68,20 @@ def prune_motion(recorder, events, cam, pre=10, post=20, min_age=300, now=None):
                 continue
             path = recorder.path(s['file'])
             if path and Path(path).is_file():
-                Path(path).unlink(missing_ok=True)
-                removed.append(s['file'])
+                candidates.append((s, Path(path)))
+        prepare = getattr(getattr(on_removed, '__self__', None), 'prepare_recordings', None)
+        if prepare and candidates:
+            prepare(cid, [(s['file'], s['start'], s['end']) for s, _ in candidates])
+        deleted = []
+        for s, path in candidates:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            removed.append(s['file'])
+            deleted.append((s['start'], s['end']))
+        if deleted and on_removed:
+            on_removed(cid, deleted)
     return removed
 
 

@@ -46,13 +46,13 @@ def ready(app):
         raise ValueError('Обновите локальный модуль OpenVINO')
 
 
-def check(app, count):
+def check(app, count, fps=5):
     r = request(app, b'B')
     med, slow = r.get('medianMs'), r.get('p95Ms')
     if not (type(med) in (float, int) and type(slow) in (float, int) and 0.01 <= med <= slow <= 30000 and r.get('samples') == 16):
         raise ValueError('Модуль не вернул результат замера')
-    # One actively changing region per frame, five frames/s, 20% detector reserve.
-    channels = int(800 / slow / 5)
+    # One actively changing region per frame, with 20% detector reserve.
+    channels = int(800 / slow / fps)
     grade = ('Запаса на постоянный анализ может не хватить. Используйте анализ снимков движения'
              if count > channels else 'Для указанного числа камер у детектора есть запас')
     return dict(medianMs=med, p95Ms=slow, samples=16, estimated=channels, grade=grade)

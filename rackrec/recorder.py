@@ -345,7 +345,7 @@ class Recorder:
         usage = shutil.disk_usage(self.root)
         return usage.free * 100 / usage.total if usage.total else 100
 
-    def cleanup(self, keep_days=14, min_free_pct=10, protected=None):
+    def cleanup(self, keep_days=14, min_free_pct=10, protected=None, on_removed=None):
         with self.lock:
             active_days = set()
             today = datetime.now().date()
@@ -369,23 +369,38 @@ class Recorder:
                     if day not in active_days:
                         candidates.append(day)
             cutoff = (today - timedelta(days=max(0, keep_days))).isoformat()
+            owner = getattr(on_removed, '__self__', None)
+            prepare = getattr(owner, 'prepare_recordings', None)
             for day in sorted(candidates, key=lambda p: (p.name, p.parent.name)):
-                if day.name < cutoff or self._free_pct() < min_free_pct:
-                    if protected is None:
-                        shutil.rmtree(day)
+                if day.name >= cutoff and self._free_pct() >= min_free_pct:
+                    continue
+                if protected is None and on_removed is None:
+                    shutil.rmtree(day)
+                    continue
+                items = []
+                for p in sorted(day.iterdir()):
+                    if p.is_symlink() or not p.is_file() or not re.fullmatch(r'\d{2}-\d{2}-\d{2}\.mp4', p.name):
                         continue
-                    # When a protection callback is present, never remove a day blindly.
-                    for p in sorted(day.iterdir()):
-                        if p.is_symlink() or not p.is_file() or not re.fullmatch(r'\d{2}-\d{2}-\d{2}\.mp4', p.name):
-                            continue
-                        try:
-                            start = datetime.strptime(day.name+' '+p.stem, '%Y-%m-%d %H-%M-%S').timestamp()
-                            end = max(start, p.stat().st_mtime)
-                        except (OSError, ValueError):
-                            continue
-                        if not protected(day.parent.name, start, end):
-                            p.unlink(missing_ok=True)
                     try:
-                        day.rmdir()
-                    except OSError:
-                        pass
+                        start = datetime.strptime(day.name+' '+p.stem, '%Y-%m-%d %H-%M-%S').timestamp()
+                        end = max(start, p.stat().st_mtime)
+                    except (OSError, ValueError):
+                        continue
+                    if protected is None or not protected(day.parent.name, start, end):
+                        items.append((p, start, end))
+                cid = day.parent.name
+                if prepare is not None and items:
+                    prepare(cid, [(str(p.relative_to(self.root)), start, end) for p, start, end in items])
+                deleted = []
+                for p, start, end in items:
+                    try:
+                        p.unlink()
+                    except FileNotFoundError:
+                        continue
+                    deleted.append((start, end))
+                try:
+                    day.rmdir()
+                except OSError:
+                    pass
+                if on_removed is not None and deleted:
+                    on_removed(cid, deleted)

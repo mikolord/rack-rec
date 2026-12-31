@@ -6,9 +6,10 @@ from pathlib import Path
 import re
 
 
-def enforce(recorder,cameras,protected=None):
+def enforce(recorder,cameras,protected=None,on_removed=None):
     removed=[]
     with getattr(recorder,'lock',nullcontext()):
+        deleted_ranges={}
         status=recorder.status()
         for cam in cameras:
             limit=cam.get('quota_gb')
@@ -32,10 +33,23 @@ def enforce(recorder,cameras,protected=None):
                     except (ValueError,OSError):continue
             rows.sort(key=lambda r:(r[0],r[1]));total=sum(r[3] for r in rows)
             current=max((r[1] for r in rows),default=None) if status.get(cid,{}).get('state')=='recording' else None
+            candidates=[]
+            projected=total
             for start,rel,path,size,end in rows:
-                if total<=limit:break
+                if projected<=limit:break
                 if rel==current or (protected is not None and protected(cid,start,end)):continue
+                candidates.append((start,rel,path,size,end))
+                projected-=size
+            owner=getattr(on_removed,'__self__',None)
+            prepare=getattr(owner,'prepare_recordings',None)
+            if prepare is not None and candidates:
+                prepare(cid,[(rel,start,end) for start,rel,path,size,end in candidates])
+            for start,rel,path,size,end in candidates:
                 try:
                     path.unlink();removed.append(rel);total-=size
+                    deleted_ranges.setdefault(cid,[]).append((start,end))
                 except FileNotFoundError:total-=size
+        if on_removed is not None:
+            for cid,ranges in deleted_ranges.items():
+                on_removed(cid,ranges)
     return removed

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import threading
+import tempfile
 import time
 
 KINDS = {'motion', 'offline', 'online', 'record_error', 'login', 'system'}
@@ -37,6 +38,40 @@ class Events:
         self.keep_days = max(0, int(keep_days))
         self.lock = threading.RLock()
         self._index = self._read()
+        self._frigate = {}
+        for ev, _ in self._index.values():
+            self._remember(ev)
+        self._clean_orphans()
+
+    def _remember(self, ev):
+        data = ev.get('data')
+        if isinstance(data, dict) and isinstance(data.get('frigateId'), str) and isinstance(ev.get('cam'), str):
+            self._frigate[(ev['cam'], data['frigateId'])] = ev['id']
+
+    def external(self, cid, key):
+        """Lookup without re-reading all historical events on every poll."""
+        with self.lock:
+            return self.get(self._frigate.get((cid, key)))
+
+    def attach(self, event_id, jpeg):
+        """Frigate can report the object before its best frame is available."""
+        if not isinstance(jpeg, bytes) or not jpeg.startswith(b'\xff\xd8') or len(jpeg) > 2_000_000:
+            raise ValueError('Неверный снимок события')
+        with self.lock:
+            row = self._index.get(event_id)
+            if not row or row[0].get('snap'):
+                return
+            ev = dict(row[0], snap=True)
+            dest = self.snaps / (event_id + '.jpg')
+            fd, temp = tempfile.mkstemp(prefix='.frame-', dir=self.snaps)
+            try:
+                with os.fdopen(fd, 'wb') as stream:
+                    stream.write(jpeg)
+                os.replace(temp, dest)
+                self._append(ev, row[1])
+                self._index[event_id] = (ev, row[1])
+            finally:
+                Path(temp).unlink(missing_ok=True)
 
     def _files(self):
         return sorted(p for p in self.folder.glob('????-??-??.jsonl')
@@ -81,7 +116,7 @@ class Events:
             stream.write(encoded.encode('utf-8'))
         os.chmod(path, 0o600)
 
-    def add(self, kind, cam_id='', text='', data=None, snapshot=None, *, started=None):
+    def add(self, kind, cam_id='', text='', data=None, snapshot=None, *, started=None, retention=None):
         if kind not in KINDS:
             raise ValueError('Неизвестный вид события')
         if snapshot is not None and not isinstance(snapshot, bytes):
@@ -94,6 +129,8 @@ class Events:
                 eid = secrets.token_hex(6)
             ev = dict(id=eid, t=now, kind=kind, cam=_clean(str(cam_id)), text=_clean(str(text)),
                       data=_clean(data), snap=snapshot is not None)
+            if retention in ('archive', 'independent') and kind == 'motion':
+                ev['retention'] = retention
             # Validate serializability before writing either file.
             json.dumps(ev, allow_nan=False)
             path = self.folder / (datetime.fromtimestamp(now).strftime('%Y-%m-%d') + '.jsonl')
@@ -109,6 +146,7 @@ class Events:
                     snap.unlink(missing_ok=True)
                 raise
             self._index[eid] = (copy.deepcopy(ev), path)
+            self._remember(ev)
             return copy.deepcopy(ev)
 
     def end(self, event_id, t=None):
@@ -168,20 +206,116 @@ class Events:
         if not isinstance(event_id, str) or not _ID.fullmatch(event_id):
             return None
         with self.lock:
+            if event_id not in self._index:
+                return None
             path = self.snaps / (event_id + '.jpg')
             return str(path) if path.is_file() and not path.is_symlink() else None
 
-    def cleanup(self):
+    def _clean_orphans(self):
+        """Retry snapshots left behind after a committed event deletion."""
+        for marker in self.folder.glob('.snapshot-gc-*.json'):
+            if marker.is_symlink():
+                continue
+            try:
+                with marker.open(encoding='utf-8') as stream:
+                    ids = json.load(stream)
+                if not isinstance(ids, list) or not all(isinstance(eid, str) and _ID.fullmatch(eid) for eid in ids):
+                    continue
+                for eid in ids:
+                    if eid not in self._index:
+                        snap = self.snaps / (eid + '.jpg')
+                        if not snap.is_symlink():
+                            snap.unlink(missing_ok=True)
+                marker.unlink()
+            except (OSError, ValueError, TypeError):
+                continue
+
+    def remove_matching(self, predicate, *, camera=None):
+        """Remove selected events durably, preserving every other journal line."""
+        removed = []
         with self.lock:
-            cutoff = (datetime.now().date() - timedelta(days=self.keep_days)).isoformat()
-            expired = {eid for eid, (_, path) in self._index.items() if path.stem < cutoff}
-            for path in self._files():
-                if path.stem < cutoff:
-                    path.unlink(missing_ok=True)
-            self._index = {eid: row for eid, row in self._index.items() if eid not in expired}
-            retained = set(self._index)
-            for path in self.snaps.glob('*.jpg'):
-                if (not path.is_symlink() and _ID.fullmatch(path.stem) and path.stem not in retained
-                        and (path.stem in expired or
-                             datetime.fromtimestamp(path.stat().st_mtime).date().isoformat() < cutoff)):
-                    path.unlink(missing_ok=True)
+            groups = {}
+            for eid, (ev, path) in self._index.items():
+                if (camera is None or ev.get('cam') == camera) and predicate(copy.deepcopy(ev)):
+                    groups.setdefault(path, set()).add(eid)
+            for path, ids in groups.items():
+                marker = self.folder / ('.snapshot-gc-' + secrets.token_hex(12) + '.json')
+                with marker.open('x', encoding='utf-8') as stream:
+                    os.chmod(marker, 0o600)
+                    json.dump(sorted(ids), stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                temporary = None
+                try:
+                    if path.is_symlink():
+                        raise ValueError('Неверный файл журнала')
+                    # Preserve unknown and malformed lines, too; never rebuild from
+                    # the in-memory index, which intentionally ignores those lines.
+                    with path.open('rb') as source:
+                        lines = source.readlines()
+                    fd, temporary = tempfile.mkstemp(prefix='.events-', dir=self.folder)
+                    with os.fdopen(fd, 'wb') as out:
+                        for line in lines:
+                            try:
+                                row = json.loads(line)
+                                drop = isinstance(row, dict) and row.get('id') in ids
+                            except (ValueError, UnicodeDecodeError, TypeError):
+                                drop = False
+                            if not drop:
+                                out.write(line)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    os.replace(temporary, path)
+                    temporary = None
+                finally:
+                    if temporary is not None:
+                        try:
+                            os.unlink(temporary)
+                        except OSError:
+                            pass
+                for eid in ids:
+                    ev = self._index.pop(eid)[0]
+                    if isinstance(ev.get('data'), dict):
+                        key = (ev.get('cam'), ev['data'].get('frigateId'))
+                        if all(isinstance(k, str) for k in key) and self._frigate.get(key) == eid:
+                            self._frigate.pop(key)
+                    removed.append(eid)
+                    snap = self.snaps / (eid + '.jpg')
+                    try:
+                        if not snap.is_symlink():
+                            snap.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                self._clean_orphans()
+        return removed
+
+    def expired_recording_candidates(self):
+        """New archive-linked events whose recording may never have started.
+
+        Only the recorder can tell whether footage actually exists. Return
+        timestamps, not the event/snapshot payloads. Ignore legacy entries.
+        """
+        day = datetime.now().date() - timedelta(days=self.keep_days)
+        cutoff = datetime.combine(day, datetime.min.time()).timestamp()
+        result = {}
+        with self.lock:
+            for eid, (ev, _) in self._index.items():
+                if ev.get('retention') != 'archive' or ev.get('kind') != 'motion':
+                    continue
+                start = ev['t']
+                end = ev.get('end')
+                if isinstance(end, (int, float)) and start <= end < cutoff:
+                    result.setdefault(ev['cam'], {})[eid] = (start, end)
+        return result
+
+    def cleanup(self, active_ids=()):
+        # Legacy motion history is never purged just because this version was
+        # installed. Expiring independent events needs no disk scan. The recorder
+        # handles archive-linked events after checking the actual footage.
+        with self.lock:
+            self._clean_orphans()
+        cutoff = (datetime.now().date() - timedelta(days=self.keep_days)).isoformat()
+        return self.remove_matching(lambda ev: (
+            datetime.fromtimestamp(ev['t']).date().isoformat() < cutoff
+            and (ev['kind'] != 'motion' or ev.get('retention') == 'independent')
+            and ev['id'] not in active_ids))

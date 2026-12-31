@@ -168,6 +168,7 @@ function CameraForm({ cam, onClose, onSaved }) {
 
       {res && res.ok && <div className="note good">Камера отвечает: {res.codec ? res.codec.toUpperCase() : '?'}, {res.width}×{res.height}{res.fps ? ', ' + res.fps + ' к/с' : ''}{res.audio ? ', есть звук' : ''}.{res.codec && res.codec !== 'h264' ? ' Для просмотра в браузере поток будет перекодироваться (нагрузка на процессор).' : ''}</div>}
       {res && res.ok === false && <div className="note bad">{res.error}</div>}
+      {edit && confirmDel && <p className="note">При удалении «{cam.name}» Viora уберёт её события движения, аналитику и снимки. Файлы записей останутся на диске до штатной очистки. Устройство не изменится.</p>}
       <div className="actions">
         {edit && (confirmDel
           ? <button className="btn danger" disabled={!!busy} onClick={del}>Точно удалить</button>

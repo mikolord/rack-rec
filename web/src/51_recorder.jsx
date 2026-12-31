@@ -1,9 +1,10 @@
 // Import is a two-step operation: no device is contacted until the user asks for channels.
 function RecorderImport({ item, onClose, onDone }) {
   const [host, setHost] = useState(item.ip || '');
-  const [port, setPort] = useState('554');
-  const [mode, setMode] = useState('onvif');
-  const [user, setUser] = useState('');
+  const [recorderName, setRecorderName] = useState(item.recorderName || '');
+  const [port, setPort] = useState(String(item.camera?.nvrPort || 554));
+  const [mode, setMode] = useState(item.camera?.nvrFamily || 'onvif');
+  const [user, setUser] = useState(item.camera?.user || '');
   const [password, setPassword] = useState('');
   const [count, setCount] = useState('16');
   const [path, setPath] = useState('');
@@ -24,7 +25,7 @@ function RecorderImport({ item, onClose, onDone }) {
   const add = async () => {
     setBusy(true); setError('');
     try {
-      const data = await api('POST', 'nvr/channels/import', { preview: result.preview, channels: selected });
+      const data = await api('POST', 'nvr/channels/import', { preview: result.preview, channels: selected, recorderName: recorderName.trim() });
       toast('Добавлено каналов: ' + data.count); onDone();
     } catch (e) { setError(e.message); setResult(null); setSelected([]); }
     setBusy(false);
@@ -32,6 +33,7 @@ function RecorderImport({ item, onClose, onDone }) {
   return <Sheet title="Каналы регистратора" onClose={onClose}>
     <p className="note">Добавь каналы как отдельные камеры. Запись можно будет включить после добавления.</p>
     <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+    <Field label="Название регистратора" hint="Для нового регистратора. Название можно изменить позже."><input className="plain" maxLength={48} value={recorderName} placeholder="Например, Загородный дом" onChange={e => setRecorderName(e.target.value)} /></Field>
     <Field label="IP регистратора"><input className="plain" value={host} onChange={clear(setHost)} inputMode="decimal" autoCapitalize="off" autoCorrect="off" /></Field>
     <Field label="Способ"><Select title="Способ подключения" value={mode} disabled={busy}
       onChange={v => { setMode(v); setResult(null); setSelected([]); setError(''); }}

@@ -1,5 +1,6 @@
-"""Optional Frigate event source. No remote reconfiguration or camera credentials."""
+"""Viora analytics. Private Frigate, snapshot recognition or external read-only import."""
 from collections import deque
+from datetime import datetime
 import copy
 import http.client
 import ipaddress
@@ -14,11 +15,11 @@ import time
 import urllib.parse
 import urllib.request
 
-from . import ai_worker, ff, health
+from . import ai_managed, ai_worker, ff, health, schedule
 
 LABELS = {'person': 'human', 'car': 'vehicle', 'truck': 'vehicle', 'bus': 'vehicle',
           'motorcycle': 'vehicle', 'dog': 'animal', 'cat': 'animal'}
-DEFAULT = dict(enabled=False, source='remote', localCameras=[], sensitivity=8, url='', mapping={}, labels=['person', 'car', 'dog', 'cat'],
+DEFAULT = dict(enabled=False, source='remote', videoCameras=[], rules={}, fps=5, localCameras=[], sensitivity=8, url='', mapping={}, labels=['person', 'car', 'dog', 'cat'],
                minScore=65, zones=[], token='')
 CAM_NAME = re.compile(r'[a-zA-Z0-9_-]{1,80}')
 EVENT_ID = re.compile(r'[a-zA-Z0-9_.-]{1,96}')
@@ -72,13 +73,14 @@ def config(body, old, cameras):
         raise ValueError('Неизвестный тип объекта')
     if type(c['sensitivity']) is not int or not 1 <= c['sensitivity'] <= 10:
         raise ValueError('Чувствительность движения должна быть от 1 до 10')
-    if c['source'] not in ('remote', 'local'):
+    if c['source'] not in ('remote', 'local', 'managed'):
         raise ValueError('Неизвестный источник видеоаналитики')
     selected = c['localCameras']
     if (not isinstance(selected, list) or len(selected) > 64 or
             not all(isinstance(k, str) and k in cameras for k in selected)):
         raise ValueError('Проверьте выбранные камеры')
     c['localCameras'] = list(dict.fromkeys(selected))
+    ai_managed.validate(c, set(cameras), LABELS)
     mapping = c['mapping']
     if not isinstance(mapping, dict) or any(k not in cameras or not isinstance(v, str) or not CAM_NAME.fullmatch(v)
                                             for k, v in mapping.items()):
@@ -90,6 +92,21 @@ def config(body, old, cameras):
     if c['enabled'] and c['source'] == 'remote' and not (c['url'] and mapping and c['labels']):
         raise ValueError('Укажите сервер, хотя бы одну камеру и тип объекта')
     return c
+
+
+def without_camera(raw, cid):
+    """Prune every mode, even one the user has not selected at the moment."""
+    cfg = copy.deepcopy(raw)
+    for field in ('localCameras', 'videoCameras'):
+        if field in cfg:
+            cfg[field] = [k for k in cfg[field] if k != cid]
+    for field in ('mapping', 'rules'):
+        if field in cfg:
+            cfg[field].pop(cid, None)
+    selected = {'remote': 'mapping', 'managed': 'videoCameras', 'local': 'localCameras'}.get(cfg.get('source', 'remote'))
+    if not cfg.get(selected):
+        cfg['enabled'] = False
+    return cfg
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -123,7 +140,7 @@ def metric(v):
     return float(v) if type(v) in (int, float) and 0 <= v < 1e7 and math.isfinite(v) else 0.
 
 
-def measure(stats, count):
+def measure(stats, count, fps_target=5):
     if not isinstance(stats, dict) or not isinstance(stats.get('cameras'), dict) or not isinstance(stats.get('detectors'), dict):
         raise ValueError('Сервер не вернул статистику Frigate')
     names = [name for name in stats['cameras'] if CAM_NAME.fullmatch(name)]
@@ -139,7 +156,7 @@ def measure(stats, count):
         grade = 'Недостаточно данных. Запустите детектор и дождитесь видео'
     elif lost > fps * .05 or done < fps * .9:
         grade = 'Уже есть потери кадров. Снизьте нагрузку'
-    elif count * 5 > capacity * .8:
+    elif count * fps_target > capacity * .8:
         grade = 'Малый запас детектора при активном движении'
     elif count > len(active):
         grade = 'Запас детектора есть. Дополнительные камеры требуют пробного запуска'
@@ -150,7 +167,7 @@ def measure(stats, count):
                 capacity=round(capacity, 1), grade=grade)
 
 
-def local_check(count):
+def local_check(count, fps_target=5):
     """Measure H.264 decoding separately. This does not claim to time a neural network."""
     mem = health.snapshot(sample_s=.35)
     cpus = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 1)
@@ -186,7 +203,7 @@ def local_check(count):
     if fps is None or ram is None or cpu is None:
         grade_kind = 'unknown'
         grade = 'Неполный замер. Для оценки ИИ подключите Frigate'
-    elif ram < 1024 + 128 * count or cpu > 80 or fps < count * 5 * 1.25:
+    elif ram < 1024 + 128 * count or cpu > 80 or fps < count * fps_target * 1.25:
         grade_kind = 'limited'
         grade = 'Мало запаса для совместного запуска. Попробуйте меньше камер или отдельный сервер'
     else:
@@ -195,7 +212,7 @@ def local_check(count):
                 gpu=any(Path('/dev/dri').glob('renderD*')), decodeFps=fps, grade=grade, level=grade_kind, count=count)
 
 
-def verdict(result, remote):
+def verdict(result, remote, fps_target=5):
     """Distinguish a running server from an isolated model benchmark."""
     local = result['local']
     if remote:
@@ -204,7 +221,7 @@ def verdict(result, remote):
             return 'Недостаточно данных с сервера Frigate'
         if r['skippedFps'] > r['inputFps']*.05 or r['processedFps'] < r['inputFps']*.9:
             return 'Frigate теряет кадры при текущей нагрузке'
-        if local['count'] * 5 > r['capacity'] * .8:
+        if local['count'] * fps_target > r['capacity'] * .8:
             return 'При активном движении запаса детектора может не хватить'
         if local['count'] > r['active']:
             return 'У детектора есть запас. Проверьте остальные каналы на реальном видео'
@@ -229,6 +246,22 @@ class Bridge:
         self.revision = 0
         self.pending = deque(maxlen=8)
         self.active = {}
+        self.managed = ai_managed.Managed(app)
+
+    def active_event_ids(self):
+        with self.lock:
+            return {item[0] for item in self.active.values()}
+
+    def forget(self, cid):
+        """Called under both locks immediately after a camera was removed."""
+        self.pending = deque((item for item in self.pending if item[0] != cid), maxlen=8)
+        self.revision += 1
+        self.status = {}
+        self.changed.set()
+        for key, (eid, _, _) in list(self.active.items()):
+            ev = self.app.alarms.events.get(eid)
+            if not ev or ev.get('cam') == cid:
+                self.active.pop(key, None)
 
     def read(self):
         with self.app.cfg.lock:
@@ -239,25 +272,32 @@ class Bridge:
         with self.lock:
             cfg = self.read()
             installed = ai_worker.installed(self.app)
-            if installed and not self.app.cfg.data.get('frigate'):
-                cfg['source'] = 'local'
+            managed = ai_managed.installed(self.app)
+            if not self.app.cfg.data.get('frigate'):
+                cfg['source'] = 'managed' if managed else 'local' if installed else 'remote'
             cfg['hasToken'] = bool(cfg.pop('token'))
-            return dict(settings=cfg, status=dict(self.status), localAvailable=installed)
+            return dict(settings=cfg, status=copy.deepcopy(self.status), localAvailable=installed, managedAvailable=managed)
 
     def store(self, cfg):
         with self.lock, self.app.cfg.lock:
-            old = self.read()
+            old = self.app.cfg.data.get('frigate')
+            ids = {c['id'] for c in self.app.cfg.cameras}
+            if any(set(cfg.get(k, [])) - ids for k in ('videoCameras', 'localCameras', 'rules', 'mapping')):
+                raise ValueError('Камеры изменились. Обнови настройки аналитики')
             self.app.cfg.data['frigate'] = cfg
             try:
                 self.app.cfg.save()
             except Exception:
-                self.app.cfg.data['frigate'] = old
+                if old is None:
+                    self.app.cfg.data.pop('frigate', None)
+                else:
+                    self.app.cfg.data['frigate'] = old
                 raise
             self.pending.clear()
             self.active.clear()
             self.revision += 1
             self.since = time.time()
-            self.status = {}
+            self.status = {'phase': 'starting'} if cfg['enabled'] and cfg['source'] == 'managed' else {}
             self.changed.set()
 
     def submit(self, cid, eid, jpeg):
@@ -308,29 +348,66 @@ class Bridge:
             if rev == self.revision:
                 self.status.update(online=True, checked=int(time.time()), error='')
 
+    def _streams(self, c, rev):
+        state = self.managed.sync(c)
+        phase = state.get('phase')
+        report = dict(phase=phase, online=False, checked=int(time.time()), error='')
+        mapping = {'cam_' + k: k for k in c['videoCameras']}
+        if phase == 'running':
+            probe = measure(state['stats'], len(mapping), c['fps'])
+            streams = {}
+            for key, cid in mapping.items():
+                info = state['stats']['cameras'].get(key, {})
+                streams[cid] = {'fps': round(metric(info.get('process_fps')), 1),
+                                'skipped': round(metric(info.get('skipped_fps')), 1)}
+            report.update(streams=streams, active=sum(bool(v['fps']) for v in streams.values()),
+                          inferenceMs=probe['inferenceMs'], grade=probe['grade'])
+            report['online'] = report['active'] == len(mapping) and bool(mapping)
+            if not report['online']:
+                report['phase'] = 'partial' if report['active'] else 'waiting'
+        elif phase == 'off':
+            report['error'] = 'Все выбранные камеры выключены'
+        elif phase == 'invalid':
+            report['error'] = 'Frigate не принял настройки камер. Проверь конфигурацию'
+        elif phase == 'retry':
+            report['error'] = 'Модуль перезапускается. Проверь доступную память и число камер'
+        with self.lock:
+            if rev != self.revision:
+                return None
+            self.status.update(report)
+        return mapping if phase == 'running' else None
+
     def poll(self):
         with self.lock:
             c, rev, since = self.read(), self.revision, self.since
             active = dict(self.active)
+        managed = c['source'] == 'managed'
+        if not (c['enabled'] and managed):
+            self.managed.deactivate()
         if not c['enabled']:
             return
         if c['source'] == 'local':
             return self.local(c, rev)
         now = time.time()
         cutoff = max(since, now - 300)
-        events = get(c, 'events?limit=100&include_thumbnails=0&after=%.3f' % cutoff)
+        if managed:
+            mapping = self._streams(c, rev)
+            if not mapping:
+                return
+            events = self.managed.get('events')
+        else:
+            mapping = {v: k for k, v in c['mapping'].items()}
+            events = get(c, 'events?limit=100&include_thumbnails=0&after=%.3f' % cutoff)
         if not isinstance(events, list):
             raise ValueError('Frigate не вернул список событий')
         events = events[:100]
-        # An object can remain in frame for longer than the rolling event window.
-        # Refresh missing items individually, with a bounded number of requests.
         listed = {e['id'] for e in events if isinstance(e, dict) and isinstance(e.get('id'), str)}
         missing = [k for k, item in active.items() if k not in listed and now - item[1] > 30]
         for key in sorted(missing, key=lambda k: active[k][1])[:3]:
             if self.stop.is_set() or rev != self.revision:
                 return
             try:
-                item = get(c, 'events/' + key)
+                item = self.managed.get('event', id=key) if managed else get(c, 'events/' + key)
                 if isinstance(item, dict) and item.get('id') == key:
                     events.append(item)
             except ValueError:
@@ -342,9 +419,8 @@ class Bridge:
                         self.active.pop(key)
                     else:
                         self.active[key] = (identity, now, last)
-        mapping = {v: k for k, v in c['mapping'].items()}
         log = self.app.alarms.events
-        seen = {(e.get('data') or {}).get('frigateId'): e for e in log.query(t_from=now-310, kinds='motion', limit=2000)}
+        completed = []
         for e in reversed(events):
             if self.stop.is_set() or rev != self.revision:
                 return
@@ -354,72 +430,99 @@ class Bridge:
             if key in ('.', '..') or not isinstance(e.get('camera'), str) or not isinstance(e.get('label'), str):
                 continue
             cid, label = mapping.get(e.get('camera')), e.get('label')
-            cam = self.app.cfg.camera(cid) if cid else None
-            if not cam or not cam.get('enabled', True) or label not in c['labels'] or e.get('false_positive'):
+            start, end = e.get('start_time'), e.get('end_time')
+            if type(start) not in (int, float) or not 0 < start <= now+10:
                 continue
-            start = e.get('start_time')
-            if type(start) not in (int, float) or not (since if key in active else cutoff) <= start <= now+10:
-                continue
-            end = e.get('end_time')
             if end is not None and (type(end) not in (int, float) or not start <= end <= now+10):
                 continue
-            # Keep a bounded interval, even if Frigate shuts down before the end arrives.
-            with self.lock:
-                if rev != self.revision:
-                    return
-                if key in self.active:
-                    identity, _, _ = self.active[key]
-                    previous = log.get(identity)
-                    if previous and previous.get('cam') == cid and previous.get('t') == start:
-                        if end is not None or now - previous.get('end', 0) >= 30:
-                            log.end(identity, end if end is not None else max(start, now))
-                        self.active[key] = (identity, now, now)
-                        if end is not None:
-                            self.active.pop(key)
-                        continue
+            # This queue is acknowledged only after the whole import committed.
+            # Ignored private detections expire too. External Frigate is read-only.
+            if managed and end is not None and len(completed) < 100:
+                completed.append(key)
+            cam = self.app.cfg.camera(cid) if cid else None
+            if not cam or not cam.get('enabled', True) or e.get('false_positive'):
+                continue
+            rule = c['rules'].get(cid, {}) if managed else {}
+            if label not in rule.get('labels', c['labels']):
+                continue
+            if start < (since if managed or key in active else cutoff):
+                continue
+            previous = log.external(cid, key)
+            if previous and previous.get('t') != start:
+                continue
             zones = e.get('zones') or []
             if not isinstance(zones, list) or not all(isinstance(z, str) for z in zones):
                 continue
-            if c['zones'] and not set(c['zones']).intersection(zones):
+            if managed:
+                names = [z['name'] for z in rule.get('zones', []) if z.get('on', True)]
+                zones = [name for n, name in enumerate(names) if 'area_' + str(n) in zones]
+                if names and not zones and not previous:
+                    continue
+            elif c['zones'] and not set(c['zones']).intersection(zones) and not previous:
                 continue
             details = e.get('data') if isinstance(e.get('data'), dict) else {}
             score = metric(details.get('top_score') or e.get('top_score') or details.get('score'))
-            if score > 1 or score*100 < c['minScore'] or key in seen:
+            if not previous and (score > 1 or score*100 < rule.get('minScore', c['minScore'])):
                 continue
-            kind = LABELS[label]
             jpeg = None
-            if e.get('has_snapshot'):
+            if e.get('has_snapshot') and not (previous and previous.get('snap')):
                 try:
-                    jpeg = get(c, 'events/' + key + '/snapshot.jpg', jpeg=True)
+                    jpeg = (self.managed.get('snapshot', id=key) if managed else
+                            get(c, 'events/' + key + '/snapshot.jpg', jpeg=True))
                 except ValueError:
-                    pass
+                    # Keep the borrowed frame for another poll, within a short bound.
+                    if managed and end is not None and end > now - 60 and key in completed:
+                        completed.remove(key)
             with self.lock:
                 if self.stop.is_set() or rev != self.revision:
                     return
+                cam = self.app.cfg.camera(cid)
+                if not cam or not cam.get('enabled', True):
+                    continue
+                if previous:
+                    if jpeg:
+                        log.attach(previous['id'], jpeg)
+                    if end is not None and previous.get('end') != end or end is None and now - previous.get('end', 0) >= 30:
+                        log.end(previous['id'], end if end is not None else max(start, now))
+                    if end is None and (key in self.active or len(self.active) < 256):
+                        self.active[key] = (previous['id'], now, now)
+                    else:
+                        self.active.pop(key, None)
+                    continue
+                kind = LABELS[label]
                 text = self.app.alarms.OBJECT_TEXT[kind] + ' · Frigate'
                 data = dict(source='frigate', objects=[kind], label=label, score=round(score, 3),
                             zones=[z[:80] for z in zones[:10]], frigateId=key)
-                ev = log.add('motion', cid, text, data, jpeg, started=start)
+                mode = 'archive' if schedule.needs_recording(cam, datetime.fromtimestamp(start)) else 'independent'
+                ev = log.add('motion', cid, text, data, jpeg, started=start, retention=mode)
                 log.end(ev['id'], end if end is not None else max(start, now))
                 if end is None and len(self.active) < 256:
                     self.active[key] = (ev['id'], now, now)
-                seen[key] = ev
                 self.app.alarms.hook('object', cid, text, dict(data, kind=kind))
                 self.app.alarms.notifier.event(dict(ev, kind='object'), cam.get('name', ''), jpeg)
                 self.status['lastEvent'] = int(time.time())
+        if completed and not self.stop.is_set() and rev == self.revision:
+            self.managed.get('ack', ids=completed)
         with self.lock:
-            if rev == self.revision:
+            if rev == self.revision and not managed:
                 self.status.update(online=True, checked=int(time.time()), error='')
 
     def run(self):
-        while not self.stop.is_set():
-            self.changed.clear()
-            rev = self.revision
-            try:
-                self.poll()
-            except Exception:
-                with self.lock:
-                    if rev == self.revision:
-                        error = 'Не удалось обработать события. Проверьте подключение и настройки аналитики'
-                        self.status.update(online=False, error=error, checked=int(time.time()))
-            self.changed.wait(6 if self.status.get('online') else 20)
+        try:
+            if not self.read()['enabled'] and ai_managed.installed(self.app):
+                self.managed.deactivate(force=True)
+            while not self.stop.is_set():
+                self.changed.clear()
+                rev = self.revision
+                try:
+                    self.poll()
+                except Exception:
+                    with self.lock:
+                        if rev == self.revision:
+                            error = 'Не удалось обработать события. Проверь подключение и настройки аналитики'
+                            self.status.update(online=False, phase='error', error=error, checked=int(time.time()))
+                state = self.read()
+                wait = 4 if state['enabled'] and state['source'] == 'managed' else 6 if self.status.get('online') else 20
+                self.changed.wait(wait)
+        finally:
+            self.managed.deactivate()

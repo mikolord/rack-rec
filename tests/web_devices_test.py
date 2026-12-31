@@ -39,7 +39,7 @@ def run(browser, mobile):
         p.get_by_text('Подключения сохранены').wait_for()
         assert server.call('GET','/api/state')[1]['settings']['publicUrl']=='https://video.example.org'
         if mobile: p.locator('.nav-back').click()
-        p.locator('.set-me').click()
+        p.get_by_role('button', name='Вид и оформление', exact=True).click()
         p.get_by_role('button',name='Светлая',exact=True).click()
         assert p.locator('html').get_attribute('data-theme')=='light'
         p.reload()

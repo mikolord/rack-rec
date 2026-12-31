@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import socket
 import statistics
+import sys
 import time
 
 SOCKET = Path('/exchange/infer.sock')
@@ -101,5 +102,18 @@ def serve():
                         pass
 
 
+def health():
+    """Probe the real exchange without loading the model or touching a camera."""
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.settimeout(4)
+        probe.connect(str(SOCKET))
+        probe.sendall(b'P')
+        if json.loads(probe.makefile('rb').readline(200)) != {'ready': True, 'protocol': 1}:
+            raise RuntimeError('invalid OpenVINO worker response')
+
+
 if __name__ == '__main__':
-    serve()
+    if sys.argv[1:] == ['--health']:
+        health()
+    else:
+        serve()

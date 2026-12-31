@@ -15,7 +15,7 @@ services:
 
   # Optional. Prepare the socket directory first, see frigate/README.md.
   viora-openvino:
-    profiles: ["openvino"]
+    profiles: ["openvino", "frigate"]
     image: ghcr.io/blakeblackshear/frigate:0.18.4
     entrypoint: ["/usr/bin/python3", "-B", "/worker.py"]
     network_mode: none
@@ -30,6 +30,12 @@ services:
       HOME: /tmp
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
+    healthcheck:
+      test: ["CMD", "/usr/bin/python3", "-B", "/worker.py", "--health"]
+      interval: 30s
+      timeout: 8s
+      start_period: 15s
+      retries: 3
     logging:
       driver: json-file
       options:
@@ -38,3 +44,44 @@ services:
     volumes:
       - ./data/ai-worker:/exchange:rw
       - ./frigate/worker.py:/worker.py:ro
+
+  # Managed detector. Optional, idle until enabled in Viora. No Docker socket,
+  # recorder volume, RTSP credentials or network interface in this container.
+  viora-frigate:
+    profiles: ["frigate"]
+    image: ghcr.io/blakeblackshear/frigate:0.18.4
+    entrypoint: ["/usr/bin/python3", "-B", "-u", "/managed.py"]
+    working_dir: /opt/frigate
+    network_mode: none
+    user: "65534:65534"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    stop_grace_period: 25s
+    cpu_shares: 256
+    mem_limit: 2400m
+    shm_size: 256m
+    tmpfs:
+      - /config:rw,nosuid,size=96m,mode=1777
+      - /tmp:rw,nosuid,size=96m,mode=1777
+      - /media/frigate:rw,nosuid,size=128m,mode=1777
+    environment:
+      HOME: /tmp
+      PYTHONDONTWRITEBYTECODE: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    healthcheck:
+      test: ["CMD", "/usr/bin/python3", "-B", "/managed.py", "--health"]
+      interval: 30s
+      timeout: 8s
+      start_period: 15s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
+    volumes:
+      - ./data/ai-frigate:/exchange:rw
+      - ./frigate/managed.py:/managed.py:ro

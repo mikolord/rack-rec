@@ -89,6 +89,8 @@ class TestServer:
         except subprocess.TimeoutExpired:
             self.proc.kill()
         self._out = self.proc.stdout.read().decode(errors='replace') if self.proc.stdout else ''
+        if self.proc.stdout:
+            self.proc.stdout.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
         if 'Traceback' in self._out:
             print(self._out[-2000:])

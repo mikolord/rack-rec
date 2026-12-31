@@ -6,7 +6,7 @@ import threading
 import time
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
-from . import channels, ext, ff, onvif
+from . import channels, ext, ff, onvif, recorders
 
 _PREVIEWS = {}
 _LOCK = threading.Lock()
@@ -125,6 +125,7 @@ def preview(h, app, match):
 @ext.route('POST', r'nvr/channels/import')
 def import_channels(h, app, match):
     data = h.body()
+    title = recorders.name(data.get('recorderName', ''), optional=True)
     token = str(data.get('preview') or '')
     chosen = data.get('channels')
     if not isinstance(chosen, list) or not chosen or len(chosen) > 64 or any(isinstance(x, bool) or not isinstance(x, int) for x in chosen) or len(set(chosen)) != len(chosen):
@@ -156,14 +157,15 @@ def import_channels(h, app, match):
         def identity(cam):
             info = cam.get('nvr') or {}
             if info.get('source'):
-                return (info.get('host'), 'source', info['source'])
+                return (recorders.endpoint(cam), 'source', info['source'])
             if info.get('channel') is not None:
-                return (info.get('host'), info.get('family'), info['channel'])
+                return (recorders.endpoint(cam), info.get('family'), info['channel'])
             return None
         identities = {identity(c) for c in app.cfg.cameras} - {None}
         if any(c['url'] in urls or identity(c) in identities for c in new):
             return h.err(409, 'Один из каналов уже добавлен')
         before = len(app.cfg.cameras)
+        recorders.set_import_name(app.cfg.cameras, new, title)
         app.cfg.cameras.extend(new)
         try:
             app.cfg.save()

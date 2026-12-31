@@ -1,7 +1,7 @@
 """Administrator-only analytics, on-demand capacity checks and stream budget."""
 import threading
 
-from . import ai_worker, analytics, ext
+from . import ai_managed, ai_worker, analytics, ext
 
 _instances = []
 
@@ -38,10 +38,11 @@ def save(h, app, m):
         settings = dict(app.analytics.read(), enabled=False)
     else:
         settings = candidate(app, body)
-    if settings['enabled'] and settings['source'] == 'local':
-        ai_worker.ready(app)
+    if settings['enabled'] and settings['source'] in ('local', 'managed'):
+        managed = settings['source'] == 'managed'
+        (ai_managed if managed else ai_worker).ready(app)
         available = {c['id'] for c in app.cfg.cameras if c.get('enabled', True)}
-        if set(settings['localCameras']) - available:
+        if set(settings['videoCameras' if managed else 'localCameras']) - available:
             return h.err(400, 'Камера выключена. Обновите список камер')
     elif settings['enabled']:
         probe = analytics.measure(analytics.get(settings, 'stats'), len(settings['mapping']))
@@ -61,10 +62,24 @@ def check(h, app, m):
         return h.err(409, 'Проверка уже выполняется')
     try:
         c = candidate(app, dict(body, enabled=False, mapping={}))
-        result = dict(local=analytics.local_check(count))
+        managed = c['source'] == 'managed'
+        target = c['fps'] if managed else 5
+        result = dict(local=analytics.local_check(count, target), targetFps=target)
+        if managed:
+            try:
+                ai_managed.ready(app)
+                result['module'] = True
+                status = app.analytics.public()['status']
+                if status.get('streams'):
+                    result['streams'] = status['streams']
+                    result['active'] = status.get('active', 0)
+                    result['grade'] = status.get('grade', '')
+            except ValueError as e:
+                result['module'] = False
+                result['error'] = str(e)
         if ai_worker.installed(app):
             try:
-                result['detector'] = ai_worker.check(app, count)
+                result['detector'] = ai_worker.check(app, count, target)
             except ValueError as e:
                 result['detectorError'] = str(e)
         if c['url'] and c['source'] == 'remote':
@@ -72,7 +87,11 @@ def check(h, app, m):
                 result['remote'] = analytics.measure(analytics.get(c, 'stats'), count)
             except ValueError as e:
                 result['error'] = str(e)
-        result['verdict'] = analytics.verdict(result, c['source'] == 'remote' and bool(c['url']))
+        result['verdict'] = analytics.verdict(result, c['source'] == 'remote' and bool(c['url']), target)
+        if managed and not result.get('module'):
+            result['verdict'] = 'Встроенный Frigate сейчас недоступен'
+        elif result.get('streams') and result.get('active', 0) < len(result['streams']):
+            result['verdict'] = 'Нет видео с части выбранных камер. Проверь потоки перед оценкой нагрузки'
         return h.send(200, result, headers={'Cache-Control': 'no-store'})
     finally:
         app.analytics.testing.release()

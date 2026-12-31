@@ -40,8 +40,11 @@ function GuardButton({ mode, onChanged }) {
 }
 
 // Draw guard zones on a snapshot: tap points, tap the first one (or «Готово») to close the shape. Up to 4 zones.
-function ZoneEditor({ camId, zones, onChange }) {
+function ZoneEditor({ camId, zones, onChange, emptyText }) {
   const box = useRef(null);
+  const [aspect, setAspect] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [snapshot, setSnapshot] = useState(0);
   const [draft, setDraft] = useState(null);         // points of the zone being drawn
   const at = e => { const r = box.current.getBoundingClientRect(); return [clampV((e.clientX - r.left) / r.width, 0, 1), clampV((e.clientY - r.top) / r.height, 0, 1)].map(v => Math.round(v * 1e4) / 1e4); };
   const tap = e => {
@@ -59,8 +62,10 @@ function ZoneEditor({ camId, zones, onChange }) {
   };
   const pts = ps => ps.map(p => p.join(',')).join(' ');
   return <div className="zone-ed">
-    <div ref={box} className={'zone-box' + (draft ? ' drawing' : '')} onClick={tap}>
-      <img src={`/api/cameras/${camId}/snapshot.jpg`} alt="" draggable="false" />
+    <div ref={box} className={'zone-box' + (draft ? ' drawing' : '')} style={aspect ? {aspectRatio: String(aspect)} : undefined} onClick={tap}>
+      <img src={'/api/cameras/' + camId + '/snapshot.jpg' + (snapshot ? '?refresh=' + snapshot : '')} alt="" draggable="false"
+        onLoad={e => { if (e.target.naturalHeight) setAspect(e.target.naturalWidth / e.target.naturalHeight); setFailed(false); }}
+        onError={() => setFailed(true)} />
       <svg viewBox="0 0 1 1" preserveAspectRatio="none">
         {zones.map((z, i) => <polygon key={i} className={'zone-poly' + (z.on === false ? ' off' : '')} points={pts(z.pts)} />)}
         {draft && draft.length > 1 && <polyline className="zone-draft" points={pts(draft)} />}
@@ -68,8 +73,9 @@ function ZoneEditor({ camId, zones, onChange }) {
       {zones.map((z, i) => { const c = z.pts.reduce((a, p) => [a[0] + p[0] / z.pts.length, a[1] + p[1] / z.pts.length], [0, 0]);
         return <span key={i} className="zone-tag" style={{ left: c[0] * 100 + '%', top: c[1] * 100 + '%' }}>{z.name}</span>; })}
       {draft && draft.map((p, i) => <i key={i} className={'zone-pt' + (i === 0 && draft.length >= 3 ? ' first' : '')} style={{ left: p[0] * 100 + '%', top: p[1] * 100 + '%' }} />)}
-      {!draft && !zones.length && <div className="zone-empty">Зон нет: движение считается по всему кадру</div>}
+      {!draft && !zones.length && <div className="zone-empty">{emptyText || 'Зон нет, движение считается по всему кадру'}</div>}
     </div>
+    {failed && <div className="zone-bar"><span className="hint-line">Пока нет снимка камеры.</span><button type="button" className="btn sm" onClick={() => setSnapshot(Date.now())}>Обновить кадр</button></div>}
     {draft ? <div className="zone-bar">
       <span className="hint-line" style={{ padding: 0 }}>Нажимай по углам зоны ({draft.length}). Закончить — нажать на первую точку.</span>
       <button type="button" className="btn sm" onClick={() => setDraft(draft.length ? draft.slice(0, -1) : null)}>{draft.length ? 'Шаг назад' : 'Отмена'}</button>

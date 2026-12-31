@@ -2,9 +2,9 @@
 import gzip, html, http.server, ipaddress, json, mimetypes, os, re, secrets, shutil, signal, socketserver, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, live, locks, mfa, notify, problems, ptz, quota, recorder, share, snapgrab, storage, store, users
+from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, live, locks, mfa, notify, problems, ptz, quota, recorder, recorders, retention, share, snapgrab, storage, store, users
 
-VERSION = '0.57.0'
+VERSION = '0.58.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -46,6 +46,7 @@ class App:
         threading.Thread(target=self._auto_search, daemon=True).start()
         self.recorder = recorder.Recorder(REC, lambda: self.alarms.recorder_cams(), log=self._log)
         self.alarms = alarms.Alarms(self, os.path.join(DATA, 'events'), log=self._log)
+        self.retention = retention.Retention(self.recorder, self.alarms.events, active_ids=self._active_events)
         self.recorder.cleanup = self._cleanup          # the recorder's own thread calls cleanup(): use the owner's settings
         self.locks = locks.Locks(os.path.join(DATA, 'locks.json'))
         self.shares = share.Shares(os.path.join(DATA, 'shares.json'), self.cfg.data['secret'] + ':share')
@@ -95,13 +96,20 @@ class App:
         rec = self.recorder.status()
         return problems.collect(list(self.cfg.cameras), self.status, rec, self.sys.get('health'), self.sys.get('forecast'))
 
+    def _active_events(self):
+        ids = self.alarms.active_event_ids()
+        bridge = getattr(self, 'analytics', None)
+        if bridge:
+            ids.update(bridge.active_event_ids())
+        return ids
+
     def _cleanup(self, **kw):
         s = self.cfg.data['settings']
         out = recorder.Recorder.cleanup(self.recorder, keep_days=int(s.get('keepDays', 14)), min_free_pct=int(s.get('minFreePct', 10)),
-                                        protected=lambda cid, a, b: self.locks.covers(cid, a, b))
+                                        protected=lambda cid, a, b: self.locks.covers(cid, a, b), on_removed=self.retention.recordings_removed)
         # per-camera quota: the oldest files of that camera go first, locked ones stay
         try:
-            quota.enforce(self.recorder, list(self.cfg.cameras), protected=lambda cid, a, b: self.locks.covers(cid, a, b))
+            quota.enforce(self.recorder, list(self.cfg.cameras), protected=lambda cid, a, b: self.locks.covers(cid, a, b), on_removed=self.retention.recordings_removed)
         except Exception:
             traceback.print_exc()
         return out
@@ -109,6 +117,8 @@ class App:
     def changed(self):
         """cameras changed: let the recorder start/stop ffmpeg now, not in 10 s (in the background: stopping one may take seconds)"""
         threading.Thread(target=self.recorder.sync, daemon=True).start()
+        if hasattr(self, 'analytics'):
+            self.analytics.changed.set()
 
     def search_nets(self):
         """where the automatic search looks: this machine's networks + the ones the owner added + the /24 of every added camera"""
@@ -241,7 +251,7 @@ class App:
 
     def public(self, c):
         st = self.status.get(c['id'], {})
-        return {'id': c['id'], 'name': c['name'], 'url': c['url'], 'host': '' if ff.is_demo(c) else self.host(c), 'sub': c.get('sub', ''), 'user': c.get('user', ''), 'hasPassword': bool(c.get('password')),
+        return {'id': c['id'], 'recorderId': recorders.identity(self.cfg, c), 'name': c['name'], 'url': c['url'], 'host': '' if ff.is_demo(c) else self.host(c), 'sub': c.get('sub', ''), 'user': c.get('user', ''), 'hasPassword': bool(c.get('password')),
                 'transport': c.get('transport', 'tcp'), 'enabled': c.get('enabled', True), 'demo': ff.is_demo(c),
                 'codec': c.get('codec'), 'width': c.get('width'), 'height': c.get('height'), 'fps': c.get('fps'),
                 'hasSub': bool(c.get('sub')), 'hasAudio': bool(c.get('audio')), 'audioRec': bool(c.get('audio_rec')), 'quotaGb': c.get('quota_gb'),
@@ -652,7 +662,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             if out['authed']:
                 u = self.current_user()
                 mine = [c for c in cfg.cameras if self.may(c['id']) or self.may(c['id'], 'archive')]
-                out.update({'liveLimit': APP.live.limit, 'user': {'name': u['name'], 'role': u['role'],
+                out.update({'recorders': recorders.list_for(cfg, mine), 'liveLimit': APP.live.limit, 'user': {'name': u['name'], 'role': u['role'],
                                      'rights': sorted(APP.users.rights_of(u))},
                             'cameras': [dict(APP.public(c), rights=sorted(APP.users.rights_of(u, c['id']))) for c in mine],
                             'ffmpeg': {'ok': ff.available(), 'version': ff.version()}, 'disk': APP.disk(),
@@ -668,6 +678,12 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                                          'telegram': telegram_public(cfg.data['settings'].get('telegram') or {}),
                                          'notify': dict(alarms.DEFAULT_NOTIFY, **(cfg.data['settings'].get('notify') or {}))}})
                 if self.admin():
+                    for row, cam in zip(out['cameras'], mine):
+                        endpoint = recorders.endpoint(cam)
+                        if endpoint:
+                            row['nvrPort'] = endpoint[1]
+                            row['nvrFamily'] = cam['nvr'].get('family')
+                            row['nvrChannel'] = cam['nvr'].get('ordinal')
                     out['settings']['preferCopy'] = cfg.data['settings'].get('preferCopy', True)
                     out['settings']['publicUrl'] = cfg.data.get('rackAgent', {}).get('publicUrl', '')
                 if not self.admin():
@@ -1197,16 +1213,40 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 need = self.confirm(self.body(), 'удаление камеры')
                 if need:
                     return
+                APP.retention.prepare_camera_removal(cid)
+                try:
+                    bridge = getattr(APP, 'analytics', None)
+                    with (bridge.lock if bridge else cfg.lock), cfg.lock:
+                        prior = cfg.cameras
+                        old_ai = cfg.data.get('frigate')
+                        cfg.data['cameras'] = [c for c in prior if c['id'] != cid]
+                        try:
+                            if old_ai:
+                                from .analytics import without_camera
+                                cfg.data['frigate'] = without_camera(old_ai, cid)
+                            cfg.save()
+                        except Exception:
+                            cfg.data['cameras'] = prior
+                            if old_ai:
+                                cfg.data['frigate'] = old_ai
+                            raise
+                        if bridge:
+                            bridge.forget(cid)
+                except Exception:
+                    if cfg.camera(cid):
+                        APP.retention.cancel_camera_removal(cid)
+                    raise
                 APP.live.stop_camera(cid)
-                with cfg.lock:
-                    cfg.data['cameras'] = [c for c in cfg.cameras if c['id'] != cid]
-                    cfg.save()
                 APP.changed()
                 APP.status.pop(cid, None)
                 try:
                     os.remove(os.path.join(APP.snapdir, cid + '.jpg'))
                 except OSError:
                     pass
+                try:
+                    APP.alarms.camera_removed(cid, APP.retention)
+                except OSError:
+                    return self.err(503, 'Камера удалена. Очистка аналитики отложена до восстановления доступа к диску')
                 return self.send(200, {'ok': True})
             if sub in ('snapshot.jpg', 'live') and not cam.get('enabled', True):
                 return self.err(409, 'Камера выключена')

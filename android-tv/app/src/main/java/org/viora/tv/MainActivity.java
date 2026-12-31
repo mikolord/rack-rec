@@ -287,6 +287,42 @@ public final class MainActivity extends Activity {
             }
         });
     }
+    private String cameraTitle(JSONObject cam) {
+        String title = cam.optString("name", "Камера");
+        JSONArray recorders = state == null ? null : state.optJSONArray("recorders");
+        if (recorders == null || recorders.length() < 2) return title;
+        String id = cam.optString("recorderId", "local");
+        for (int i = 0; i < recorders.length(); i++) {
+            JSONObject rec = recorders.optJSONObject(i);
+            if (rec != null && id.equals(rec.optString("id")) && !rec.optString("name").isEmpty())
+                return title + " · " + rec.optString("name");
+        }
+        return title;
+    }
+
+    private String eventKind(JSONObject event) {
+        JSONObject data = event.optJSONObject("data");
+        if (data == null) return "Движение";
+        switch (data.optString("label")) {
+            case "person": return "Человек";
+            case "car": return "Автомобиль";
+            case "truck": return "Грузовик";
+            case "bus": return "Автобус";
+            case "motorcycle": return "Мотоцикл";
+            case "dog": return "Собака";
+            case "cat": return "Кошка";
+        }
+        JSONArray kinds = data.optJSONArray("objects");
+        if (kinds != null) {
+            switch (kinds.optString(0)) {
+                case "human": return "Человек";
+                case "vehicle": return "Транспорт";
+                case "animal": return "Животное";
+            }
+        }
+        return "Движение";
+    }
+
     private boolean right(JSONObject camera, String name) { if ("admin".equals(state.optJSONObject("user").optString("role"))) return true; JSONArray a = camera.optJSONArray("rights"); if (a != null) for (int i = 0; i < a.length(); i++) if (name.equals(a.optString(i))) return true; return false; }
     private void cameras() {
         page("Viora · камеры");
@@ -304,7 +340,7 @@ public final class MainActivity extends Activity {
             JSONObject cam = cameras.optJSONObject(i); if (cam == null) continue;
             LinearLayout tile = new LinearLayout(this); tile.setOrientation(1); tile.setPadding(5, 5, 5, 5); grid.addView(tile);
             ImageView image = new ImageView(this); image.setBackgroundColor(Color.rgb(38, 48, 69)); image.setScaleType(ImageView.ScaleType.CENTER_CROP); tile.addView(image, new LinearLayout.LayoutParams(tileWidth, tileWidth * 9 / 16));
-            Button b = new Button(this); b.setText(cam.optString("name", "Камера")); b.setWidth(tileWidth); b.setSingleLine(true); b.setEllipsize(android.text.TextUtils.TruncateAt.END); b.setAllCaps(false); b.setOnClickListener(v -> cameraMenu(cam)); tile.addView(b);
+            Button b = new Button(this); b.setText(cameraTitle(cam)); b.setWidth(tileWidth); b.setSingleLine(true); b.setEllipsize(android.text.TextUtils.TruncateAt.END); b.setAllCaps(false); b.setOnClickListener(v -> cameraMenu(cam)); tile.addView(b);
             if (right(cam, "view")) thumbnail(cam.optString("id"), image, generation);
         }
     }
@@ -403,11 +439,11 @@ public final class MainActivity extends Activity {
                 if (!id.matches("[0-9a-f]{8}")) continue;
                 ImageView preview = new ImageView(this); preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 cell.addView(preview, new FrameLayout.LayoutParams(-1, -1));
-                TextView label = new TextView(this); JSONObject rec = cam.optJSONObject("rec"); boolean recording = rec != null && "recording".equals(rec.optString("state")); SpannableString cameraName = new SpannableString((recording ? "●  " : "") + cam.optString("name", "Камера")); if (recording) cameraName.setSpan(new ForegroundColorSpan(0xffff453a),0,1,0); label.setText(cameraName); label.setTextSize(side == 2 ? 20 : 15); label.setTextColor(Color.WHITE); label.setPadding(dp(12), dp(28), dp(12), dp(8)); label.setSingleLine(true); label.setEllipsize(android.text.TextUtils.TruncateAt.END); label.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00000000,0xdd000000}));
+                TextView label = new TextView(this); JSONObject rec = cam.optJSONObject("rec"); boolean recording = rec != null && "recording".equals(rec.optString("state")); SpannableString cameraName = new SpannableString((recording ? "●  " : "") + cameraTitle(cam)); if (recording) cameraName.setSpan(new ForegroundColorSpan(0xffff453a),0,1,0); label.setText(cameraName); label.setTextSize(side == 2 ? 20 : 15); label.setTextColor(Color.WHITE); label.setPadding(dp(12), dp(28), dp(12), dp(8)); label.setSingleLine(true); label.setEllipsize(android.text.TextUtils.TruncateAt.END); label.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00000000,0xdd000000}));
                 cell.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
                 TextView status = new TextView(this); status.setText(slot < limit ? "Подключение…" : "◉ Снимок"); status.setTextSize(side == 2 ? 15 : 12); status.setTextColor(Color.WHITE); status.setPadding(dp(10), dp(4), dp(10), dp(8)); status.setSingleLine(true);
                 cell.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
-                cell.setFocusable(true); cell.setClickable(true); cell.setContentDescription(cam.optString("name", "Камера")); cell.setForeground(wallBorder(false));
+                cell.setFocusable(true); cell.setClickable(true); cell.setContentDescription(cameraTitle(cam)); cell.setForeground(wallBorder(false));
                 cell.setOnFocusChangeListener((v, focused) -> { cell.setForeground(wallBorder(focused)); if (focused) { selectedCam = cam; wallVolume(); } });
                 cell.setOnClickListener(v -> live(cam, () -> wall(index)));
                 if (slot == 0) { wallFirst = cell; selectedCam = cam; cell.requestFocus(); }
@@ -486,7 +522,7 @@ public final class MainActivity extends Activity {
         scheduleTour();
     }
     private void cameraMenu(JSONObject cam) {
-        page(cam.optString("name", "Камера")); screenBack=() -> wall(wallPage); int page = generation;
+        page(cameraTitle(cam)); screenBack=() -> wall(wallPage); int page = generation;
         if (right(cam, "view")) button(root, "Прямой эфир", () -> live(cam));
         if (right(cam, "archive")) {
             button(root, "Архив Viora", () -> days(cam));
@@ -576,7 +612,7 @@ public final class MainActivity extends Activity {
             JSONArray events = request("GET", "/api/events?limit=100", null).optJSONArray("events");
             runOnUiThread(() -> { if (token != generation) return; root.removeView(loading); ScrollView scroll = new ScrollView(this); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); scroll.addView(list);
                 if (events == null || events.length() == 0) list.addView(text("Событий пока нет",20,0xffaaaab3));
-                else for (int i=0;i<events.length();i++) { JSONObject ev=events.optJSONObject(i); if(ev==null) continue; String id=ev.optString("cam"), kind=ev.optString("kind"); JSONObject cam = cameraById(id); String label = "motion".equals(kind) ? "Движение" : "offline".equals(kind) ? "Нет связи" : "online".equals(kind) ? "На связи" : kind; double time=ev.optDouble("t",0); String when=new SimpleDateFormat("dd.MM HH:mm:ss",Locale.getDefault()).format(new Date((long)(time*1000))); button(list,when+"   ·   "+label+"   ·   "+(cam==null ? "Система" : cam.optString("name")), () -> { if(cam != null && right(cam,"archive")) archiveRequest(cam,null,Math.max(0,time-3)); else message("Нет доступа к архиву этого события"); }); }
+                else for (int i=0;i<events.length();i++) { JSONObject ev=events.optJSONObject(i); if(ev==null) continue; String id=ev.optString("cam"), kind=ev.optString("kind"); JSONObject cam = cameraById(id); String label = "motion".equals(kind) ? eventKind(ev) : "offline".equals(kind) ? "Нет связи" : "online".equals(kind) ? "На связи" : kind; double time=ev.optDouble("t",0); String when=new SimpleDateFormat("dd.MM HH:mm:ss",Locale.getDefault()).format(new Date((long)(time*1000))); button(list,when+"   ·   "+label+"   ·   "+(cam==null ? "Система" : cameraTitle(cam)), () -> { if(cam != null && right(cam,"archive")) archiveRequest(cam,null,Math.max(0,time-3)); else message("Нет доступа к архиву этого события"); }); }
                 button(list,"Назад",() -> wall(wallPage));
             });
         } catch(Exception e) { runOnUiThread(() -> { if(token==generation) { loading.setText("Не удалось загрузить события"); button(root,"Повторить",this::eventsScreen); button(root,"Назад",() -> wall(wallPage)); } }); } });
@@ -601,7 +637,7 @@ public final class MainActivity extends Activity {
         } catch(Exception e){runOnUiThread(() -> { if(token==generation){page("Архив недоступен");immersive();button(root,"Повторить",() -> archiveRequest(cam,chosen,target));button(root,"Назад",() -> wall(wallPage));}});} });
     }
     private void archiveEmpty(JSONObject cam, JSONArray days) {
-        page("Архив · " + cam.optString("name")); immersive(); screenBack=() -> wall(wallPage);
+        page("Архив · " + cameraTitle(cam)); immersive(); screenBack=() -> wall(wallPage);
         root.addView(text("Записей пока нет",22,0xffb5b5bf)); addNvrAction(root,cam,generation); button(root,"Назад",() -> wall(wallPage));
     }
     private void addNvrAction(LinearLayout container, JSONObject cam, int token) {
@@ -625,7 +661,7 @@ public final class MainActivity extends Activity {
         video=new VideoView(this);stage.addView(video,new FrameLayout.LayoutParams(-1,-1));
         if(archiveSegments.length()==0) { TextView noVideo=text("За этот день записей нет",22,0xffc7c7cf);noVideo.setGravity(Gravity.CENTER);stage.addView(noVideo,new FrameLayout.LayoutParams(-1,-1)); }
         LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(40),dp(20),dp(40),dp(8));top.setBackgroundColor(0x99000000);stage.addView(top,new FrameLayout.LayoutParams(-1,dp(75),Gravity.TOP));
-        Button back=button(top,"‹",() -> wall(wallPage));back.setTextSize(25); TextView heading=text("  "+cam.optString("name","Камера")+"   │   Архив",23,Color.WHITE);heading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);top.addView(heading); View topSpace=new View(this);top.addView(topSpace,new LinearLayout.LayoutParams(0,1,1)); JSONObject settings=state.optJSONObject("settings");String arm=settings==null?"":settings.optString("arm","");String guard="away".equals(arm)?"Охрана":"home".equals(arm)?"Дома":"off".equals(arm)?"Снято":"";if(!guard.isEmpty()){TvIcon shield=new TvIcon(this,"shield");top.addView(shield,new LinearLayout.LayoutParams(dp(19),dp(19)));top.addView(text("  "+guard+"    │    ",16,Color.WHITE));}top.addView(text(android.text.format.DateFormat.format("HH:mm",System.currentTimeMillis()).toString(),22,Color.WHITE));
+        Button back=button(top,"‹",() -> wall(wallPage));back.setTextSize(25); TextView heading=text("  "+cameraTitle(cam)+"   │   Архив",23,Color.WHITE);heading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);top.addView(heading); View topSpace=new View(this);top.addView(topSpace,new LinearLayout.LayoutParams(0,1,1)); JSONObject settings=state.optJSONObject("settings");String arm=settings==null?"":settings.optString("arm","");String guard="away".equals(arm)?"Охрана":"home".equals(arm)?"Дома":"off".equals(arm)?"Снято":"";if(!guard.isEmpty()){TvIcon shield=new TvIcon(this,"shield");top.addView(shield,new LinearLayout.LayoutParams(dp(19),dp(19)));top.addView(text("  "+guard+"    │    ",16,Color.WHITE));}top.addView(text(android.text.format.DateFormat.format("HH:mm",System.currentTimeMillis()).toString(),22,Color.WHITE));
         LinearLayout bottom=new LinearLayout(this);bottom.setOrientation(LinearLayout.VERTICAL);bottom.setPadding(dp(28),dp(15),dp(28),dp(16));bottom.setBackground(surface(0xe6202025,26,0xff48484d));FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(-1,dp(180),Gravity.BOTTOM);bp.setMargins(dp(36),0,dp(36),dp(22));stage.addView(bottom,bp);
         archiveClock=text("",31,Color.WHITE);archiveClock.setTypeface(Typeface.DEFAULT,Typeface.BOLD);FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);cp.setMargins(dp(48),0,0,dp(212));stage.addView(archiveClock,cp);
         archiveTimeline=new ArchiveTimeline(this,archiveSegments,events,archiveTime,t -> archiveSeek(cam,t,token));bottom.addView(archiveTimeline,new LinearLayout.LayoutParams(-1,dp(76)));
@@ -713,7 +749,7 @@ public final class MainActivity extends Activity {
         FrameLayout stage = new FrameLayout(this); root.addView(stage,new LinearLayout.LayoutParams(-1,-1));
         video = new VideoView(this); stage.addView(video,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout top = new LinearLayout(this); top.setPadding(dp(35),dp(16),dp(35),dp(8)); top.setGravity(Gravity.CENTER_VERTICAL); top.setBackgroundColor(0x88000000); stage.addView(top,new FrameLayout.LayoutParams(-1,dp(72),Gravity.TOP));
-        Button close=button(top,"‹",back); close.setTextSize(25); TextView name=text("   "+(selectedCam == null ? "Viora" : selectedCam.optString("name","Камера")),23,Color.WHITE);name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);top.addView(name); if(liveId!=null)top.addView(text("   ●  Эфир",17,0xffff6259));
+        Button close=button(top,"‹",back); close.setTextSize(25); TextView name=text("   "+(selectedCam == null ? "Viora" : cameraTitle(selectedCam)),23,Color.WHITE);name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);top.addView(name); if(liveId!=null)top.addView(text("   ●  Эфир",17,0xffff6259));
         LinearLayout holder = new LinearLayout(this); holder.setGravity(Gravity.CENTER); FrameLayout.LayoutParams foot=new FrameLayout.LayoutParams(-1,dp(88),Gravity.BOTTOM);foot.bottomMargin=dp(12);stage.addView(holder,foot);
         LinearLayout controls = new LinearLayout(this);controls.setPadding(dp(8),dp(5),dp(8),dp(5));controls.setGravity(Gravity.CENTER);controls.setBackground(surface(0xee1d1d21,40,0xff48484d));holder.addView(controls);
         dockButton(controls,"back","Назад",back);

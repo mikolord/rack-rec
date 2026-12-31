@@ -83,7 +83,15 @@ function AuDock({ tabs, tab, setTab }) {
   </nav>;
 }
 
+function demoFromLink() {
+  const match = /^#live\?demo=(1|feed|tiles|mosaic)$/.exec(location.hash);
+  return match ? match[1] === '1' ? 'feed' : match[1] : '';
+}
+
 function App() {
+  const [demoView, setDemoView] = useState(demoFromLink);
+  const [preview, setPreview] = useState(() => !!demoFromLink());
+  const [, updateDemo] = useState(0);
   const [s, setS] = useState(null);
   const [offline, setOffline] = useState(false);
   const [invite, setInvite] = useState(() => { const m = /^#invite=([A-Za-z0-9_-]{32,80})$/.exec(location.hash); return m ? m[1] : ''; });
@@ -99,7 +107,7 @@ function App() {
   const [archiveId, setArchiveId] = useState('');
   const [settingsVisit, setSettingsVisit] = useState(0);
 
-  const setTab = (t, direction = '') => { if (t !== 'archive') setSeek(null); setDockDirection(direction); setTabState(t); try { history.replaceState(null, '', '#' + t); } catch (e) {} window.scrollTo(0, 0); };
+  const setTab = (t, direction = '') => { if (t !== 'live') setPreview(false); if (t !== 'archive') setSeek(null); setDockDirection(direction); setTabState(t); try { history.replaceState(null, '', '#' + t); } catch (e) {} window.scrollTo(0, 0); };
   const load = useCallback(async () => {
     try {
       const state = await api('GET', 'state');
@@ -115,7 +123,12 @@ function App() {
     } catch (e) { setOffline(true); }
   }, []);
   useEffect(() => {
-    const h = () => { const t = location.hash.slice(1); if ([...TABS, ...EXT.tabs].some(x => x.id === t)) setTabState(t); };
+    const h = () => {
+      const mode = demoFromLink();
+      if (mode) { setDemoView(mode); setPreview(true); setTabState('live'); setViewing(null); window.scrollTo(0, 0); return; }
+      const t = location.hash.slice(1);
+      if ([...TABS, ...EXT.tabs].some(x => x.id === t)) { setPreview(false); setTabState(t); }
+    };
     addEventListener('hashchange', h); return () => removeEventListener('hashchange', h);
   }, []);
   useEffect(() => {
@@ -180,6 +193,12 @@ function App() {
     return () => { clearInterval(t); window.removeEventListener('online', load); window.removeEventListener('offline', lost); document.removeEventListener('visibilitychange', visible); };
   }, [load]);
 
+  useEffect(() => {
+    if (!demoView || !s?.authed || requestedTab !== 'live') return;
+    try { history.replaceState(null, '', '#live'); } catch (e) {}
+    setDemoView('');
+  }, [demoView, s?.authed, requestedTab]);
+
   if (invite) return <><InvitationRegister token={invite} onClose={() => { history.replaceState(null, '', location.pathname); setInvite(''); }} /><Toasts /></>;
   if (!s && offline) return <div className="auth" role="status">
     <img src="/icon.svg" alt="" />
@@ -196,10 +215,12 @@ function App() {
   const tab = tabs.some(t => t.id === requestedTab) ? requestedTab : 'live';
   const cams = s.cameras || [];
   const shown = cams.filter(c => c.enabled);
-  const wide = wideLive && shown.length > 0;
+  const showDemo = !!demoView || preview || (lsGet('rr_demo_recorders', '0') === '1' && lsGet('rr_mobile_view', 'classic') !== 'classic');
+  const wide = wideLive && shown.length > 0 && !preview;
   const desktop = wide && tab === 'live';
   const onArchive = (cid, t, range) => { setSeek({ cid, t, range, n: Date.now() }); setTab('archive'); };
-  const onRecSettings = sec => {
+  const onRecSettings = (sec, target) => {
+    if (target === 'recorder') { lsSet('rr_set_recorder', sec); sec = 'recorders'; }
     lsSet('rr_set_sec', typeof sec === 'string' ? sec : 'about'); lsSet('rr_set_open', '1');
     setSettingsVisit(v => v + 1); setTab('settings');
   };
@@ -232,8 +253,9 @@ function App() {
         <button className="icon-btn" onClick={toggleTheme} aria-label="Тема"><Icon n={theme === 'dark' ? 'sun' : 'moon'} /></button>
       </header>}
       {offline && <div className="rr-offline" role="status"><span>Нет связи с регистратором</span><button type="button" onClick={load}>Повторить</button></div>}
-      <main key={tab} className={desktop ? 'vd-main' : wide ? 'vd-other' : dockDirection ? 'dock-slide-' + dockDirection : ''}>
-        {tab === 'live' && (shown.length === 0
+      <main key={tab} style={preview ? { maxWidth: 492, margin: '0 auto' } : undefined} className={desktop ? 'vd-main' : wide ? 'vd-other' : dockDirection ? 'dock-slide-' + dockDirection : ''}>
+        {tab === 'live' && wideLive && preview && <button className="btn sm" style={{ marginBottom: 16 }} onClick={() => { setPreview(false); if (!shown.length) lsSet('rr_demo_recorders','0'); }}>К обычному просмотру</button>}
+        {tab === 'live' && (shown.length === 0 && !showDemo
           ? <div className="empty">
               <div className="lens"><i /></div>
               <h2>{cams.length ? 'Все камеры выключены' : 'Камер пока нет'}</h2>
@@ -241,15 +263,16 @@ function App() {
                 <p>{cams.length ? 'Включи их во вкладке «Камеры».' : 'Открой вкладку «Камеры», чтобы найти и подключить устройства.'}</p>
                 <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
               </> : <p>Обратись к администратору регистратора, чтобы получить доступ к камерам.</p>}
+              <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => { setDemoView('tiles'); setPreview(true); }}>Посмотреть демо</button>
             </div>
-          : <LiveView s={s} cams={shown} desktop={desktop} tabs={tabs} setTab={setTab} theme={theme} toggleTheme={toggleTheme}
+          : <LiveView s={s} demoView={demoView} preview={preview} onEmptyDemoClose={() => { setPreview(false); updateDemo(n => n + 1); }} cams={shown} desktop={desktop} tabs={tabs} setTab={setTab} theme={theme} toggleTheme={toggleTheme}
               onSeek={onArchive} onEdit={admin ? setEditing : null} arm={(s.settings || {}).arm || 'off'} reload={load} admin={admin}
               name={(s.settings || {}).name || 'Viora'} offline={offline} paused={!!viewCam || offline} onRecSettings={onRecSettings}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
         {tab === 'archive' && <ArchiveTab s={s} onEdit={admin ? setEditing : null} seek={seek} admin={admin} onCameraChange={setArchiveId} />}
         {tab === 'events' && <EventsTab s={s} onArchive={onArchive} />}
         {tab === 'cameras' && admin && <CamerasTab s={s} reload={load} onView={openCam} onEdit={setEditing} onAdd={() => setAdding(true)} />}
         {admin && EXT.tabs.filter(t => t.id === tab).map(t => <ExtGuard key={t.id}><t.Comp s={s} reload={load} /></ExtGuard>)}
-        {tab === 'settings' && <SettingsTab key={settingsVisit} s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} />}
+        {tab === 'settings' && <SettingsTab key={settingsVisit} s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} reload={load} onCamera={setEditing} onDemo={v => { setPreview(true); setDemoView(v); setTab('live'); }} />}
       </main>
       {!wide && <AuDock tabs={tabs} tab={tab} setTab={setTab} />}
       {admin && adding && <CameraForm onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}

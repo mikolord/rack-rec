@@ -15,8 +15,8 @@ function SavedCreds() {
   };
   return (
     <section className="panel">
-      <h3 className="sec">Пароли камер <span>{list ? list.length : ''}</span></h3>
-      <div className="hint-line" style={{ paddingTop: 0 }}>Viora подставляет их сам при подключении камер: сначала тот, что подошёл к большему числу камер. Пароли хранятся только на сервере и сюда не показываются.</div>
+      <h3 className="sec">Сохранённые логины камер <span>{list ? list.length : ''}</span></h3>
+      <div className="hint-line" style={{ paddingTop: 0 }}>Viora использует их при поиске камер. Пароли остаются на сервере. Вход для каждого регистратора меняется в разделе «Регистраторы».</div>
       {list && list.map(c => (
         <div key={c.id} className="kv">
           <span><b style={{ color: 'var(--text)' }}>{c.user}</b>{c.label ? ' · ' + c.label : ''}{c.used ? ` · камер: ${c.used}` : ''}</span>
@@ -40,13 +40,13 @@ function DualAuthPanel({ s }) {
   useEffect(() => { setV(saved); }, [saved]);
   const save = async val => {
     setBusy(true);
-    try { await api('PUT', 'settings', { dualAuth: val }); s.settings.dualAuth = val; toast(val ? 'Второй пароль включён' : 'Второй пароль выключен'); }
+    try { await api('PUT', 'settings', { dualAuth: val }); s.settings.dualAuth = val; toast(val ? 'Подтверждение включено' : 'Подтверждение выключено'); }
     catch (e) { setV(saved); toast(e.message, true); }
     setBusy(false);
   };
   return <section className="panel">
-    <h3 className="sec">Второй пароль</h3>
-    <label className="check"><input type="checkbox" checked={v} disabled={busy} onChange={e => { setV(e.target.checked); save(e.target.checked); }} /> Опасные действия спрашивают пароль ещё раз</label>
+    <h3 className="sec">Подтверждение действий</h3>
+    <label className="check"><input type="checkbox" checked={v} disabled={busy} onChange={e => { setV(e.target.checked); save(e.target.checked); }} /> Повторно запрашивать пароль Viora</label>
     <div className="hint-line" style={{ paddingTop: 0 }}>Удаление камеры, удаление пользователя и восстановление из резервной копии спросят пароль повторно, даже если ты уже вошёл.</div>
   </section>;
 }
@@ -227,7 +227,7 @@ function SystemPanel({ s }) {
   const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
   return (
     <section className="panel">
-      <h3 className="sec">Состояние регистратора</h3>
+      <h3 className="sec">Состояние сервера</h3>
       {d && d.problems && d.problems.length > 0 && <div className="list" style={{ marginBottom: 12 }}>{d.problems.map((p, i) =>
         <div key={i} className={'note ' + (p.level === 'bad' ? 'bad' : '')}><b>{p.cam ? name(p.cam) + ': ' : ''}{p.text}</b><div style={{ marginTop: 4 }}>{p.fix}</div></div>)}</div>}
       {d && (!d.problems || !d.problems.length) && <div className="note good" style={{ marginBottom: 12 }}>Всё в порядке.</div>}
@@ -301,8 +301,9 @@ function ArchiveSettings({ s }) {
   const st = s.settings || {};
   const [keep, setKeep] = useState(st.keepDays || 14);
   const [free, setFree] = useState(st.minFreePct || 10);
+  const [days, setDays] = useState(st.eventDays || 30);
   const save = async () => {
-    const r = await api('PUT', 'settings', { keepDays: +keep, minFreePct: +free }).catch(e => ({ ok: false, error: e.message }));
+    const r = await api('PUT', 'settings', { keepDays: +keep, minFreePct: +free, eventDays: +days }).catch(e => ({ ok: false, error: e.message }));
     r.ok ? toast('Сохранено') : toast(r.error, true);
   };
   return (
@@ -312,6 +313,8 @@ function ArchiveSettings({ s }) {
         <Field group label="Хранить записи" hint="Старше — удаляются сами."><Stepper label="Хранить записи" unit={dayWord(keep)} min={1} max={365} value={+keep} onChange={setKeep} /></Field>
         <Field group label="Оставлять свободным" hint="Если места меньше — сначала удаляются самые старые дни."><Stepper label="Оставлять свободным" unit="%" min={3} max={50} value={+free} onChange={setFree} /></Field>
       </div>
+      <p className="vp-hint">События и снимки аналитики хранятся вместе с видео своей камеры. Когда Viora удалит последний связанный фрагмент, она уберёт и событие.</p>
+      <Field group label="События без записи" hint="Для событий без локального видео и системных сообщений."><Stepper label="События без записи" unit={dayWord(days)} min={1} max={365} value={+days} onChange={setDays} /></Field>
       {s.disk && <div className="kv"><span>Диск для записей</span><b>свободно {fmtBytes(s.disk.free)} из {fmtBytes(s.disk.total)}</b></div>}
       <div className="actions"><button className="btn sm primary" onClick={save}>Сохранить</button></div>
     </section>
@@ -407,14 +410,21 @@ function UpdatePanel({ s }) {
   </section>;
 }
 
-// [id, title, admin only, icon, tile colour, group]
+// [id, title, administrators only, icon, tile colour, scope]
 const SET_SECS = [
-  ['users', 'Пользователи', true, 'user', '#0a84ff', 1], ['privacy', 'Безопасность', false, 'lock', '#5856d6', 1],
-  ['net', 'Сеть', true, 'net', '#0a84ff', 2], ['disk', 'Диск и запись', true, 'disk', '#8e8e93', 2],
-  ['notify', 'Уведомления', true, 'bell', '#ff3b30', 2], ['rules', 'Правила', true, 'joy', '#ff9f0a', 2],
-  ['ai', 'Видеоаналитика', true, 'spark', '#0b9584', 2],
-  ['share', 'Общий доступ', true, 'share', '#34c759', 3], ['journal', 'Журнал', true, 'list', '#30d158', 3],
-  ['about', 'Система', false, 'info', '#636366', 3],
+  ['privacy', 'Мой аккаунт', false, 'user', '#5856d6', 'account'],
+  ['device', 'Вид и оформление', false, 'grid', '#5856d6', 'device'],
+  ['recorders', 'Регистраторы', true, 'nvr', '#0a84ff', 'recorder'],
+  ['ai', 'Видеоаналитика', true, 'spark', '#0b9584', 'server'],
+  ['disk', 'Диск и запись', true, 'disk', '#8e8e93', 'server'],
+  ['notify', 'Уведомления', true, 'bell', '#ff3b30', 'server'],
+  ['users', 'Пользователи', true, 'user', '#0a84ff', 'server'],
+  ['security', 'Безопасность', true, 'lock', '#5856d6', 'server'],
+  ['net', 'Сеть', true, 'net', '#0a84ff', 'server'],
+  ['rules', 'Правила', true, 'joy', '#ff9f0a', 'server'],
+  ['share', 'Общий доступ', true, 'share', '#34c759', 'server'],
+  ['journal', 'Журнал', true, 'list', '#30b759', 'server'],
+  ['about', 'Система', false, 'info', '#636366', 'server'],
 ];
 
 function useWide(q) {
@@ -424,33 +434,38 @@ function useWide(q) {
 }
 
 // the name of this recorder: shown on the card in «Просмотр» and in the header
-function RecName({ s }) {
+function RecName({ s, reload }) {
   const saved = (s.settings || {}).name || '';
   const [v, setV] = useState(saved);
   const [busy, setBusy] = useState(false);
   useEffect(() => { setV(saved); }, [saved]);
   const save = async () => {
     setBusy(true);
-    try { await api('PUT', 'settings', { name: v }); s.settings.name = v.trim(); toast('Название сохранено'); }
+    try { await api('PUT', 'settings', { name: v }); await reload(); toast('Название сохранено'); }
     catch (e) { toast(e.message, true); }
     setBusy(false);
   };
   return <section className="panel">
-    <h3 className="sec">Название регистратора</h3>
-    <Field label="Как его называть" hint="Видно на карточке в «Просмотре». Пусто — «Viora»."><input value={v} maxLength={40} placeholder="Например, Табачка Сельсовет" onChange={e => setV(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && v !== saved) save(); }} /></Field>
+    <h3 className="sec">Название сервера Viora</h3>
+    <Field label="Имя сервера" hint="Видно всем пользователям этого сервера. По умолчанию — Viora."><input value={v} maxLength={40} placeholder="Например, Дом" onChange={e => setV(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && v !== saved) save(); }} /></Field>
     <div className="actions"><button className="btn primary" disabled={busy || v.trim() === saved} onClick={save}>Сохранить</button></div>
   </section>;
 }
 
 function SetTile({ icon, color }) { return <i className="set-tile" style={{ background: color }}><Icon n={icon} /></i>; }
 
-function SettingsTab({ s, mode, setMode, onLogout, admin }) {
+function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onDemo }) {
+  const serverName = s.settings?.name || 'Viora';
+  const devices = Array.isArray(s.recorders) ? s.recorders : (s.cameras || []).length ? [{ id: 'local', name: serverName }] : [];
+  const [recId, setRecId] = useState(() => lsGet('rr_set_recorder', 'local'));
+  const current = devices.find(r => r.id === recId) || devices[0];
+  const [importing, setImporting] = useState(false);
   const [old, setOld] = useState('');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false);
   const secs = SET_SECS.filter(x => admin || !x[2]);
-  const [sec0, setSec] = useState(() => { const saved = lsGet('rr_set_sec', 'about'); return saved === 'update' ? 'about' : saved; });
+  const [sec0, setSec] = useState(() => { const saved = lsGet('rr_set_sec', 'device'); return saved === 'update' ? 'about' : saved; });
   const sec = secs.some(x => x[0] === sec0) ? sec0 : secs[0][0];
   const wide = useWide('(min-width: 900px)');
   const [opened, setOpened] = useState(() => { const o = lsGet('rr_set_open', '') === '1'; lsSet('rr_set_open', ''); return o; });   // phone: list → section → «‹ Настройки»; quick settings open a section directly
@@ -469,20 +484,42 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
     <div className={'settings set-split' + (wide ? ' wide' : '')}>
       {showList && <aside className="set-side">
         <div className="page-head"><h2>Настройки</h2></div>
-        <button className="set-me" onClick={() => pick('about')}>
-          <img src="/icon.svg" alt="" />
-          <span><b>{(s.settings || {}).name || 'Viora'}</b><small>{s.user ? s.user.name + ' · ' + (s.user.role === 'admin' ? 'администратор' : 'зритель') : 'администратор'} · версия {s.version}</small></span>
+        <button className={'set-me vp-account' + (wide && sec === 'privacy' ? ' selected' : '')} onClick={() => pick('privacy')}>
+          <i className="vp-avatar">{(s.user?.name || 'V').slice(0, 1).toUpperCase()}</i>
+          <span><b>Мой аккаунт</b><small>{s.user?.name || 'Viora'} · {admin ? 'Администратор' : 'Зритель'}</small></span>
           <Icon n="chev" />
         </button>
-        {[1, 2, 3].map(g => { const items = secs.filter(x => x[5] === g && x[0] !== 'about'); return items.length ? <div key={g} className="set-section"><div className="set-group-label">{['', 'Учётные записи', 'Регистратор', 'Дополнительно'][g]}</div><div className="set-group">
-          {items.map(([k, l, , ic, col]) => <button key={k} className={'set-cell' + (wide && sec === k ? ' on' : '')} onClick={() => pick(k)}>
+        <div className="set-section"><div className="set-group-label">На этом устройстве</div><div className="set-group">
+          <button className={'set-cell' + (wide && sec === 'device' ? ' on' : '')} onClick={() => pick('device')}>
+            <SetTile icon="grid" color="#5e5ce6" /><span>Вид и оформление</span><Icon n="chev" />
+          </button>
+        </div></div>
+        {admin && <div className="set-section"><div className="set-group-label">Регистраторы</div><div className="set-group">
+          {devices.map(rec => {
+            const members = (s.cameras || []).filter(c => (c.recorderId || 'local') === rec.id);
+            return <button key={rec.id} className={'set-cell vp-rec-row' + (wide && sec === 'recorders' && current?.id === rec.id ? ' on' : '')}
+              onClick={() => { setRecId(rec.id); lsSet('rr_set_recorder', rec.id); pick('recorders'); }}>
+              <SetTile icon="nvr" color={rec.id === 'local' ? '#3587eb' : '#0da893'} />
+              <span><b>{rec.name}</b><small>{rec.id === 'local' ? 'Прямое подключение' : 'Видеорегистратор'} · {members.length} {camWord(members.length)}</small></span><Icon n="chev" />
+            </button>;
+          })}
+          <button className="set-cell vp-add" onClick={() => setImporting(true)}><SetTile icon="plus" color="#0a84ff" /><span>Добавить регистратор</span><Icon n="chev" /></button>
+        </div></div>}
+        <div className="set-section"><div className="set-group-label">Сервер Viora{serverName !== 'Viora' ? ' · ' + serverName : ''}</div><div className="set-group">
+          {secs.filter(x => x[5] === 'server').map(([k, l, , ic, col]) => <button key={k} className={'set-cell' + (wide && sec === k ? ' on' : '')} onClick={() => pick(k)}>
             <SetTile icon={ic} color={col} /><span>{l}</span><Icon n="chev" />
           </button>)}
-        </div></div> : null; })}
+        </div></div>
       </aside>}
-      {showPane && <div className="set-pane" key={sec}>
+      {admin && importing && <RecorderImport item={{}} onClose={() => setImporting(false)} onDone={() => { setImporting(false); reload(); }} />}
+      {showPane && <div className="set-pane" key={sec === 'recorders' ? sec + ':' + current?.id : sec}>
       {!wide && <button className="nav-back" onClick={() => setOpened(false)}><Icon n="back" />Настройки</button>}
-      <div className="page-head"><h2>{meta ? meta[1] : ''}</h2></div>
+      <div className="page-head"><h2>{sec === 'recorders' ? current?.name || 'Регистраторы' : meta?.[1]}</h2></div>
+      {meta?.[5] === 'server' && <p className="vp-scope"><Icon n="nvr" /> Сервер Viora{serverName !== 'Viora' ? ' · ' + serverName : ''}</p>}
+      {sec === 'device' && <ClientSettings mode={mode} setMode={setMode} onDemo={onDemo} />}
+      {sec === 'recorders' && current && admin && <RecorderSettings recorder={current} s={s} onCamera={onCamera} reload={reload} />}
+      {sec === 'recorders' && !current && admin && <section className="panel"><p>Здесь появятся подключённые регистраторы.</p><button className="btn primary" onClick={() => setImporting(true)}>Добавить регистратор</button></section>}
+      {sec === 'security' && admin && <><DualAuthPanel s={s} /><SavedCreds /><ExtList list={EXT.settings} section="privacy" s={s} /></>}
       {sec === 'ai' && admin && <><AiSettings s={s} /><ExtList list={EXT.settings} section="ai" s={s} /></>}
       {sec === 'net' && <><NetworkSettings s={s} /><VioraConnections s={s} /><VioraRemote /><ExtList list={EXT.settings} section="net" s={s} /></>}
       {sec === 'disk' && <><ArchiveSettings s={s} /><SystemPanel s={s} /><ExtList list={EXT.settings} section="disk" s={s} /></>}
@@ -491,10 +528,10 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
       {sec === 'journal' && <ExtList list={EXT.settings} section="journal" s={s} />}
       {sec === 'users' && admin && <><InvitationSettings s={s} /><UsersPanel s={s} /></>}
       {sec === 'privacy' && <>
-        <MfaPanel />
-        {admin && <><DualAuthPanel s={s} /><SavedCreds /></>}
+        <p className="vp-scope"><Icon n="user" /> {s.user?.name} · {admin ? 'Администратор' : 'Зритель'}</p>
         <section className="panel">
-          <h3 className="sec">Мой пароль{s.user ? ' · ' + s.user.name : ''}</h3>
+          <h3 className="sec">Мой пароль Viora</h3>
+          <p className="vp-hint">Для входа в этот аккаунт на всех устройствах. Данные подключения к камерам и регистраторам не изменятся.</p>
           <Field label="Текущий пароль"><input type="password" value={old} onChange={e => setOld(e.target.value)} autoComplete="current-password" /></Field>
           <div className="row">
             <Field label="Новый пароль" hint="Не короче 8 знаков"><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" /></Field>
@@ -502,19 +539,14 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
           </div>
           <div className="actions"><button className="btn primary" disabled={busy || !old || !pw} onClick={change}>Сменить пароль</button></div>
         </section>
-        {admin && <ExtList list={EXT.settings} section="privacy" s={s} />}
+        <MfaPanel />
+        <button className="btn danger wide-btn" onClick={onLogout}><Icon n="logout" /> Выйти из аккаунта</button>
       </>}
       {sec === 'share' && <><SharePanel s={s} /><ExtList list={EXT.settings} section="share" s={s} /></>}
       {sec === 'about' && <>
-        <InstallHint />
-        {admin && <RecName s={s} />}
+        {admin && <RecName s={s} reload={reload} />}
         <section className="panel">
-          <h3 className="sec">Оформление</h3>
-          <div className="seg">{[['auto', 'Как в системе'], ['dark', 'Тёмная'], ['light', 'Светлая']].map(([k, l]) =>
-            <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
-        </section>
-        <section className="panel">
-          <h3 className="sec">О регистраторе</h3>
+          <h3 className="sec">О сервере</h3>
           <div className="kv"><span>Версия</span><b>{s.version}</b></div>
           <div className="kv"><span>ffmpeg</span><b>{s.ffmpeg && s.ffmpeg.ok ? s.ffmpeg.version : 'не найден'}</b></div>
           {s.disk && <div className="kv"><span>Диск для записей</span><b>свободно {fmtBytes(s.disk.free)} из {fmtBytes(s.disk.total)}</b></div>}
@@ -522,7 +554,6 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
           <div className="kv"><span>Камер</span><b>{(s.cameras || []).length}</b></div>
         </section>
         {admin && <><UpdatePanel s={s} /><ExtList list={EXT.settings} section="update" s={s} /><ExtList list={EXT.settings} section="about" s={s} /></>}
-        <button className="btn danger wide-btn" onClick={onLogout}><Icon n="logout" /> Выйти</button>
       </>}
       </div>}
     </div>

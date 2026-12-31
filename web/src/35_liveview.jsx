@@ -409,7 +409,7 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
 
 const lsJson = (k, d) => { try { const v = JSON.parse(lsGet(k, '')); return v == null ? d : v; } catch (e) { return d; } };
 
-function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offline, onRecSettings, children, desktop, tabs, setTab, theme, toggleTheme, onSeek }) {
+function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offline, onRecSettings, children, desktop, tabs, setTab, theme, toggleTheme, onSeek, demoView, onEmptyDemoClose, preview }) {
   const [ordered, saveOrder] = useCamOrder(all);
   const [favs, toggleFav] = useFavs();
   const [only, setOnly] = useState(lsGet('rr_only_fav', '') === '1');
@@ -434,6 +434,26 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
   const [editing, setEditing] = useState(false);
   const [page, setPage] = useState(0);
   const [quick, setQuick] = useState(false);
+  const phoneFeed = useWide('(max-width: 760px)') || !!preview;
+  const validFeed = v => ['classic', 'tiles', 'feed', 'mosaic'].includes(v) ? v : 'classic';
+  const [mobileView, setMobileViewState] = useState(() => validFeed(demoView || lsGet('rr_mobile_view', 'classic')));
+  const [demoEnabled, setDemoEnabledState] = useState(() => !!demoView || lsGet('rr_demo_recorders', '0') === '1');
+  const [pickRecorder, setPickRecorder] = useState(false);
+  const [demoRequest, setDemoRequest] = useState(() => demoView ? 1 : 0);
+  const seenDemoIntent = useRef(demoView || '');
+  const setMobileView = v => { setMobileViewState(v); lsSet('rr_mobile_view', v); };
+  const setDemoEnabled = value => {
+    setDemoEnabledState(value); lsSet('rr_demo_recorders', value ? '1' : '0');
+    if (value) { if (mobileView === 'classic') setMobileView('tiles'); setDemoRequest(x => x + 1); }
+    else if (onEmptyDemoClose) onEmptyDemoClose();
+  };
+  useEffect(() => {
+    if (!demoView) { seenDemoIntent.current = ''; return; }
+    if (seenDemoIntent.current !== demoView) {
+      seenDemoIntent.current = demoView;
+      setMobileView(validFeed(demoView)); setDemoEnabledState(true); lsSet('rr_demo_recorders', '1'); setDemoRequest(x => x + 1);
+    } else { lsSet('rr_mobile_view', validFeed(demoView)); lsSet('rr_demo_recorders', '1'); }
+  }, [demoView]);
   const [fit, setFit] = useState(() => lsGet('rr_desk_fit', 'auto'));
   const [streams, setStreams] = useState({});
   const streamState = useCallback((id, phase) => setStreams(prev => { if ((prev[id] || null) === phase) return prev; const next = { ...prev }; if (phase) next[id] = phase; else delete next[id]; return next; }), []);
@@ -490,7 +510,7 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
     putOrder(ids); setSizes(n); setSel(id);
   };
   const done = () => { setEditing(false); if (gridMap[key] === 'custom') setSizes(sz); };
-  const menu = desktop ? [
+  const menu = desktop && !preview ? [
     { header: 'Изображение в сетке' },
     ...[['auto', 'Автоматически'], ['contain', 'Кадр целиком'], ['cover', 'Заполнить окно']].map(([value, label]) => ({
       label, on: fit === value, onClick: () => { setFit(value); lsSet('rr_desk_fit', value); },
@@ -498,10 +518,17 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
     { sep: true },
     { icon: 'grid', label: 'Настроить окна', sub: 'Размер сетки, порядок и скрытые камеры', onClick: () => { setSingle(false); setEditing(true); } },
   ] : [
-    { header: 'Сортировка' },
-    { icon: 'nvr', label: 'По регистраторам', sub: 'каждый регистратор своей карточкой', on: true, onClick: () => {} },
-    { sep: true },
-    { icon: 'grid', label: 'Настроить окна', sub: 'сколько камер в каждом окне, порядок, скрытые', onClick: () => { setSingle(false); setEditing(true); } },
+    ...(phoneFeed ? [
+      { header: 'Вид камер' },
+      ...[['classic', 'Обычный'], ['tiles', 'Плитки'], ['feed', 'Лента'], ['mosaic', 'Мозаика']].map(([value, label]) => ({ label, on: mobileView === value, onClick: () => { setEditing(false); setMobileView(value); } })),
+      { sep: true },
+      vfRecorderList(s, ordered, name, demoEnabled).length > 1 && { icon: 'nvr', label: 'Выбрать регистратор', onClick: () => {
+        setEditing(false); if (mobileView === 'classic') setMobileView('tiles'); setPickRecorder(true);
+      } },
+      { icon: 'camera', label: 'Демо-регистраторы', sub: demoEnabled ? 'Включены · нажми, чтобы выключить' : 'Пример без подключения камер', on: demoEnabled, onClick: () => setDemoEnabled(!demoEnabled) },
+      { sep: true },
+    ] : [{ header: 'Сортировка' }, { icon: 'nvr', label: 'По регистраторам', sub: 'каждый регистратор своей карточкой', on: true, onClick: () => {} }, { sep: true }]),
+    { icon: 'grid', label: 'Настроить окна', sub: 'сколько камер в каждом окне, порядок, скрытые', onClick: () => { setMobileView('classic'); setSingle(false); setEditing(true); } },
   ];
   const setGrid = count => {
     setSingle(false);
@@ -519,7 +546,7 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
   };
   useEffect(() => {
     const onKey = e => {
-      if (more || quick || editing || paused || e.defaultPrevented || document.querySelector('.pop, .sheet, .vpanel, [role="dialog"]') || e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+      if (preview || more || quick || editing || paused || e.defaultPrevented || document.querySelector('.pop, .sheet, .vpanel, [role="dialog"]') || e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
       if (e.target.closest('button') && e.key !== 'Escape' && !(desktop && (e.key === 'f' || e.key === 'F' || (e.target.closest('.vd-open-channel') && e.key.startsWith('Arrow'))))) return;
       if (e.key === 'f' || e.key === 'F') { e.preventDefault(); fullWall(); }
       else if (e.key === 'Enter' && sel) { e.preventDefault(); setSingle(!single); }
@@ -531,7 +558,7 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [more, quick, paused, editing, sel, single, cams, key, desktop]);
+  }, [more, quick, paused, editing, sel, single, cams, key, desktop, preview]);
   const selCam = cams.find(c => c.id === sel);
   const selPage = pageOf(sel);
   const quickPanel = quick && <QuickSettings s={s} name={name} onClose={() => setQuick(false)} onMore={sec => { setQuick(false); onRecSettings(sec); }} reload={reload} />;
@@ -571,7 +598,7 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
   const refresh = () => { reload(); setTick(t => t + 1); };
   const wallProps = { cams, sel, setSel, single: single && !editing, setSingle, live: playing, tick, wallRef: wall,
     onSwap: swap, sizes, editing, setEditing, onHide: hide, onPage: setPage, liveLimit: s.liveLimit };
-  if (desktop) return <>
+  if (desktop && !preview) return <>
     <DesktopLive fit={fit} name={name} admin={admin} all={ordered} favs={favs} toggleFav={toggleFav} fav={fav} pickOnly={pickOnly}
       tabs={tabs} setTab={setTab} theme={theme} toggleTheme={toggleTheme} onSeek={onSeek} onRecSettings={onRecSettings}
       header={pageHeader} editBar={editBar} done={done} streams={streams} offline={offline} live={live} toggleLive={toggleLive}
@@ -581,6 +608,13 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
     </DesktopLive>
     {quickPanel}
   </>;
+  if (phoneFeed && mobileView !== 'classic' && !editing) return <div className="lv vf-page">
+    {pageHeader}
+    {children}
+    <MobileCameraFeed s={s} all={ordered} favs={favs} toggleFav={toggleFav} hiddenIds={hiddenIds} only={only} pickOnly={pickOnly}
+      live={live} toggleLive={toggleLive} paused={paused} offline={offline} name={name} admin={admin} onEdit={onEdit} onRecSettings={onRecSettings}
+      mode={mobileView} pickRecorder={pickRecorder} setPickRecorder={setPickRecorder} demoEnabled={demoEnabled} demoRequest={demoRequest} onDisableDemo={() => setDemoEnabled(false)} />
+  </div>;
   return (
     <div className={'lv' + (favCams.length ? ' has-favs' : '')}>
       {pageHeader}

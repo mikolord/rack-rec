@@ -295,6 +295,8 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   const [sel, setSel] = useState(null);
   const [focus, setFocus] = useState(null);
   const [sheet, setSheet] = useState('');
+  const [removing, setRemoving] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [dl, download] = useClipDownload(cid);
   const video = useRef(null), box = useRef(null);
   const pending = useRef(0);
@@ -317,7 +319,7 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   }, [seek && seek.n]);
   useEffect(() => { if (seekTo.current != null && data && data.day === dayOf(seekTo.current)) { const t = seekTo.current, range = seekRange.current; seekTo.current = null; seekRange.current = false; applyExternalSeek(t, range, data); } }, [data]);
   useEffect(() => {
-    setDays(null); setData(null); setSeg(null); setCur(null); setErr('');
+    setDays(null); setData(null); setSeg(null); setCur(null); setErr(''); setRemoving(null);
     api('GET', `archive/${cid}/days`).then(r => {
       setDays(r.days);
       const t = todayIso();
@@ -460,6 +462,24 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
     : evs.filter(e => kind === 'all' || kind === 'motion' || (kind === 'alarm' && e.data && e.data.alarm) || (kind === 'obj' && evObjects(e).length))
         .map(e => ({ id: e.id, t: e.t, end: e.end, label: evLabel(e), cls: e.data && e.data.alarm ? 'alarm' : evObjects(e).length ? 'obj' : '', snap: e.snap ? `/api/events/${e.id}/snap.jpg` : '' }));
   const total = data ? data.timeline.reduce((n, x) => n + x.end - x.start, 0) : 0;
+  const currentFile = seg && data?.segments?.find(file => file.file === seg.file);
+  const pinned = currentFile && locks.some(l => l.from <= currentFile.end && l.to >= currentFile.start);
+  const fresh = currentFile && currentFile.end > Date.now() / 1000 - 30;
+  const removeFile = async () => {
+    if (!removing || deleting || !removing.file.startsWith(cid + '/')) return;
+    setDeleting(true);
+    try {
+      const result = await apiConfirm('DELETE', 'archive/' + cid + '/segment', {
+        file: removing.file, size: removing.size, end: removing.end, confirm: true
+      }, 'Подтверди удаление файла паролем Viora');
+      if (video.current) { video.current.pause(); video.current.removeAttribute('src'); video.current.load(); }
+      setSeg(null); setCur(null); setPlaying(false); setSel(null); setRemoving(null); setErr('');
+      toast(result.cleanupPending ? 'Файл удалён. Очистка событий в очереди' : 'Запись удалена');
+      await loadDay();
+      api('GET', 'archive/' + cid + '/days').then(r => setDays(r.days)).catch(() => {});
+    } catch (e) { toast(e.message, true); }
+    finally { setDeleting(false); }
+  };
   const menu = [
     { icon: 'range', label: 'Выделить отрезок', sub: 'скачать, закрепить, поделиться', onClick: startSel, disabled: !data || !data.timeline.length },
     { icon: 'camera', label: 'Сохранить кадр', onClick: grab, disabled: !seg },
@@ -468,6 +488,9 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
     { icon: 'search', label: 'Умный поиск', sub: 'движение в записи вокруг этого места', onClick: () => setSheet('search'), disabled: !data || !data.timeline.length },
     { icon: 'play', label: 'Таймлапс дня', sub: 'весь день коротким роликом', onClick: () => setSheet('tl'), disabled: !data || !data.timeline.length },
     admin && { icon: 'lock', label: 'Закреплённые отрезки' + (locks.length ? ' · ' + locks.length : ''), onClick: () => setSheet('locks') },
+    admin && currentFile && { icon: 'trash', label: 'Удалить файл записи', danger: true, disabled: pinned || fresh,
+      sub: pinned ? 'В файле есть закреплённый отрезок' : fresh ? 'Запись ещё не завершена' : hms(currentFile.start) + ' — ' + hms(currentFile.end),
+      onClick: () => { video.current?.pause(); setRemoving({ ...currentFile }); } },
   ];
 
   return (
@@ -546,6 +569,15 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
 
       {sheet === 'search' && <ArchSearch cid={cid} day={day} cur={cur} play={play} onClose={() => setSheet('')} />}
       {sheet === 'tl' && <ArchTimelapse cid={cid} day={day} onClose={() => setSheet('')} />}
+      {removing && admin && <Sheet title="Удалить файл записи?" onClose={() => !deleting && setRemoving(null)}>
+        <div className="kv"><span>Камера</span><b>{cam.name}</b></div>
+        <div className="kv"><span>Дата</span><b>{new Date(removing.start * 1000).toLocaleDateString('ru-RU')}</b></div>
+        <div className="kv"><span>Весь файл</span><b>{hms(removing.start)} — {hms(removing.end)}</b></div>
+        <div className="kv"><span>Размер</span><b>{fmtBytes(removing.size)}</b></div>
+        <p className="note">Viora удалит этот файл целиком и связанные с ним события и снимки, если они не относятся к другим записям. Отменить удаление нельзя. На самом видеорегистраторе всё останется как было.</p>
+        <div className="actions"><button type="button" className="btn" disabled={deleting} onClick={() => setRemoving(null)}>Отмена</button>
+          <button type="button" className="btn danger" disabled={deleting} onClick={removeFile}>{deleting ? 'Удаляем…' : 'Удалить навсегда'}</button></div>
+      </Sheet>}
       {sheet === 'locks' && <Sheet title="Закреплённые отрезки" onClose={() => setSheet('')}>
         {!locks.length && <div className="hint-line">Закреплённых нет. Выдели отрезок на шкале и нажми «Закрепить» — его не удалит очистка архива.</div>}
         {locks.slice().reverse().map(l => <div key={l.id} className="kv"><span>{new Date(l.from * 1000).toLocaleDateString('ru-RU')} {hms(l.from)} — {hms(l.to)}</span>

@@ -16,7 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 STATIC = ['Dockerfile', '.dockerignore', 'web/index.html', 'web/styles.css', 'web/app.js',
           'web/manifest.json', 'web/icon.svg', 'web/icon-192.png', 'web/icon-512.png',
-          'web/apple-touch-icon.png', 'web/sw.js']
+          'web/apple-touch-icon.png', 'web/sw.js', 'web/demo-sites.webp']
 JOB = re.compile(r'/tmp/viora\.[a-zA-Z0-9]{10}')
 
 

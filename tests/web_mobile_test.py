@@ -96,7 +96,7 @@ def installation(engine, server):
     page.locator('.nvr-card').wait_for()
     assert page.locator('.rr-install').count() == 0
     page.locator('.dock').get_by_role('button', name='Настройки').tap()
-    page.locator('.set-me').tap()
+    page.get_by_role('button', name='Вид и оформление', exact=True).tap()
     page.get_by_role('button', name='Как добавить').wait_for()
     page.wait_for_timeout(3000)
     page.screenshot(path=str(OUT / 'after-iphone-install.png'), full_page=True, animations='disabled')
@@ -105,8 +105,8 @@ def installation(engine, server):
     page.get_by_role('button', name='Понятно').click()
     page.get_by_role('button', name='Скрыть подсказку установки').click()
     page.reload()
-    page.locator('.set-me').tap()
-    page.get_by_role('heading', name='Система', exact=True).wait_for()
+    page.get_by_role('button', name='Вид и оформление', exact=True).tap()
+    page.get_by_role('heading', name='Вид и оформление', exact=True).wait_for()
     assert page.get_by_role('button', name='Как добавить').count() == 0
     context.close()
     browser.close()
