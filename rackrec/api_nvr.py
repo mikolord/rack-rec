@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 from . import ext, ff
 
 MAX_SECONDS = 60
+CLIP_ERROR = 'Не удалось получить запись. Проверь время и совместимость регистратора.'
 MAX_BYTES = 32 * 1024 * 1024
 MAX_JOBS = 3
 TIMEOUT = 90
@@ -188,7 +189,11 @@ def capability(h, app, m):
     if not cam:
         return h.err(404, 'Камера не найдена')
     binding = _binding(cam)
-    return h.send(200, {'supported': bool(binding), 'family': binding[0] if binding else None, 'maxSeconds': MAX_SECONDS})
+    return h.send(200, capabilities(binding[0] if binding else None))
+
+
+def capabilities(family):
+    return {'supported': family is not None, 'family': family, 'maxSeconds': MAX_SECONDS}
 
 
 @ext.route('POST', r'archive/([0-9a-f]{8})/nvr', role='viewer')
@@ -202,26 +207,44 @@ def create(h, app, m):
         begin, end, duration = _times(h.body())
     except ValueError as e:
         return h.err(400, str(e))
+    ident = start_clip(app, cam, binding, h.viewer_key(), begin, end, duration)
+    if not ident:
+        return h.err(429, 'Регистратор занят. Попробуй позже')
+    return h.send(200, {'ok': True, 'job': ident})
+
+
+def start_clip(app, cam, binding, owner, begin, end, duration):
+    cid = cam['id']
     with _LOCK:
         if len(_JOBS) >= MAX_JOBS or any(j['state'] == 'working' for j in _JOBS.values()):
-            return h.err(429, 'Регистратор занят. Попробуй позже')
+            return None
         ident = secrets.token_hex(12)
         folder = tempfile.TemporaryDirectory(prefix='viora-nvr-')
-        job = {'owner': h.viewer_key(), 'cid': cid, 'binding': binding, 'state': 'working', 'cancelled': False,
+        job = {'owner': owner, 'cid': cid, 'binding': binding, 'state': 'working', 'cancelled': False,
                'dir': folder, 'path': os.path.join(folder.name, 'clip.mp4'), 'proc': None}
         _JOBS[ident] = job
         thread = threading.Thread(target=_work, args=(app, job, dict(cam), begin, end, duration), daemon=True)
-        thread.start()
-    return h.send(200, {'ok': True, 'job': ident})
+        try:
+            thread.start()
+        except RuntimeError:
+            del _JOBS[ident]
+            _remove(job)
+            raise
+    return ident
 
 
 def _job(h, app, cid, ident):
     cam = _camera(h, app, cid)
     if not cam:
         return None
+    return find_clip(cam, ident, h.viewer_key())
+
+
+def find_clip(cam, ident, owner):
+    binding = _binding(cam)
     with _LOCK:
         job = _JOBS.get(ident)
-        if not job or job['owner'] != h.viewer_key() or job['cid'] != cid or _binding(cam) != job['binding']:
+        if not job or job['owner'] != owner or job['cid'] != cam['id'] or binding != job['binding']:
             return None
         return job
 
@@ -231,7 +254,11 @@ def status(h, app, m):
     job = _job(h, app, m.group(1), m.group(2))
     if not job:
         return h.err(404, 'Отрезок не найден')
-    return h.send(200, {'state': job['state'], 'error': 'Не удалось получить запись. Проверь время и совместимость регистратора.' if job['state'] == 'error' else None})
+    return h.send(200, clip_status(job['state']))
+
+
+def clip_status(state):
+    return {'state': state, 'error': CLIP_ERROR if state == 'error' else None}
 
 
 @ext.route('GET', r'archive/([0-9a-f]{8})/nvr/([0-9a-f]{24})/video', role='viewer')
@@ -254,13 +281,18 @@ def delete(h, app, m):
     job = _job(h, app, m.group(1), m.group(2))
     if not job:
         return h.err(404, 'Отрезок не найден')
+    cancel_clip(m.group(2), job)
+    return h.send(200, {'ok': True})
+
+
+def cancel_clip(ident, job):
     with _LOCK:
+        if _JOBS.get(ident) is not job:
+            return
         if job['state'] == 'working':
             job['cancelled'] = True
             if job.get('proc') and job['proc'].poll() is None:
                 job['proc'].kill()
-            return h.send(200, {'ok': True})
-        removed = _JOBS.pop(m.group(2), None)
-    if removed:
-        _remove(removed)
-    return h.send(200, {'ok': True})
+            return
+        del _JOBS[ident]
+    _remove(job)

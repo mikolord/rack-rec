@@ -67,12 +67,18 @@ public final class MainActivity extends Activity {
     private LinearLayout root;
     private VideoView video;
     private String liveId;
+    private String hubLiveStop;
+    private String hubSite = "";
+    private String hubName = "";
+    private JSONObject hubCatalog;
+    private String archiveDay = "";
+    private final List<String> wallHubStops = new ArrayList<>();
     private final List<WallVideo> wallPlayers = new ArrayList<>();
     private final List<String> wallIds = new ArrayList<>();
     private Runnable playerBack;
     private Runnable screenBack;
     private String nvrJob;
-    private String nvrCam;
+    private String nvrEndpoint;
     private boolean nvrFlow;
     private final Handler handler = new Handler();
     private volatile int generation;
@@ -207,7 +213,7 @@ public final class MainActivity extends Activity {
         ImageView logo = new ImageView(this); logo.setImageResource(R.drawable.viora_icon); row.addView(logo, new LinearLayout.LayoutParams(dp(42), dp(42)));
         TextView name = text("Viora", 27, Color.WHITE); name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-2, -2); np.setMargins(dp(10), 0, dp(18), 0); row.addView(name, np);
-        if (subtitle != null && !subtitle.isEmpty()) { TextView sub = text("│  " + subtitle, 20, Color.WHITE); row.addView(sub); }
+        if (subtitle != null && !subtitle.isEmpty()) { TextView sub = text("│  " + subtitle, 20, Color.WHITE); sub.setSingleLine(true); sub.setEllipsize(android.text.TextUtils.TruncateAt.END); sub.setMaxWidth(getResources().getDisplayMetrics().widthPixels / 3); row.addView(sub); }
         return row;
     }
     private Button roundKey(String value) {
@@ -220,7 +226,7 @@ public final class MainActivity extends Activity {
         link.setOnFocusChangeListener((v,focused) -> link.setBackground(focused?surface(0xff25354f,18,0xff4b93ff):null));link.setOnClickListener(v -> action.run());
     }
     private void connect() {
-        state = null; page(""); root.removeAllViews(); root.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xff050507,0xff0c111b,0xff17171d})); immersive(); root.setPadding(dp(56), dp(36), dp(56), dp(32));
+        hubSite = ""; hubName = ""; hubCatalog = null; state = null; page(""); root.removeAllViews(); root.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xff050507,0xff0c111b,0xff17171d})); immersive(); root.setPadding(dp(56), dp(36), dp(56), dp(32));
         screenBack = this::finish;
         LinearLayout header = brandBar(null); View headerSpace=new View(this);header.addView(headerSpace,new LinearLayout.LayoutParams(0,1,1));TextView serverStatus=text(base.isEmpty()?"Сервер не указан":"Проверяем сервер…",16,0xffb7b7c0);header.addView(serverStatus);root.addView(header, new LinearLayout.LayoutParams(-1, dp(50)));
         if(!base.isEmpty()){int token=generation;background(() -> {try{request("GET","/api/state",null);runOnUiThread(() -> {if(token==generation){SpannableString status=new SpannableString("Сервер  ●");status.setSpan(new ForegroundColorSpan(0xff32d74b),8,9,0);serverStatus.setText(status);}});}catch(Exception e){runOnUiThread(() -> {if(token==generation)serverStatus.setText("Сервер недоступен");});}});}
@@ -453,6 +459,7 @@ public final class MainActivity extends Activity {
     }
     private String cameraTitle(JSONObject cam) {
         String title = cam.optString("name", "Камера");
+        if (!hubSite.isEmpty()) return title;
         JSONArray recorders = state == null ? null : state.optJSONArray("recorders");
         if (recorders == null || recorders.length() < 2) return title;
         String id = cam.optString("recorderId", "local");
@@ -509,6 +516,8 @@ public final class MainActivity extends Activity {
         }
     }
     private void thumbnail(String id, ImageView image, int page) {
+        final String site = hubSite;
+        if (!site.isEmpty() && !HubPaths.site(site)) return;
         if (!id.matches("[0-9a-f]{8}") || page != generation || images.isShutdown()) return;
         if (image.getVisibility() != View.VISIBLE) {
             handler.postDelayed(() -> thumbnail(id, image, page), 15000);
@@ -519,7 +528,7 @@ public final class MainActivity extends Activity {
             if (page != generation) return;
             HttpURLConnection c = null;
             try {
-                c = (HttpURLConnection)new URL(origin + "/api/cameras/" + id + "/snapshot.jpg").openConnection();
+                c = (HttpURLConnection)new URL(origin + (site.isEmpty() ? "/api/" : "/api/hub/sites/" + site + "/") + "cameras/" + id + "/snapshot.jpg").openConnection();
                 c.setInstanceFollowRedirects(false); c.setConnectTimeout(5000); c.setReadTimeout(10000);
                 c.setRequestProperty("Cookie", session);
                 if (c.getResponseCode() == 200) {
@@ -556,31 +565,41 @@ public final class MainActivity extends Activity {
         shape.setCornerRadius(dp(12));
         return shape;
     }
+    private String wallPreference() { return hubSite.isEmpty() ? "wallSide" : "wallSide_" + hubSite; }
     private void wall(int pageNumber) {
         List<JSONObject> available = new ArrayList<>();
-        JSONArray all = state.optJSONArray("cameras");
+        final String site = hubSite;
+        final boolean remote = !site.isEmpty();
+        if (remote && (!HubPaths.site(site) || hubCatalog == null || !site.equals(hubCatalog.optString("id")))) {
+            hubCameras(); return;
+        }
+        JSONArray all = (remote ? hubCatalog : state).optJSONArray("cameras");
         if (all != null) for (int i = 0; i < all.length(); i++) {
             JSONObject cam = all.optJSONObject(i);
-            if (cam != null && cam.optBoolean("enabled", true) && right(cam, "view")) available.add(cam);
+            if (cam != null && cam.optBoolean("enabled", true) && HubPaths.camera(cam.optString("id"))
+                    && (remote ? hubRight(cam, "view") : right(cam, "view"))) available.add(cam);
         }
-        WallLayout layout = new WallLayout(getPreferences(0).getInt("wallSide", 2),
-                available.size(), pageNumber, state.optInt("liveLimit", 8));
+        WallLayout layout = new WallLayout(getPreferences(0).getInt(wallPreference(), 2),
+                available.size(), pageNumber, remote ? 4 : state.optInt("liveLimit", 8));
         final int index = layout.index, pages = layout.pages, side = layout.side;
         if (pages <= 1) touring = false;
         page(""); root.removeAllViews(); root.setPadding(dp(20),0,dp(20),0); root.setBackgroundColor(Color.BLACK);
         wallPage = index;
-        JSONObject recorderSettings = state.optJSONObject("settings"); String recorderName = recorderSettings == null ? "" : recorderSettings.optString("name", ""); LinearLayout header = brandBar(recorderName.isEmpty() ? "Регистратор" : recorderName);
+        JSONObject recorderSettings = state.optJSONObject("settings"); String recorderName = recorderSettings == null ? "" : recorderSettings.optString("name", ""); LinearLayout header = brandBar(remote ? hubName : recorderName.isEmpty() ? "Регистратор" : recorderName);
         header.setGravity(Gravity.CENTER_VERTICAL); int online = 0, known = 0; for (JSONObject c : available) if (!c.isNull("online")) { known++; if (c.optBoolean("online")) online++; }
         TextView counter = text("",15,0xffaaaab3); if (known == available.size() && known > 0) { SpannableString count = new SpannableString("  ●  " + online + " из " + available.size() + " в сети"); count.setSpan(new ForegroundColorSpan(online > 0 ? 0xff32d74b : 0xff88888f),2,3,0); counter.setText(count); } else counter.setText("  " + cameraCount(available.size()) + " · проверка…"); header.addView(counter); View gap = new View(this); header.addView(gap,new LinearLayout.LayoutParams(0,1,1));
-        TvIcon shield = new TvIcon(this,"shield"); header.addView(shield,new LinearLayout.LayoutParams(dp(19),dp(19))); TextView guardText=text("",16,0xffc7c7cf);header.addView(guardText); setGuard(state,shield,guardText);
+        TvIcon shield = new TvIcon(this,"shield"); header.addView(shield,new LinearLayout.LayoutParams(dp(19),dp(19))); TextView guardText=text("",16,0xffc7c7cf);header.addView(guardText); if (remote) { shield.setVisibility(View.GONE); guardText.setText("Viora Hub    │    "); }
+        else setGuard(state,shield,guardText);
         TextView clock = text(android.text.format.DateFormat.format("HH:mm", System.currentTimeMillis()).toString(),22,Color.WHITE); header.addView(clock); root.addView(header,new LinearLayout.LayoutParams(-1,dp(56))); wallHeader = header;
         int clockToken = generation; Runnable updateTime = new Runnable() { public void run() { if (clockToken == generation && wallHeader == header) { clock.setText(android.text.format.DateFormat.format("HH:mm", System.currentTimeMillis())); handler.postDelayed(this,30000); } } }; handler.postDelayed(updateTime,30000);
-        scheduleHeaderRefresh(counter,shield,guardText,clockToken,available.size());
-        screenBack = this::finish;
+        if (remote) scheduleHubRefresh(site, counter, clockToken);
+        else scheduleHeaderRefresh(counter,shield,guardText,clockToken,available.size());
+        screenBack = remote ? this::hubSitesScreen : this::finish;
         if (available.isEmpty()) {
             TextView empty = new TextView(this); empty.setText("Нет доступных камер для просмотра");
             empty.setTextColor(Color.WHITE); empty.setTextSize(20); root.addView(empty);
-            button(root, "Камеры", this::cameras);
+            if (hasHubSites()) button(root, "Объекты Hub", this::hubSitesScreen);
+            if (!remote) button(root, "Камеры", this::cameras);
             return;
         }
         awake(true);
@@ -603,25 +622,29 @@ public final class MainActivity extends Activity {
                 if (!id.matches("[0-9a-f]{8}")) continue;
                 ImageView preview = new ImageView(this); preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 cell.addView(preview, new FrameLayout.LayoutParams(-1, -1));
-                TextView label = new TextView(this); JSONObject rec = cam.optJSONObject("rec"); boolean recording = rec != null && "recording".equals(rec.optString("state")); SpannableString cameraName = new SpannableString((recording ? "●  " : "") + cameraTitle(cam)); if (recording) cameraName.setSpan(new ForegroundColorSpan(0xffff453a),0,1,0); label.setText(cameraName); label.setTextSize(side == 2 ? 20 : 15); label.setTextColor(Color.WHITE); label.setPadding(dp(12), dp(28), dp(12), dp(8)); label.setSingleLine(true); label.setEllipsize(android.text.TextUtils.TruncateAt.END); label.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00000000,0xdd000000}));
+                TextView label = new TextView(this); JSONObject rec = cam.optJSONObject("rec"); boolean recording = remote ? cam.optBoolean("recording") : rec != null && "recording".equals(rec.optString("state")); SpannableString cameraName = new SpannableString((recording ? "●  " : "") + cameraTitle(cam)); if (recording) cameraName.setSpan(new ForegroundColorSpan(0xffff453a),0,1,0); label.setText(cameraName); label.setTextSize(side == 2 ? 20 : 15); label.setTextColor(Color.WHITE); label.setPadding(dp(12), dp(28), dp(12), dp(8)); label.setSingleLine(true); label.setEllipsize(android.text.TextUtils.TruncateAt.END); label.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00000000,0xdd000000}));
                 cell.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
                 TextView status = new TextView(this); status.setText(slot < limit ? "Подключение…" : "◉ Снимок"); status.setTextSize(side == 2 ? 15 : 12); status.setTextColor(Color.WHITE); status.setPadding(dp(10), dp(4), dp(10), dp(8)); status.setSingleLine(true);
                 cell.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
                 cell.setFocusable(true); cell.setClickable(true); cell.setContentDescription(cameraTitle(cam)); cell.setForeground(wallBorder(false));
                 cell.setOnFocusChangeListener((v, focused) -> { cell.setForeground(wallBorder(focused)); if (focused) { selectedCam = cam; wallVolume(); } });
-                cell.setOnClickListener(v -> live(cam, () -> wall(index)));
+                cell.setOnClickListener(v -> { if (remote) hubLive(cam); else live(cam, () -> wall(index)); });
+                if (remote) cell.setOnLongClickListener(v -> { hubCamera(cam); return true; });
                 if (slot == 0) { wallFirst = cell; selectedCam = cam; cell.requestFocus(); }
                 thumbnail(id, preview, token);
                 if (slot >= limit) continue;
                 WallVideo player = new WallVideo(this);
                 cell.addView(player, 0, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-                wallPlayers.add(player); wallIds.add(id);
+                wallPlayers.add(player);
+                final String livePath = (remote ? "/api/hub/sites/" + site + "/" : "/api/") + "cameras/" + id + "/live";
+                if (remote) wallHubStops.add(livePath + "/stop"); else wallIds.add(id);
+                Runnable release = () -> { if (remote) stopHubLive(livePath + "/stop"); else stopLive(id); };
                 background(() -> {
                     try {
                         if (generation != token) return;
-                        JSONObject result = request("POST", "/api/cameras/" + id + "/live", new JSONObject().put("quality", "sub"));
+                        JSONObject result = request("POST", livePath, new JSONObject().put("quality", "sub"));
                         String path = result.getString("url");
-                        if (!path.matches("/live/[0-9a-f]{8}(-s)?/index\\.m3u8")) throw new Exception("Неверный поток");
+                        if (remote ? !HubPaths.live(site, id, path) : !path.matches("/live/" + id + "(-s)?/index\\.m3u8")) throw new Exception("Неверный поток");
                         runOnUiThread(() -> {
                             if (generation != token) return;
                             Map<String,String> headers = new HashMap<>(); headers.put("Cookie", cookie);
@@ -629,9 +652,9 @@ public final class MainActivity extends Activity {
                             player.start(Uri.parse(base + path), headers, new WallVideo.Listener() {
                                 public void prepared(MediaPlayer mp) { if (generation == token) { wallMedia.put(id,mp); wallVolume(); } }
                                 public void frame() { if (generation == token) { finished[0]=true; preview.setVisibility(View.INVISIBLE); status.setText(""); status.setVisibility(View.GONE); } }
-                                public void error() { finished[0]=true; player.post(player::stop); if (generation == token) { wallMedia.remove(id); preview.setVisibility(View.VISIBLE); status.setVisibility(View.VISIBLE); status.setText("Снимок · видео недоступно"); stopLive(id); } }
+                                public void error() { finished[0]=true; player.post(player::stop); if (generation == token) { wallMedia.remove(id); preview.setVisibility(View.VISIBLE); status.setVisibility(View.VISIBLE); status.setText("Снимок · видео недоступно"); release.run(); } }
                             });
-                            handler.postDelayed(() -> { if (generation == token && !finished[0]) { finished[0] = true; player.stop(); wallMedia.remove(id); preview.setVisibility(View.VISIBLE); status.setText("Снимок · видео недоступно"); stopLive(id); } }, 20000);
+                            handler.postDelayed(() -> { if (generation == token && !finished[0]) { finished[0] = true; player.stop(); wallMedia.remove(id); preview.setVisibility(View.VISIBLE); status.setText("Снимок · видео недоступно"); release.run(); } }, 20000);
                         });
                     } catch (Exception e) {
                         runOnUiThread(() -> { if (generation == token) status.setText("Снимок · поток недоступен"); });
@@ -643,7 +666,8 @@ public final class MainActivity extends Activity {
         LinearLayout nav = new LinearLayout(this); nav.setPadding(dp(6),dp(5),dp(6),dp(5)); nav.setGravity(Gravity.CENTER); nav.setBackground(surface(0xff1d1d21, 40, 0xff48484d)); holder.addView(nav);
         dockButton(nav, "view", "Просмотр", () -> { if (hideControls != null) hideControls.run(); });
         dockButton(nav, "grid", "Сетка", () -> gridOptions(layout));
-        dockButton(nav, "archive", "Архив", () -> { JSONObject cam = selectedCam; if (cam == null || !right(cam,"archive")) message("Нет доступа к архиву этой камеры"); else days(cam); });
+        if (remote || hasHubSites()) dockButton(nav, "sites", "Объекты", this::hubSitesScreen);
+        dockButton(nav, "archive", "Архив", () -> { JSONObject cam = selectedCam; if (cam == null || !(remote ? hubRight(cam,"archive") : right(cam,"archive"))) message("Нет доступа к архиву этой камеры"); else days(cam); });
         dockButton(nav, "events", "События", this::eventsScreen);
         final LinearLayout[] soundItem = new LinearLayout[1]; soundItem[0] = dockButton(nav, "sound", wallSound ? "Звук вкл." : "Звук", () -> { wallSound = !wallSound; wallVolume(); ((TextView)soundItem[0].getChildAt(1)).setText(wallSound ? "Звук вкл." : "Звук"); });
         dockButton(nav, "settings", "Настройки", () -> wallSettings(layout));
@@ -654,7 +678,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(108),dp(68)); p.setMargins(dp(2),0,dp(2),0); dock.addView(item,p);
         TvIcon glyph = new TvIcon(this, icon); item.addView(glyph,new LinearLayout.LayoutParams(dp(25),dp(25)));
         TextView label = text(title,14,Color.WHITE); label.setGravity(Gravity.CENTER); item.addView(label);
-        boolean active = ("view".equals(icon) && getPreferences(0).getInt("wallSide",2) == 2) || ("grid".equals(icon) && getPreferences(0).getInt("wallSide",2) > 2);
+        boolean active = ("view".equals(icon) && getPreferences(0).getInt(wallPreference(),2) == 2) || ("grid".equals(icon) && getPreferences(0).getInt(wallPreference(),2) > 2);
         if (active) { item.setBackground(surface(0xff38383e,35,0)); glyph.setSelected(true); label.setTextColor(0xff68a4ff); }
         item.setOnFocusChangeListener((v, focused) -> { item.setBackground(focused || active ? surface(0xff424249,35,0) : null); glyph.setSelected(focused || active); glyph.invalidate(); label.setTextColor(focused || active ? 0xff68a4ff : Color.WHITE); });
         item.setOnClickListener(v -> action.run()); return item;
@@ -662,14 +686,14 @@ public final class MainActivity extends Activity {
     private void gridOptions(WallLayout layout) {
         page("Сетка камер"); immersive(); screenBack = () -> wall(layout.index); LinearLayout panel=optionsPanel();
         TextView hint = text("Выберите количество камер на экране", 19, 0xffb7b7c0); panel.addView(hint);
-        for (int n = 2; n <= 4; n++) { final int side = n; button(panel, n + " × " + n + "   ·   " + n*n + (n == 2 ? " камеры" : " камер"), () -> { getPreferences(0).edit().putInt("wallSide",side).apply(); wall(layout.first / (side*side)); }); }
+        for (int n = 2; n <= 4; n++) { final int side = n; button(panel, n + " × " + n + "   ·   " + n*n + (n == 2 ? " камеры" : " камер"), () -> { getPreferences(0).edit().putInt(wallPreference(),side).apply(); wall(layout.first / (side*side)); }); }
         if (layout.pages > 1) { button(panel,"Предыдущая страница",() -> wall((layout.index + layout.pages - 1) % layout.pages)); button(panel,"Следующая страница",() -> wall(layout.next())); button(panel,touring ? "Выключить тур" : "Тур · каждые 30 с",() -> { touring = !touring; wall(layout.index); }); }
         button(panel,"Назад",() -> wall(layout.index));
     }
     private void wallSettings(WallLayout layout) {
         page("Настройки"); immersive(); screenBack = () -> wall(layout.index); LinearLayout panel=optionsPanel();
         button(panel,"Сетка и страницы",() -> gridOptions(layout));
-        button(panel,"Обновить список камер",this::load);
+        button(panel,"Обновить список камер",hubSite.isEmpty() ? this::load : this::hubCameras);
         button(panel,"Обновление приложения",this::checkUpdate);
         button(panel,"Сменить сервер или выйти",() -> { cookie = ""; getPreferences(0).edit().remove("session").apply(); connect(); });
         button(panel,"Назад",() -> wall(layout.index));
@@ -690,37 +714,34 @@ public final class MainActivity extends Activity {
         if (right(cam, "view")) button(root, "Прямой эфир", () -> live(cam));
         if (right(cam, "archive")) {
             button(root, "Архив Viora", () -> days(cam));
-            String cid = cam.optString("id");
-            if (cid.matches("[0-9a-f]{8}")) background(() -> {
-                try {
-                    JSONObject cap = request("GET", "/api/archive/" + cid + "/nvr", null);
-                    if (cap.optBoolean("supported")) runOnUiThread(() -> { if (page == generation) button(root, "Архив регистратора", () -> nvrScreen(cam, cap)); });
-                } catch (Exception ignored) { }
-            });
+            addNvrAction(root, cam, page);
         }
         button(root, "Назад к камерам", () -> wall(wallPage));
     }
     private void cancelNvr() {
-        String id = nvrJob, cid = nvrCam; nvrJob = null; nvrCam = null;
-        if (id != null && cid != null) deleteNvr(cid, id);
+        String id = nvrJob, endpoint = nvrEndpoint; nvrJob = null; nvrEndpoint = null;
+        if (endpoint != null && HubPaths.job(id)) deleteNvr(endpoint, id);
     }
-    private void deleteNvr(String cid, String id) {
-        if (!cid.matches("[0-9a-f]{8}") || !id.matches("[0-9a-f]{24}")) return;
-        background(() -> { try { request("DELETE", "/api/archive/" + cid + "/nvr/" + id, null); } catch (Exception ignored) { } });
+    private void deleteNvr(String endpoint, String id) {
+        background(() -> { try { request("DELETE", endpoint + "/" + id, null); } catch (Exception ignored) { } });
     }
     private void nvrScreen(JSONObject cam, JSONObject cap) {
-        page("Архив регистратора"); nvrFlow = true; screenBack = () -> cameraMenu(cam);
+        selectedCam = cam; objectPage("Архив регистратора"); nvrFlow = true;
+        screenBack = () -> { if (hubSite.isEmpty()) cameraMenu(cam); else hubCamera(cam); };
         LinearLayout form = optionsPanel();
-        TextView note = new TextView(this); note.setTextColor(Color.WHITE); note.setTextSize(18);
         String zone = ZoneId.systemDefault().getId();
-        note.setText("Часовой пояс телевизора: " + zone + ". " + ("dahua".equals(cap.optString("family")) ? "Для Dahua укажите время по часам регистратора." : "Время указывается в часовом поясе телевизора.") + " Фрагмент до 60 секунд, без звука."); form.addView(note);
-        button(form, "Последняя минута", () -> nvrStart(cam, cap, ZonedDateTime.now().minusMinutes(1)));
-        button(form, "5 минут назад", () -> nvrStart(cam, cap, ZonedDateTime.now().minusMinutes(5)));
-        button(form, "Выбрать дату и время", () -> nvrManual(cam, cap));
-        button(form, "Назад", () -> cameraMenu(cam));
+        String clock = "dahua".equals(cap.optString("family")) ? "Время по часам регистратора" : "Часовой пояс телевизора · " + zone;
+        TextView note = text(cameraTitle(cam) + "   ·   " + clock, 18, 0xffc7c7cf);
+        note.setPadding(dp(6),dp(10),dp(6),dp(15)); form.addView(note);
+        objectRow(form, "Последняя минута", "До 60 секунд без звука", "play", true,
+                () -> nvrStart(cam, cap, ZonedDateTime.now().minusMinutes(1)));
+        objectRow(form, "5 минут назад", "Воспроизвести одну минуту", "rewind", true,
+                () -> nvrStart(cam, cap, ZonedDateTime.now().minusMinutes(5)));
+        objectRow(form, "Выбрать дату и время", "Открыть архив за другой день", "archive", true, () -> nvrManual(cam, cap));
+        objectRow(form, "Назад", "Вернуться к камере", "back", true, screenBack);
     }
     private void nvrManual(JSONObject cam, JSONObject cap) {
-        page("Дата и время регистратора"); immersive(); nvrFlow=true; screenBack=() -> nvrScreen(cam,cap); LinearLayout form=optionsPanel();
+        objectPage("Дата и время регистратора"); nvrFlow=true; screenBack=() -> nvrScreen(cam,cap); LinearLayout form=optionsPanel();
         TextView hint=text("Местное время телевизора: " + ZoneId.systemDefault().getId() + ("dahua".equals(cap.optString("family")) ? ". Для Dahua сверяйте часы регистратора." : ""),18,0xffc6c6d0);form.addView(hint);
         EditText input=field(form,"ГГГГ-ММ-ДД ЧЧ:ММ",false); DateTimeFormatter fmt=DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm",Locale.US).withResolverStyle(ResolverStyle.STRICT);input.setText(ZonedDateTime.now().minusMinutes(1).format(fmt));
         LinearLayout row=new LinearLayout(this);form.addView(row);
@@ -730,32 +751,33 @@ public final class MainActivity extends Activity {
     }
     private void shiftDate(EditText input, DateTimeFormatter fmt, int minutes) { try { input.setText(LocalDateTime.parse(input.getText().toString().trim(),fmt).plusMinutes(minutes).format(fmt)); } catch(Exception e) { message("Укажите дату и время в формате ГГГГ-ММ-ДД ЧЧ:ММ"); } }
     private void nvrStart(JSONObject cam, JSONObject cap, ZonedDateTime start) {
-        page("Архив регистратора · получение записи…"); nvrFlow = true; screenBack = () -> nvrScreen(cam, cap);
+        objectPage("Архив регистратора"); nvrFlow = true; screenBack = () -> nvrScreen(cam, cap);
         TextView note = new TextView(this); note.setTextColor(Color.WHITE); note.setTextSize(20); note.setText("Получаем фрагмент. Нажмите Назад для отмены."); root.addView(note);
         button(root, "Отмена", () -> nvrScreen(cam, cap));
-        final int token = generation; final String cid = cam.optString("id");
+        final int token = generation; final String endpoint = HubPaths.nvr(hubSite, cam.optString("id"));
+        if (endpoint == null) { nvrError(cam, cap, "Выбери камеру повторно"); return; }
         ZonedDateTime from = start.withNano(0); int seconds = Math.max(1, Math.min(60, cap.optInt("maxSeconds", 60)));
         background(() -> {
             try {
                 JSONObject body = new JSONObject().put("from", from.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)).put("to", from.plusSeconds(seconds).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
-                String job = request("POST", "/api/archive/" + cid + "/nvr", body).getString("job");
-                if (!job.matches("[0-9a-f]{24}")) throw new Exception("Неверный ответ регистратора");
-                if (token != generation) { try { request("DELETE", "/api/archive/" + cid + "/nvr/" + job, null); } catch (Exception ignored) { } return; }
-                runOnUiThread(() -> { if (token != generation) { deleteNvr(cid, job); return; } nvrJob = job; nvrCam = cid; nvrPoll(cam, cap, cid, job, token); });
+                String job = request("POST", endpoint, body).getString("job");
+                if (!HubPaths.job(job)) throw new Exception("Неверный ответ регистратора");
+                if (token != generation) { try { request("DELETE", endpoint + "/" + job, null); } catch (Exception ignored) { } return; }
+                runOnUiThread(() -> { if (token != generation) { deleteNvr(endpoint, job); return; } nvrJob = job; nvrEndpoint = endpoint; nvrPoll(cam, cap, endpoint, job, token); });
             } catch (Exception e) { runOnUiThread(() -> { if (token == generation) nvrError(cam, cap, e.getMessage()); }); }
         });
     }
-    private void nvrPoll(JSONObject cam, JSONObject cap, String cid, String job, int token) {
+    private void nvrPoll(JSONObject cam, JSONObject cap, String endpoint, String job, int token) {
         handler.postDelayed(() -> {
             if (token != generation || !job.equals(nvrJob)) return;
             background(() -> {
                 try {
-                    JSONObject result = request("GET", "/api/archive/" + cid + "/nvr/" + job, null);
+                    JSONObject result = request("GET", endpoint + "/" + job, null);
                     runOnUiThread(() -> {
                         if (token != generation || !job.equals(nvrJob)) return;
                         String status = result.optString("state");
-                        if ("working".equals(status)) nvrPoll(cam, cap, cid, job, token);
-                        else if ("ready".equals(status)) play(base + "/api/archive/" + cid + "/nvr/" + job + "/video", () -> nvrScreen(cam, cap), null);
+                        if ("working".equals(status)) nvrPoll(cam, cap, endpoint, job, token);
+                        else if ("ready".equals(status)) play(base + endpoint + "/" + job + "/video", () -> nvrScreen(cam, cap), null);
                         else nvrError(cam, cap, result.optString("error", "Не удалось получить запись"));
                     });
                 } catch (Exception e) { runOnUiThread(() -> { if (token == generation) nvrError(cam, cap, e.getMessage()); }); }
@@ -763,20 +785,189 @@ public final class MainActivity extends Activity {
         }, 1000);
     }
     private void nvrError(JSONObject cam, JSONObject cap, String error) {
-        page("Архив регистратора"); nvrFlow = true; screenBack = () -> nvrScreen(cam, cap);
+        objectPage("Архив регистратора"); nvrFlow = true; screenBack = () -> nvrScreen(cam, cap);
         TextView text = new TextView(this); text.setTextColor(Color.WHITE); text.setTextSize(20); text.setText(error == null || error.isEmpty() ? "Не удалось получить запись" : error); root.addView(text);
         button(root, "Назад", () -> nvrScreen(cam, cap));
+    }
+    private boolean hasHubSites() {
+        JSONObject hub = state == null ? null : state.optJSONObject("hub");
+        JSONArray sites = hub == null ? null : hub.optJSONArray("sites");
+        return sites != null && sites.length() > 0;
+    }
+    private boolean hubRight(JSONObject camera, String name) {
+        JSONArray rights = camera.optJSONArray("rights");
+        if (rights != null) for (int i = 0; i < rights.length(); i++) if (name.equals(rights.optString(i))) return true;
+        return false;
+    }
+    private void objectPage(String title) {
+        page(""); immersive(); root.removeAllViews(); root.setPadding(dp(42), dp(14), dp(42), dp(16));
+        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff11151c, 0xff08090b, 0xff0a0a0d}));
+        LinearLayout header = brandBar(title);
+        header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        header.addView(text(android.text.format.DateFormat.format("HH:mm", System.currentTimeMillis()).toString(), 22, Color.WHITE));
+        root.addView(header, new LinearLayout.LayoutParams(-1, dp(62)));
+    }
+    private void objectRow(LinearLayout panel, String label, String subtitle, String kind, boolean online, Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(22),0,dp(22),0);
+        row.setClickable(true); row.setFocusable(true); row.setContentDescription(label);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(78));
+        lp.setMargins(dp(5), dp(5), dp(5), dp(5)); panel.addView(row, lp);
+        TvIcon icon = new TvIcon(this, kind); row.addView(icon, new LinearLayout.LayoutParams(dp(29),dp(29)));
+        LinearLayout names = new LinearLayout(this); names.setOrientation(LinearLayout.VERTICAL);
+        names.setPadding(dp(19),0,dp(8),0); row.addView(names,new LinearLayout.LayoutParams(0,-2,1));
+        TextView name = text(label,20,Color.WHITE); name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD); names.addView(name);
+        TextView detail = text(subtitle,15,0xffaeb2bc); detail.setSingleLine(true); detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        names.addView(detail);
+        if ("sites".equals(kind)) row.addView(text(online ? "●  В сети    " : "●  Нет связи    ", 16, online ? 0xff40cf76 : 0xff9999a4));
+        row.addView(text("›",33,0xffb0b4bf));
+        row.setBackground(surface(0xff1d1e23,18,0));
+        row.setOnFocusChangeListener((v, focused) -> {
+            row.setBackground(surface(focused ? 0xff223859 : 0xff1d1e23,18, focused ? 0xff5b9aff : 0));
+            icon.setSelected(focused); icon.invalidate(); detail.setTextColor(focused ? 0xffc7dcff : 0xffaeb2bc);
+        });
+        row.setOnClickListener(v -> action.run());
+        if (!root.hasFocus()) row.requestFocus();
+    }
+    private void localWall() {
+        hubSite = ""; hubName = ""; hubCatalog = null; selectedCam = null; touring = false; wall(0);
+    }
+    private void hubSitesScreen() {
+        objectPage("Объекты"); touring = false; screenBack = this::localWall;
+        int token = generation;
+        LinearLayout panel = optionsPanel();
+        objectRow(panel, "Этот сервер", "Камеры Viora Hub", "view", true, this::localWall);
+        TextView loading = text("Загружаем объекты…", 19, 0xffaaaab3); panel.addView(loading);
+        background(() -> { try {
+            JSONObject fresh = request("GET", "/api/state", null);
+            runOnUiThread(() -> {
+                if (token != generation) return;
+                if (!fresh.optBoolean("authed")) { cookie = ""; connect(); return; }
+                state = fresh; panel.removeView(loading);
+                JSONObject hub = fresh.optJSONObject("hub"); JSONArray sites = hub == null ? null : hub.optJSONArray("sites");
+                if (sites == null || sites.length() == 0) panel.addView(text("Нет доступных объектов", 19, 0xffaaaab3));
+                else for (int i = 0; i < sites.length() && i < 128; i++) {
+                    JSONObject site = sites.optJSONObject(i); if (site == null) continue;
+                    String id = site.optString("id"), name = site.optString("name", "Объект"); if (!HubPaths.site(id)) continue;
+                    int writing = site.optInt("recording");
+                    String subtitle = cameraCount(site.optInt("total")) + (writing > 0 ? "   ·   Идёт запись на " + writing : "");
+                    objectRow(panel, name, subtitle, "sites", site.optBoolean("online"), () -> {
+                        hubSite = id; hubName = name; hubCatalog = null; selectedCam = null; wallPage = 0; hubCameras();
+                    });
+                }
+            });
+        } catch (Exception e) { runOnUiThread(() -> { if (token == generation) { loading.setText("Не удалось загрузить объекты"); button(panel, "Повторить", this::hubSitesScreen); } }); } });
+    }
+    private void scheduleHubRefresh(String site, TextView counter, int token) {
+        handler.postDelayed(() -> {
+            if (token != generation || statusJobs.isShutdown()) return;
+            statusJobs.execute(() -> {
+                try {
+                    JSONObject fresh = request("GET", "/api/hub/sites/" + site, null);
+                    runOnUiThread(() -> {
+                        if (token != generation || !site.equals(hubSite)) return;
+                        JSONArray cams = fresh.optJSONArray("cameras"), before = hubCatalog.optJSONArray("cameras");
+                        if (!site.equals(fresh.optString("id")) || !fresh.optBoolean("online") || cams == null) { hubCameras(); return; }
+                        boolean changed = before == null || cams.length() != before.length() || !hubName.equals(fresh.optString("name"));
+                        int online = 0;
+                        for (int i = 0; i < cams.length(); i++) {
+                            JSONObject cam = cams.optJSONObject(i), old = before == null ? null : before.optJSONObject(i);
+                            if (cam == null || old == null || !cam.optString("id").equals(old.optString("id"))
+                                    || !cam.optString("name").equals(old.optString("name"))
+                                    || hubRight(cam, "archive") != hubRight(old, "archive")) { changed = true; break; }
+                            if (cam.optBoolean("online")) online++;
+                        }
+                        if (changed) { hubCameras(); return; }
+                        hubCatalog = fresh;
+                        counter.setText("  " + online + " из " + cams.length() + " в сети");
+                        scheduleHubRefresh(site, counter, token);
+                    });
+                } catch (Exception e) { runOnUiThread(() -> { if (token == generation) hubCameras(); }); }
+            });
+        }, 20000);
+    }
+    private void hubCameras() {
+        final String site = hubSite;
+        if (!HubPaths.site(site)) { hubSitesScreen(); return; }
+        objectPage(hubName); screenBack = this::hubSitesScreen; int token = generation;
+        LinearLayout panel = optionsPanel();
+        TextView loading = text("Загружаем камеры…", 19, 0xffaaaab3); panel.addView(loading);
+        background(() -> { try {
+            JSONObject result = request("GET", "/api/hub/sites/" + site, null);
+            if (!site.equals(result.optString("id"))) throw new Exception();
+            runOnUiThread(() -> {
+                if (token != generation || !site.equals(hubSite)) return;
+                JSONArray cameras = result.optJSONArray("cameras");
+                if (result.optBoolean("online") && cameras != null && cameras.length() > 0) {
+                    hubCatalog = result; hubName = result.optString("name", hubName); wall(wallPage); return;
+                }
+                loading.setText(result.optBoolean("online") ? "Нет доступных камер" : "Нет связи с объектом");
+                objectRow(panel,"Повторить","Проверить связь с объектом","wifi",true,this::hubCameras);
+                objectRow(panel,"Другой объект","Открыть список","back",true,this::hubSitesScreen);
+            });
+        } catch (Exception e) { runOnUiThread(() -> {
+            if (token == generation) {
+                hubCatalog = null; loading.setText("Объект недоступен или доступ отозван");
+                objectRow(panel,"Повторить","Проверить связь с объектом","wifi",true,this::hubCameras);
+                objectRow(panel,"Другой объект","Открыть список","back",true,this::hubSitesScreen);
+            }
+        }); } });
+    }
+    private void hubCamera(JSONObject cam) {
+        selectedCam = cam; objectPage(hubName); screenBack = () -> wall(wallPage);
+        LinearLayout panel = optionsPanel();
+        if (hubRight(cam, "view")) objectRow(panel, cameraTitle(cam), "Прямой эфир", "play", true, () -> hubLive(cam));
+        if (hubRight(cam, "archive")) {
+            objectRow(panel, "Архив Viora", "Записи и события по времени", "archive", true, () -> days(cam));
+            addNvrAction(panel, cam, generation);
+        }
+        objectRow(panel, "Камеры", "Вернуться к видеостене", "grid", true, screenBack);
+    }
+    private void hubLive(JSONObject cam) {
+        final String site = hubSite, id = cam.optString("id");
+        if (!HubPaths.site(site) || !HubPaths.camera(id) || !hubRight(cam, "view")) return;
+        selectedCam = cam; page("Подключение к камере…"); immersive(); screenBack = () -> wall(wallPage); int token = generation;
+        final String stop = "/api/hub/sites/" + site + "/cameras/" + id + "/live/stop";
+        background(() -> { try {
+            JSONObject r = request("POST", "/api/hub/sites/" + site + "/cameras/" + id + "/live", new JSONObject().put("quality", "main"));
+            String path = r.getString("url");
+            if (!HubPaths.live(site, id, path)) { stopHubLive(stop); throw new Exception("Неверный адрес потока"); }
+            runOnUiThread(() -> {
+                if (token != generation || !site.equals(hubSite)) { stopHubLive(stop); return; }
+                liveId = id; hubLiveStop = stop; play(base + path, () -> wall(wallPage), () -> hubLive(cam));
+            });
+        } catch (Exception e) { runOnUiThread(() -> { if (token == generation) { page("Поток недоступен"); immersive(); button(root, "Повторить", () -> hubLive(cam)); button(root, "Назад", () -> hubCamera(cam)); } }); } });
+    }
+    private void stopHubLive(String path) {
+        final String origin = base, session = cookie;
+        background(() -> {
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection)new URL(origin + path).openConnection();
+                connection.setInstanceFollowRedirects(false); connection.setConnectTimeout(5000); connection.setReadTimeout(5000);
+                connection.setRequestMethod("POST"); connection.setRequestProperty("Cookie", session);
+                connection.setDoOutput(true); connection.setRequestProperty("Content-Type", "application/json");
+                connection.getOutputStream().write("{}".getBytes(StandardCharsets.UTF_8)); connection.getResponseCode();
+            } catch (Exception ignored) { } finally { if (connection != null) connection.disconnect(); }
+        });
     }
     private void live(JSONObject cam) { live(cam, () -> cameraMenu(cam)); }
     private void live(JSONObject cam, Runnable back) { selectedCam = cam; page("Подключение к камере…"); screenBack = back; String id = cam.optString("id"); int page = generation; background(() -> { JSONObject r = request("POST", "/api/cameras/" + id + "/live", new JSONObject()); String path = r.getString("url"); if (!path.matches("/live/[0-9a-f]{8}(-s)?/index\\.m3u8")) throw new Exception("Неверный адрес потока"); runOnUiThread(() -> { if (page != generation) { stopLive(id); return; } liveId = id; play(base + path, back, () -> live(cam, back)); }); }); }
     private void eventsScreen() {
-        page("События"); immersive(); screenBack = () -> wall(wallPage); int token = generation;
+        final String site = hubSite;
+        final JSONObject focus = selectedCam;
+        final boolean remote = !site.isEmpty();
+        if (remote && (!HubPaths.site(site) || focus == null || !HubPaths.camera(focus.optString("id")))) return;
+        final String endpoint = remote ? "/api/hub/sites/" + site + "/events/" + focus.optString("id") : "/api/events?limit=100";
+        page(remote ? "События · " + cameraTitle(focus) : "События"); immersive(); screenBack = () -> wall(wallPage); int token = generation;
         TextView loading = text("Загружаем события…", 19, 0xffaaaab3); root.addView(loading);
         background(() -> { try {
-            JSONArray events = request("GET", "/api/events?limit=100", null).optJSONArray("events");
+            JSONArray events = request("GET", endpoint, null).optJSONArray("events");
             runOnUiThread(() -> { if (token != generation) return; root.removeView(loading); ScrollView scroll = new ScrollView(this); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); scroll.addView(list);
                 if (events == null || events.length() == 0) list.addView(text("Событий пока нет",20,0xffaaaab3));
-                else for (int i=0;i<events.length();i++) { JSONObject ev=events.optJSONObject(i); if(ev==null) continue; String id=ev.optString("cam"), kind=ev.optString("kind"); JSONObject cam = cameraById(id); String label = "motion".equals(kind) ? eventKind(ev) : "offline".equals(kind) ? "Нет связи" : "online".equals(kind) ? "На связи" : kind; double time=ev.optDouble("t",0); String when=new SimpleDateFormat("dd.MM HH:mm:ss",Locale.getDefault()).format(new Date((long)(time*1000))); button(list,when+"   ·   "+label+"   ·   "+(cam==null ? "Система" : cameraTitle(cam)), () -> { if(cam != null && right(cam,"archive")) archiveRequest(cam,null,Math.max(0,time-3)); else message("Нет доступа к архиву этого события"); }); }
+                else for (int i=0;i<events.length();i++) { JSONObject ev=events.optJSONObject(i); if(ev==null) continue; String id=ev.optString("cam"), kind=ev.optString("kind"); JSONObject cam = remote ? focus : cameraById(id); String label = remote ? ev.optString("label", "Событие") : "motion".equals(kind) ? eventKind(ev) : "offline".equals(kind) ? "Нет связи" : "online".equals(kind) ? "На связи" : kind; double time=ev.optDouble("t",0); String when=new SimpleDateFormat("dd.MM HH:mm:ss",Locale.getDefault()).format(new Date((long)(time*1000))); button(list,when+"   ·   "+label+"   ·   "+(cam==null ? "Система" : cameraTitle(cam)), () -> { if(cam != null && (remote ? hubRight(cam, "archive") : right(cam,"archive"))) archiveRequest(cam,null,Math.max(0,time-3)); else message("Нет доступа к архиву этого события"); }); }
                 button(list,"Назад",() -> wall(wallPage));
             });
         } catch(Exception e) { runOnUiThread(() -> { if(token==generation) { loading.setText("Не удалось загрузить события"); button(root,"Повторить",this::eventsScreen); button(root,"Назад",() -> wall(wallPage)); } }); } });
@@ -784,29 +975,47 @@ public final class MainActivity extends Activity {
     private JSONObject cameraById(String id) { JSONArray a=state.optJSONArray("cameras"); if(a!=null)for(int i=0;i<a.length();i++){JSONObject c=a.optJSONObject(i);if(c!=null&&id.equals(c.optString("id")))return c;}return null; }
     private void days(JSONObject cam) { archiveRequest(cam,null,-1); }
     private void archiveRequest(JSONObject cam, String chosen, double target) {
-        page("Архив · загрузка…"); immersive(); screenBack = () -> wall(wallPage); int token=generation; String cid=cam.optString("id");
+        selectedCam = cam; page("Архив · загрузка…"); immersive(); screenBack = () -> wall(wallPage); int token=generation; String cid=cam.optString("id");
+        final String site = hubSite;
+        if (!HubPaths.camera(cid) || (!site.isEmpty() && (!HubPaths.site(site) || !hubRight(cam, "archive")))) { wall(wallPage); return; }
+        final String archiveBase = (site.isEmpty() ? "/api/" : "/api/hub/sites/" + site + "/") + "archive/" + cid;
         background(() -> { try {
-            JSONArray days=request("GET","/api/archive/"+cid+"/days",null).optJSONArray("days");
+            JSONArray days=request("GET",archiveBase+"/days",null).optJSONArray("days");
             if(days==null) days=new JSONArray(); String day=chosen;
             if(day==null && target>0) day=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date((long)(target*1000)));
             if(day==null && days.length()>0) day=days.optString(days.length()-1);
             if(day==null || !day.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) { JSONArray finalDays=days; runOnUiThread(() -> { if(token==generation) archiveEmpty(cam,finalDays); }); return; }
-            JSONObject data=request("GET","/api/archive/"+cid+"?day="+day,null);
+            JSONObject data=request("GET",archiveBase+"?day="+day,null);
             if (chosen == null && target > 0 && data.has("start") && data.has("end")) {
                 int adjustment = target < data.optDouble("start") ? -1 : target >= data.optDouble("end") ? 1 : 0;
-                if (adjustment != 0) { String adjacent = LocalDate.parse(day).plusDays(adjustment).toString(); for(int i=0;i<days.length();i++) if(adjacent.equals(days.optString(i))) { day=adjacent; data=request("GET","/api/archive/"+cid+"?day="+day,null); break; } }
+                if (adjustment != 0) { String adjacent = LocalDate.parse(day).plusDays(adjustment).toString(); for(int i=0;i<days.length();i++) if(adjacent.equals(days.optString(i))) { day=adjacent; data=request("GET",archiveBase+"?day="+day,null); break; } }
             }
             JSONArray finalDays=days; String finalDay=day; JSONObject finalData=data;
             runOnUiThread(() -> { if(token==generation) archiveView(cam,finalDays,finalDay,finalData,target); });
         } catch(Exception e){runOnUiThread(() -> { if(token==generation){page("Архив недоступен");immersive();button(root,"Повторить",() -> archiveRequest(cam,chosen,target));button(root,"Назад",() -> wall(wallPage));}});} });
     }
     private void archiveEmpty(JSONObject cam, JSONArray days) {
-        page("Архив · " + cameraTitle(cam)); immersive(); screenBack=() -> wall(wallPage);
-        root.addView(text("Записей пока нет",22,0xffb5b5bf)); addNvrAction(root,cam,generation); button(root,"Назад",() -> wall(wallPage));
+        objectPage("Архив · " + cameraTitle(cam)); screenBack=() -> wall(wallPage);
+        LinearLayout list = optionsPanel();
+        list.addView(text("В архиве Viora пока нет записей", 21, 0xffb5b5bf));
+        addNvrAction(list, cam, generation);
+        objectRow(list, "Назад", "Вернуться к камерам", "back", true, screenBack);
     }
     private void addNvrAction(LinearLayout container, JSONObject cam, int token) {
-        if (!right(cam,"archive")) return; String cid=cam.optString("id"); if(!cid.matches("[0-9a-f]{8}"))return;
-        background(() -> { try { JSONObject cap=request("GET","/api/archive/"+cid+"/nvr",null); if(cap.optBoolean("supported"))runOnUiThread(() -> {if(token==generation)button(container,container==root ? "Архив регистратора" : "Регистратор",() -> nvrScreen(cam,cap));}); } catch(Exception ignored){} });
+        final String site = hubSite, endpoint = HubPaths.nvr(site, cam.optString("id"));
+        if (endpoint == null || !(site.isEmpty() ? right(cam, "archive") : hubRight(cam, "archive"))) return;
+        background(() -> {
+            try {
+                JSONObject cap = request("GET", endpoint, null);
+                if (cap.optBoolean("supported")) runOnUiThread(() -> {
+                    if (token != generation || !site.equals(hubSite)) return;
+                    String label = container == root || container.getOrientation() == LinearLayout.VERTICAL ? "Архив регистратора" : "Регистратор";
+                    if (container != root && container.getOrientation() == LinearLayout.VERTICAL)
+                        objectRow(container, label, "Выбрать дату и время", "archive", true, () -> nvrScreen(cam, cap));
+                    else button(container, label, () -> nvrScreen(cam, cap));
+                });
+            } catch (Exception ignored) { }
+        });
     }
     private void archiveChooseDay(JSONObject cam, JSONArray days, String selected) {
         page("Дата записи"); immersive(); screenBack=() -> archiveRequest(cam,selected,archiveTime);
@@ -817,7 +1026,7 @@ public final class MainActivity extends Activity {
     private void archiveView(JSONObject cam, JSONArray days, String day, JSONObject data, double target) {
         page("");root.removeAllViews();root.setPadding(0,0,0,0);root.setBackgroundColor(Color.BLACK);immersive();awake(true);
         screenBack=() -> wall(wallPage); resumePlayback=() -> archiveRequest(cam,day,archiveTime); int token=generation;
-        archiveSegments=data.optJSONArray("segments");if(archiveSegments==null)archiveSegments=new JSONArray();JSONArray events=data.optJSONArray("events");if(events==null)events=new JSONArray();
+        archiveDay=day; archiveSegments=data.optJSONArray("segments");if(archiveSegments==null)archiveSegments=new JSONArray();JSONArray events=data.optJSONArray("events");if(events==null)events=new JSONArray();
         archiveIndex=-1;archivePrepared=false;archiveMedia=null;archiveClip=false;archiveClipLoading=false;
         double initial=target; if(initial<0&&archiveSegments.length()>0){JSONObject last=archiveSegments.optJSONObject(archiveSegments.length()-1);initial=last==null?0:Math.max(last.optDouble("start"),last.optDouble("end")-15);}
         if(initial<=0)initial=data.optDouble("start",System.currentTimeMillis()/1000d); archiveTime=initial;
@@ -825,7 +1034,7 @@ public final class MainActivity extends Activity {
         video=new VideoView(this);stage.addView(video,new FrameLayout.LayoutParams(-1,-1));
         if(archiveSegments.length()==0) { TextView noVideo=text("За этот день записей нет",22,0xffc7c7cf);noVideo.setGravity(Gravity.CENTER);stage.addView(noVideo,new FrameLayout.LayoutParams(-1,-1)); }
         LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(40),dp(20),dp(40),dp(8));top.setBackgroundColor(0x99000000);stage.addView(top,new FrameLayout.LayoutParams(-1,dp(75),Gravity.TOP));
-        Button back=button(top,"‹",() -> wall(wallPage));back.setTextSize(25); TextView heading=text("  "+cameraTitle(cam)+"   │   Архив",23,Color.WHITE);heading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);top.addView(heading); View topSpace=new View(this);top.addView(topSpace,new LinearLayout.LayoutParams(0,1,1)); JSONObject settings=state.optJSONObject("settings");String arm=settings==null?"":settings.optString("arm","");String guard="away".equals(arm)?"Охрана":"home".equals(arm)?"Дома":"off".equals(arm)?"Снято":"";if(!guard.isEmpty()){TvIcon shield=new TvIcon(this,"shield");top.addView(shield,new LinearLayout.LayoutParams(dp(19),dp(19)));top.addView(text("  "+guard+"    │    ",16,Color.WHITE));}top.addView(text(android.text.format.DateFormat.format("HH:mm",System.currentTimeMillis()).toString(),22,Color.WHITE));
+        Button back=button(top,"‹",() -> wall(wallPage));back.setTextSize(25); TextView heading=text("  "+cameraTitle(cam)+"   │   Архив",23,Color.WHITE);heading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);top.addView(heading); View topSpace=new View(this);top.addView(topSpace,new LinearLayout.LayoutParams(0,1,1)); JSONObject settings=hubSite.isEmpty() ? state.optJSONObject("settings") : null;String arm=settings==null?"":settings.optString("arm","");String guard="away".equals(arm)?"Охрана":"home".equals(arm)?"Дома":"off".equals(arm)?"Снято":"";if(!guard.isEmpty()){TvIcon shield=new TvIcon(this,"shield");top.addView(shield,new LinearLayout.LayoutParams(dp(19),dp(19)));top.addView(text("  "+guard+"    │    ",16,Color.WHITE));}top.addView(text(android.text.format.DateFormat.format("HH:mm",System.currentTimeMillis()).toString(),22,Color.WHITE));
         LinearLayout bottom=new LinearLayout(this);bottom.setOrientation(LinearLayout.VERTICAL);bottom.setPadding(dp(28),dp(15),dp(28),dp(16));bottom.setBackground(surface(0xe6202025,26,0xff48484d));FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(-1,dp(180),Gravity.BOTTOM);bp.setMargins(dp(36),0,dp(36),dp(22));stage.addView(bottom,bp);
         archiveClock=text("",31,Color.WHITE);archiveClock.setTypeface(Typeface.DEFAULT,Typeface.BOLD);FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);cp.setMargins(dp(48),0,0,dp(212));stage.addView(archiveClock,cp);
         archiveTimeline=new ArchiveTimeline(this,archiveSegments,events,archiveTime,t -> archiveSeek(cam,t,token));bottom.addView(archiveTimeline,new LinearLayout.LayoutParams(-1,dp(76)));
@@ -836,13 +1045,15 @@ public final class MainActivity extends Activity {
         addNvrAction(controls,cam,token);
         Button sound=button(controls,archiveMuted?"Звук выкл.":"Звук вкл.",() -> {});sound.setOnClickListener(v -> {archiveMuted=!archiveMuted;sound.setText(archiveMuted?"Звук выкл.":"Звук вкл.");if(archiveMedia!=null)try{archiveMedia.setVolume(archiveMuted?0:1,archiveMuted?0:1);}catch(IllegalStateException ignored){} });
         Button speed=button(controls,formatSpeed(),() -> {});speed.setOnClickListener(v -> {archiveSpeed=archiveSpeed==1f?1.5f:archiveSpeed==1.5f?2f:1f;speed.setText(formatSpeed());applyArchiveSpeed();});
-        if(right(cam,"view"))button(controls,"▶  В эфир",() -> live(cam,() -> archiveRequest(cam,day,archiveTime)));
+        if (hubSite.isEmpty()) {
+            if (right(cam,"view")) button(controls,"▶  В эфир",() -> live(cam,() -> archiveRequest(cam,day,archiveTime)));
+        } else if (hubRight(cam, "view")) button(controls,"▶  В эфир",() -> hubLive(cam));
         video.setOnPreparedListener(mp -> {
             if(token!=generation)return;
             int duration=mp.getDuration();
             if(duration<=0) {
                 archivePrepared=false;
-                if(!archiveClip && archiveIndex>=0) { JSONObject part=archiveSegments.optJSONObject(archiveIndex); if(part!=null) { deferArchiveClip(cam,part,archiveTime,token); return; } }
+                if(hubSite.isEmpty() && !archiveClip && archiveIndex>=0) { JSONObject part=archiveSegments.optJSONObject(archiveIndex); if(part!=null) { deferArchiveClip(cam,part,archiveTime,token); return; } }
                 message("Этот фрагмент не поддерживает перемотку"); return;
             }
             archiveMedia=mp;archivePrepared=true;archiveClipLoading=false;mp.setVolume(archiveMuted?0:1,archiveMuted?0:1);
@@ -854,7 +1065,7 @@ public final class MainActivity extends Activity {
             if(archiveClip && current!=null && current.optDouble("end")-archiveSourceEnd>=1) { deferArchiveClip(cam,current,archiveSourceEnd+.1,token); return; }
             if(archiveIndex+1<archiveSegments.length()){JSONObject next=archiveSegments.optJSONObject(archiveIndex+1);if(next!=null)archiveSeek(cam,next.optDouble("start"),token);}
         });
-        video.setOnErrorListener((mp,what,extra) -> {if(token==generation){JSONObject current=archiveIndex>=0?archiveSegments.optJSONObject(archiveIndex):null;if(!archiveClip&&current!=null)deferArchiveClip(cam,current,archiveTime,token);else message("Не удалось воспроизвести запись");}return true;});
+        video.setOnErrorListener((mp,what,extra) -> {if(token==generation){JSONObject current=archiveIndex>=0?archiveSegments.optJSONObject(archiveIndex):null;if(hubSite.isEmpty()&&!archiveClip&&current!=null)deferArchiveClip(cam,current,archiveTime,token);else message("Не удалось воспроизвести запись");}return true;});
         edgeChrome=true;wallHeader=top;wallDock=bottom;wallFirst=archiveTimeline; showChrome();
         archiveTimeline.requestFocus(); archiveSeek(cam,archiveTime,token); updateArchiveClock(token);
     }
@@ -871,7 +1082,14 @@ public final class MainActivity extends Activity {
         double[] starts=new double[archiveSegments.length()], ends=new double[archiveSegments.length()];
         for(int i=0;i<archiveSegments.length();i++){JSONObject part=archiveSegments.optJSONObject(i);starts[i]=part==null?Double.NaN:part.optDouble("start",Double.NaN);ends[i]=part==null?Double.NaN:part.optDouble("end",Double.NaN);}
         ArchivePosition position=ArchivePosition.find(starts,ends,requested,requested<archiveTime); if(position==null)return; int found=position.index; double time=position.time;
-        JSONObject seg=archiveSegments.optJSONObject(found);if(seg==null)return;String file=seg.optString("file");if(!file.matches("[A-Za-z0-9_./-]+")||file.contains(".."))return;
+        JSONObject seg=archiveSegments.optJSONObject(found);if(seg==null)return;String source;
+        if (hubSite.isEmpty()) {
+            String file = seg.optString("file"); if (!file.matches("[A-Za-z0-9_./-]+") || file.contains("..")) return;
+            source = "/rec/" + file + "?fast=1";
+        } else {
+            source = seg.optString("url");
+            if (!HubPaths.recording(hubSite, cam.optString("id"), archiveDay, source)) return;
+        }
         archiveTime=time;
         if(found==archiveIndex && archiveClip && archiveClipLoading && time>=archiveSourceStart && time<archiveSourceEnd) { archiveOffset=(int)Math.max(0,(time-archiveSourceStart)*1000); if(archiveTimeline!=null)archiveTimeline.position(archiveTime); return; }
         if(found==archiveIndex && archivePrepared && time>=archiveSourceStart && time<archiveSourceEnd) {
@@ -880,7 +1098,7 @@ public final class MainActivity extends Activity {
             loadArchiveClip(cam,seg,time,token);
         } else {
             archiveSerial++; archiveIndex=found;archivePrepared=false;archiveClip=false;archiveClipLoading=false;archiveSourceStart=seg.optDouble("start");archiveSourceEnd=seg.optDouble("end");archiveOffset=(int)Math.max(0,Math.min(Integer.MAX_VALUE,(time-archiveSourceStart)*1000));
-            Map<String,String> headers=new HashMap<>();headers.put("Cookie",cookie);video.setVideoURI(Uri.parse(base+"/rec/"+file+"?fast=1"),headers);
+            Map<String,String> headers=new HashMap<>();headers.put("Cookie",cookie);video.setVideoURI(Uri.parse(base + source),headers);
         }
         if(archiveTimeline!=null)archiveTimeline.position(archiveTime);
     }
@@ -889,6 +1107,7 @@ public final class MainActivity extends Activity {
         if(current!=null)current.post(() -> {if(token==generation&&serial==archiveSerial&&video==current&&index==archiveIndex)loadArchiveClip(cam,segment,wanted,token);});
     }
     private void loadArchiveClip(JSONObject cam, JSONObject segment, double wanted, int token) {
+        if (!hubSite.isEmpty()) return;
         ArchiveClipPlan plan=ArchiveClipPlan.make(segment.optDouble("start",Double.NaN),segment.optDouble("end",Double.NaN),wanted);
         if(plan==null){message("Не удалось подготовить запись для перемотки");return;}
         final int serial=++archiveSerial; final String cid=cam.optString("id"), origin=base, session=cookie;
@@ -921,7 +1140,7 @@ public final class MainActivity extends Activity {
         final LinearLayout[] pauseItem=new LinearLayout[1];pauseItem[0]=dockButton(controls,"pause","Пауза",() -> {if(video!=null){if(video.isPlaying()){video.pause();((TextView)pauseItem[0].getChildAt(1)).setText("Продолжить");}else{video.start();((TextView)pauseItem[0].getChildAt(1)).setText("Пауза");}}});
         if(liveId==null)dockButton(controls,"forward","+15 сек",() -> {if(video!=null)video.seekTo(Math.min(video.getDuration(),video.getCurrentPosition()+15000));});
         final LinearLayout[] soundItem=new LinearLayout[1]; soundItem[0]=dockButton(controls,"sound",fullMuted?"Звук":"Звук вкл.",() -> {fullMuted=!fullMuted; if(fullMedia!=null)try{fullMedia.setVolume(fullMuted?0:1,fullMuted?0:1);}catch(IllegalStateException ignored){} ((TextView)soundItem[0].getChildAt(1)).setText(fullMuted?"Звук":"Звук вкл.");});
-        if(liveId!=null && selectedCam!=null && right(selectedCam,"archive"))dockButton(controls,"archive","Архив",() -> days(selectedCam));
+        if(liveId!=null && selectedCam!=null && (hubSite.isEmpty() ? right(selectedCam,"archive") : hubRight(selectedCam,"archive")))dockButton(controls,"archive","Архив",() -> days(selectedCam));
         wallHeader=top;wallDock=holder;wallFirst=close;showChrome();
         Map<String,String> headers=new HashMap<>();headers.put("Cookie",cookie);final VideoView player=video;final int token=generation;final int[] retries={0};
         player.setOnPreparedListener(mp -> {fullMedia=mp;mp.setVolume(fullMuted?0:1,fullMuted?0:1);retries[0]=0;mp.start();});
@@ -929,7 +1148,7 @@ public final class MainActivity extends Activity {
         player.setVideoURI(Uri.parse(url),headers); close.requestFocus();
     }
     private void stopLive(String id) { background(() -> { try { request("POST", "/api/cameras/" + id + "/live/stop", new JSONObject()); } catch (Exception ignored) { } }); }
-    private void stopVideo() { archiveSerial++; archiveClipLoading=false; if(archiveClipFile!=null){archiveClipFile.delete();archiveClipFile=null;} fullMedia = null; archivePrepared = false; archiveMedia = null; archiveTimeline = null; archiveClock = null; wallMedia.clear(); for (WallVideo p : wallPlayers) p.stop(); wallPlayers.clear(); for (String id : wallIds) stopLive(id); wallIds.clear(); if (video != null) { video.stopPlayback(); video = null; } if (liveId != null) { String id = liveId; liveId = null; stopLive(id); } }
+    private void stopVideo() { archiveSerial++; archiveClipLoading=false; if(archiveClipFile!=null){archiveClipFile.delete();archiveClipFile=null;} fullMedia = null; archivePrepared = false; archiveMedia = null; archiveTimeline = null; archiveClock = null; wallMedia.clear(); for (WallVideo p : wallPlayers) p.stop(); wallPlayers.clear(); for (String id : wallIds) stopLive(id); wallIds.clear(); for (String stop : wallHubStops) stopHubLive(stop); wallHubStops.clear(); if (video != null) { video.stopPlayback(); video = null; } if (liveId != null) { String id = liveId; String path = hubLiveStop; liveId = null; hubLiveStop = null; if (path == null) stopLive(id); else stopHubLive(path); } }
     @Override public void onBackPressed() { if (playerBack != null) { Runnable action = playerBack; playerBack = null; action.run(); } else if (screenBack != null) { Runnable action = screenBack; screenBack = null; action.run(); } else if (state != null) wall(wallPage); else connect(); }
     @Override protected void onDestroy() { handler.removeCallbacksAndMessages(null); images.shutdownNow(); archiveJobs.shutdownNow(); statusJobs.shutdownNow(); queue.shutdown(); super.onDestroy(); }
     @Override protected void onStop() { super.onStop(); stopTourTimer(); awake(false); pendingResume = resumePlayback != null ? resumePlayback : nvrFlow ? (playerBack != null ? playerBack : screenBack) : null; resumePlayback = null; generation++; cancelNvr(); stopVideo(); }

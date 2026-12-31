@@ -253,7 +253,7 @@ function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, t
 }
 
 // «Изменить порядок»: drag by the handle or use the arrows
-function Reorder({ cams, onSave, onDone }) {
+function Reorder({ cams, onSave, onDone, prefix = '' }) {
   const [list, setList] = useState(cams.map(c => c.id));
   const [drag, setDrag] = useState(null);
   const rows = useRef({});
@@ -274,7 +274,7 @@ function Reorder({ cams, onSave, onDone }) {
     <div className="reorder-head"><span className="hint-line" style={{ padding: 0 }}>Перетащи камеры за «≡» в нужном порядке. Порядок запомнится на этом устройстве.</span>
       <button className="btn sm primary" onClick={() => { onSave(list); onDone(); }}>Готово</button></div>
     <div className="reorder-list">{list.map((id, i) => <div key={id} ref={el => { rows.current[id] = el; }} className={'ro-row' + (drag === id ? ' drag' : '')}>
-      <CamThumb id={id} />
+      <CamThumb id={id} prefix={prefix} />
       <b>{name(id)}</b>
       <button className="ro-arrow" disabled={i === 0} onClick={() => moveTo(id, i - 1)} aria-label="Выше"><Icon n="up2" /></button>
       <button className="ro-arrow" disabled={i === list.length - 1} onClick={() => moveTo(id, i + 1)} aria-label="Ниже"><Icon n="down2" /></button>
@@ -610,6 +610,7 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
   </>;
   if (phoneFeed && mobileView !== 'classic' && !editing) return <div className="lv vf-page">
     {pageHeader}
+    <HubSwitch />
     {children}
     <MobileCameraFeed s={s} all={ordered} favs={favs} toggleFav={toggleFav} hiddenIds={hiddenIds} only={only} pickOnly={pickOnly}
       live={live} toggleLive={toggleLive} paused={paused} offline={offline} name={name} admin={admin} onEdit={onEdit} onRecSettings={onRecSettings}
@@ -618,6 +619,7 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
   return (
     <div className={'lv' + (favCams.length ? ' has-favs' : '')}>
       {pageHeader}
+      <HubSwitch />
       {favCams.length > 0 && <div className="nvr-seg">
         <button className={!only ? 'on' : ''} onClick={() => pickOnly(false)}>Все камеры</button>
         <button className={only ? 'on' : ''} onClick={() => pickOnly(true)}>Избранное</button>

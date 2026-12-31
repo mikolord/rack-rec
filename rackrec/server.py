@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, identity, identity_mail, live, locks, mfa, notify, problems, ptz, quota, recorder, recorders, retention, share, snapgrab, storage, store, users
 
-VERSION = '0.59.0'
+VERSION = '0.60.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -22,6 +22,7 @@ mimetypes.add_type('text/javascript', '.js')
 class App:
     def __init__(self):
         self.cfg = store.Store(DATA)
+        identity.initialize(self.cfg)
         self.users = users.Users(self.cfg)
         if not self.cfg.data['users'] and self.cfg.data.get('auth'):
             # before 0.8 there was one password: it becomes the administrator «admin»
@@ -378,6 +379,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('X-Content-Type-Options', 'nosniff')
+        if identity.https_request(self) and identity.pinned_origin():
+            self.send_header('Strict-Transport-Security', 'max-age=86400')
         if self.close_connection:
             self.send_header('Connection', 'close')
         for k, v in h.items():
@@ -405,7 +408,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         n = int(value)
         if n > 65536:
             backup = method == 'POST' and path in ('/api/backup/preview', '/api/backup/restore')
-            if not backup or n > 10 * 1024 * 1024 or not self.admin():
+            hub = getattr(APP, 'hub', None)
+            relay = (method == 'POST' and hub and hub.allow_payload(self, path, n))
+            if not relay and (not backup or n > 10 * 1024 * 1024 or not self.admin()):
                 self.close_connection = True
                 raise ValueError('Слишком большой запрос')
         raw = self.rfile.read(n) if n else b''
@@ -496,6 +501,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._u = False
         try:
             self.payload = b''
+            if identity.gateway_redirect(self):
+                return
             path = urllib.parse.urlsplit(self.path).path
             self.payload = self.read_payload(method, path)
             if method != 'GET':
@@ -675,6 +682,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             out = {'version': VERSION, 'setupNeeded': not cfg.data['users'], 'authed': self.authed()}
             if out['authed']:
                 u = self.current_user()
+                if getattr(APP, 'hub', None):
+                    out['hub'] = APP.hub.summary(self)
                 mine = [c for c in cfg.cameras if self.may(c['id']) or self.may(c['id'], 'archive')]
                 out.update({'recorders': recorders.list_for(cfg, mine), 'liveLimit': APP.live.limit, 'user': {'name': u['name'], 'role': u['role'],
                                      'rights': sorted(APP.users.rights_of(u))},

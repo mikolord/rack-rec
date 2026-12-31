@@ -7,28 +7,28 @@ function nvrOffsetDate(date) {
   const offset = -date.getTimezoneOffset(), sign = offset >= 0 ? '+' : '-';
   return nvrLocalInput(date) + sign + String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0') + ':' + String(Math.abs(offset) % 60).padStart(2, '0');
 }
-function NvrArchiveAction({ cam, onOpen }) {
+function NvrArchiveAction({ cam, onOpen, prefix = '' }) {
   const [cap, setCap] = useState(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     let alive = true; setCap(null);
-    api('GET', 'archive/' + cam.id + '/nvr').then(r => { if (alive) setCap(r); }).catch(() => {});
+    api('GET', prefix + 'archive/' + cam.id + '/nvr').then(r => { if (alive) setCap(r); }).catch(() => {});
     return () => { alive = false; };
-  }, [cam.id, cam.url]);
+  }, [cam.id, cam.url, prefix]);
   if (!cap || !cap.supported) return null;
   return <>
     <button className="btn sm" onClick={() => { onOpen(); setOpen(true); }}>Архив регистратора</button>
-    {open && <NvrArchiveSheet cam={cam} cap={cap} onClose={() => setOpen(false)} />}
+    {open && <NvrArchiveSheet prefix={prefix} cam={cam} cap={cap} onClose={() => setOpen(false)} />}
   </>;
 }
-function NvrArchiveSheet({ cam, cap, onClose }) {
+function NvrArchiveSheet({ cam, cap, onClose, prefix = '' }) {
   const [when, setWhen] = useState(() => nvrLocalInput(new Date(Date.now() - 60000)));
   const [duration, setDuration] = useState('30');
   const [job, setJob] = useState('');
   const [state, setState] = useState('');
   const [error, setError] = useState('');
   const current = useRef(''), mounted = useRef(true);
-  const base = 'archive/' + cam.id + '/nvr';
+  const base = prefix + 'archive/' + cam.id + '/nvr';
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; if (current.current) api('DELETE', base + '/' + current.current).catch(() => {}); }; }, [base]);
   useEffect(() => {
     if (!job || state !== 'working') return;

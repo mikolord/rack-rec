@@ -121,6 +121,7 @@ function App() {
   const [seek, setSeek] = useState(null);
   const [archiveId, setArchiveId] = useState('');
   const [settingsVisit, setSettingsVisit] = useState(0);
+  const [hubSite, setHubSite] = useState('');
 
   const setTab = (t, direction = '') => { if (t !== 'live') setPreview(false); if (t !== 'archive') setSeek(null); setDockDirection(direction); setTabState(t); try { history.replaceState(null, '', '#' + t); } catch (e) {} window.scrollTo(0, 0); };
   const load = useCallback(async () => {
@@ -133,6 +134,7 @@ function App() {
         setEditing(null);
         setViewing(null);
         setSeek(null);
+        setHubSite('');
       }
       setS(state);
     } catch (e) { setOffline(true); }
@@ -209,6 +211,10 @@ function App() {
   }, [load]);
 
   useEffect(() => {
+    if (!s?.authed || !(s.hub?.sites || []).some(site => site.id === hubSite)) setHubSite('');
+  }, [s, hubSite]);
+
+  useEffect(() => {
     if (!demoView || !s?.authed || requestedTab !== 'live') return;
     try { history.replaceState(null, '', '#live'); } catch (e) {}
     setDemoView('');
@@ -245,6 +251,8 @@ function App() {
   const cams = s.cameras || [];
   const shown = cams.filter(c => c.enabled);
   const showDemo = !!demoView || preview || (lsGet('rr_demo_recorders', '0') === '1' && lsGet('rr_mobile_view', 'classic') !== 'classic');
+  const hubSites = (s.hub && s.hub.sites) || [];
+  const selectedHub = hubSites.find(site => site.id === hubSite);
   const wide = wideLive && shown.length > 0 && !preview;
   const desktop = wide && tab === 'live';
   const onArchive = (cid, t, range) => { setSeek({ cid, t, range, n: Date.now() }); setTab('archive'); };
@@ -266,8 +274,21 @@ function App() {
     } catch (e) { toast('Не удалось выйти. Проверь соединение и повтори попытку.', true); }
   };
 
+  const useSite = id => {
+    setHubSite(id);
+    setViewing(null); setEditing(null); setAdding(false); setSeek(null); setPreview(false);
+    setTab('live');
+  };
+  const nav = hubSites.length ? { sites: hubSites, selected: selectedHub?.id || '', localName: s.settings?.name || 'Viora', onSelect: useSite } : null;
+  if (selectedHub && ['live', 'events', 'archive'].includes(tab)) {
+    return <HubNavigation.Provider value={nav}>
+      <HubWorkspace key={selectedHub.id} site={selectedHub} wide={wideLive} tab={tab} setTab={setTab} admin={admin}
+        user={s.user?.name} theme={theme} toggleTheme={toggleTheme} offline={offline} onRecSettings={onRecSettings} />
+      <Toasts />
+    </HubNavigation.Provider>;
+  }
   return (
-    <>
+    <HubNavigation.Provider value={nav}>
       {wide && !desktop && <DesktopNavigation tab={tab} s={s} shown={shown} archiveId={archiveId} onArchive={onArchive} onRecSettings={onRecSettings}
         tabs={tabs} setTab={setTab} admin={admin} theme={theme} toggleTheme={toggleTheme} offline={offline} />}
       {!wide && <header className="top">
@@ -284,7 +305,8 @@ function App() {
       {offline && <div className="rr-offline" role="status"><span>Нет связи с регистратором</span><button type="button" onClick={load}>Повторить</button></div>}
       <main key={tab} style={preview ? { maxWidth: 492, margin: '0 auto' } : undefined} className={desktop ? 'vd-main' : wide ? 'vd-other' : dockDirection ? 'dock-slide-' + dockDirection : ''}>
         {tab === 'live' && wideLive && preview && <button className="btn sm" style={{ marginBottom: 16 }} onClick={() => { setPreview(false); if (!shown.length) lsSet('rr_demo_recorders','0'); }}>К обычному просмотру</button>}
-        {tab === 'live' && (shown.length === 0 && !showDemo
+        {tab === 'live' && shown.length === 0 && !showDemo && nav && <HubIndex />}
+        {tab === 'live' && !(shown.length === 0 && !showDemo && nav) && (shown.length === 0 && !showDemo
           ? <div className="empty">
               <div className="lens"><i /></div>
               <h2>{cams.length ? 'Все камеры выключены' : 'Камер пока нет'}</h2>
@@ -301,14 +323,14 @@ function App() {
         {tab === 'events' && <EventsTab s={s} onArchive={onArchive} />}
         {tab === 'cameras' && admin && <CamerasTab s={s} reload={load} onView={openCam} onEdit={setEditing} onAdd={() => setAdding(true)} />}
         {admin && EXT.tabs.filter(t => t.id === tab).map(t => <ExtGuard key={t.id}><t.Comp s={s} reload={load} /></ExtGuard>)}
-        {tab === 'settings' && <SettingsTab key={settingsVisit} s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} reload={load} onCamera={setEditing} onDemo={v => { setPreview(true); setDemoView(v); setTab('live'); }} />}
+        {tab === 'settings' && <SettingsTab key={settingsVisit} s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} reload={load} onCamera={setEditing} onDemo={v => { setHubSite(''); setPreview(true); setDemoView(v); setTab('live'); }} />}
       </main>
       {!wide && <AuDock tabs={tabs} tab={tab} setTab={setTab} />}
       {admin && adding && <CameraForm onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
       {admin && editCam && <CameraForm cam={editCam} onClose={() => setEditing(null)} onSaved={c => { setEditing(null); if (!c) setViewing(null); load(); }} />}
       {viewCam && <Viewer key={viewCam.id} cam={viewCam} start={viewing.mode} admin={admin} offline={offline} onClose={() => setViewing(null)} onSettings={admin ? () => setEditing(viewCam.id) : null} />}
       <Toasts />
-    </>
+    </HubNavigation.Provider>
   );
 }
 

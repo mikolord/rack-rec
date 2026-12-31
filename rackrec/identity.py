@@ -78,6 +78,51 @@ def origin_of(value):
     return 'https://' + host + (':' + str(port) if port and port != 443 else '')
 
 
+def pinned_origin():
+    """Operator setting. Only an explicit origin can be a redirect destination."""
+    return origin_of(os.environ.get('RR_PUBLIC_ORIGIN', ''))
+
+
+def initialize(cfg):
+    origin = pinned_origin()
+    if not origin:
+        return
+    with cfg.lock:
+        current_origin = cfg.data.get('identity', {}).get('origin')
+        if current_origin and current_origin != origin:
+            raise RuntimeError('RR_PUBLIC_ORIGIN differs from the saved HTTPS origin')
+        if not current_origin:
+            cfg.data.setdefault('identity', {})['origin'] = origin
+            cfg.save()
+
+
+def gateway_redirect(h):
+    """Handle a dedicated TLS gateway before reading credentials or request bodies.
+
+    The LAN address is still usable directly. Forwarded headers from arbitrary
+    clients are never evidence of a secure connection or a different client IP.
+    """
+    origin = pinned_origin()
+    if not origin or not trusted_proxy(h) or isinstance(h.connection, ssl.SSLSocket):
+        return False
+    if ipaddress.ip_address(h.client_address[0]).is_loopback and 'X-Forwarded-Proto' not in h.headers:
+        return False
+    if h.headers.get_all('Host', []) != [origin[8:]]:
+        h.close_connection = True
+        h.err(421, 'Адрес не совпадает с защищённым адресом сервера.')
+        return True
+    proto = h.headers.get_all('X-Forwarded-Proto', [])
+    if proto == ['https']:
+        return False
+    h.close_connection = True
+    # Never redirect a request carrying a body, a ticket, a path or a query.
+    if proto == ['http'] and h.command in ('GET', 'HEAD'):
+        h.send(308, b'', headers={**NO_STORE, 'Location': origin + '/'})
+    else:
+        h.err(403, 'Открой Viora по HTTPS.')
+    return True
+
+
 def trusted_proxy(h):
     addresses = os.environ.get('RR_TRUSTED_PROXIES', '127.0.0.1,::1')
     return h.client_address[0] in {v.strip() for v in addresses.split(',') if v.strip()}

@@ -83,10 +83,26 @@ with urllib.request.urlopen("http://127.0.0.1:9996/api/state", timeout=5) as res
 assert state["version"] == VERSION and not state["setupNeeded"] and not read_state().get("active")
 assert tuple(map(int, VERSION.split("."))) < tuple(map(int, sys.argv[1].split(".")))
 ' "$version"
+# Per-installation proxy details stay outside Git and the release archive.
+# Treat lines as literal Docker arguments, never as shell commands.
+runtime=(-e RR_PORT=9996 -e TZ=Europe/Moscow)
+envfile="$root/viora.env"
+if [ -e "$envfile" ]; then
+    test -f "$envfile" && test ! -L "$envfile" || exit 1
+    while IFS= read -r setting || [ -n "$setting" ]; do
+        case "$setting" in
+            ""|"#"*) continue ;;
+            RR_PUBLIC_ORIGIN=https://*|RR_TRUSTED_PROXIES=?*|RR_HUB_ENABLED=[01]) ;;
+            *) echo "Unsupported setting in viora.env" >&2; exit 1 ;;
+        esac
+        [[ "$setting" =~ ^[A-Za-z0-9.:_,/=-]+$ ]] || exit 1
+        runtime+=(-e "$setting")
+    done < "$envfile"
+fi
 before=$(recent_recorders "$old")
 docker tag "$base" rackrec:1-prev
 new=$(docker create --name "$candidate" --restart unless-stopped --network host \
-    -e RR_PORT=9996 -e TZ=Europe/Moscow -v "$root/data:/data" -v "$root/recordings:/recordings" "$image")
+    "${runtime[@]}" -v "$root/data:/data" -v "$root/recordings:/recordings" "$image")
 status switching
 trap rollback EXIT
 docker stop -t 20 "$old" >/dev/null

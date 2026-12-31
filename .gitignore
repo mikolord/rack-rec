@@ -21,3 +21,4 @@ web/_*.html
 *.idsig
 android-tv/build/
 android-tv/local.properties
+viora.env

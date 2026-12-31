@@ -186,7 +186,7 @@ function Timeline({ data, cur, onSeek, locks, marks, events, cid, sel, setSel, f
       <div className="tl-strip tl-event-strip" aria-label="Движение на выбранном участке">
         {visibleEvents.length ? visibleEvents.slice(0, 40).map(e =>
           <button key={e.id} type="button" className={'tl-frame tl-event-frame ' + (e.cls || 'motion')} onClick={() => onSeek(e.t)} title={e.label + ' ' + hms(e.t)}>
-            <img loading="lazy" src={e.snap || `/api/archive/${cid}/thumb?t=${Math.floor(e.t)}`} alt="" onError={ev => { ev.currentTarget.style.visibility = 'hidden'; }} />
+            {(cid || e.snap) && <img loading="lazy" src={e.snap || `/api/archive/${cid}/thumb?t=${Math.floor(e.t)}`} alt="" onError={ev => { ev.currentTarget.style.visibility = 'hidden'; }} />}
             <span>{hms(e.t)}<small>{e.label}</small></span>
           </button>) : <div className="tl-no-events">На этом участке движения нет</div>}
       </div>

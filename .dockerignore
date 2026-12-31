@@ -6,3 +6,4 @@ data
 recordings
 **/__pycache__
 *.log
+viora.env

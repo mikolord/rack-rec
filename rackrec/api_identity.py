@@ -20,7 +20,7 @@ def _summary(h, cfg):
         entry = saved.get('providers', {}).get(provider, {})
         items.append(dict(id=provider, enabled=bool(entry.get('enabled')), clientId=entry.get('clientId', ''),
                           hasSecret=bool(entry.get('secret')), callback=redirect_uri(origin, provider)))
-    return dict(origin=origin, providers=items, mail=bool(saved.get('mail')),
+    return dict(origin=origin, fixed=bool(ident.pinned_origin()), providers=items, mail=bool(saved.get('mail')),
                 smtpReady=bool(mail.transport(cfg)), mailActive=mail.enabled(cfg, h),
                 secure=bool(ident.request_origin(h)), currentOrigin=configured(cfg, h),
                 openssl=bool(shutil.which('openssl')), revision=saved.get('revision', ''))
@@ -73,6 +73,11 @@ def configure(h, app, m):
         require(body.get('revision', '') == saved.get('revision', ''),
                 'Настройки изменились. Открой раздел заново.', 409)
         origin = ident.origin_of(body.get('origin', ''))
+        fixed = ident.pinned_origin()
+        require(not fixed or origin == fixed, 'Адрес задаётся в настройках запуска сервера.', 409)
+        hub = cfg.data.get('hub') or {}
+        require(not (hub.get('enabled') or hub.get('sites')) or origin == saved.get('origin'),
+                'Сначала отключи объекты и Hub перед сменой адреса.', 409)
         items = _provider_config(body.get('providers'), saved.get('providers', {}), origin)
         use_mail = body.get('mail', False)
         require(isinstance(use_mail, bool), 'Проверь настройку восстановления.')

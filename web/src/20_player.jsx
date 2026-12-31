@@ -13,7 +13,7 @@ async function rrLiveAcquire(limit, cancelled) {
 function rrLiveRelease() { rrLiveSlots--; rrLiveWake(); }
 
 
-function useHls(video, camId, quality, tick, setSt, maxStreams = 8) {
+function useHls(video, camId, quality, tick, setSt, maxStreams = 8, routePrefix = '') {
   useEffect(() => {
     if (!camId) return;                               // the window shows the archive: no live stream
     let hls = null, dead = false, started = false, slot = false;
@@ -28,7 +28,7 @@ function useHls(video, camId, quality, tick, setSt, maxStreams = 8) {
         if (!slot) return;
         if (dead) { slot = false; rrLiveRelease(); return; }
         timeout = setTimeout(() => controller.abort(), 25000);
-        pending = api('POST', 'cameras/' + camId + '/live', { quality }, { signal: controller.signal });
+        pending = api('POST', routePrefix + 'cameras/' + camId + '/live', { quality }, { signal: controller.signal });
         const r = await pending;
         clearTimeout(timeout); timeout = null;
         started = true;
@@ -66,14 +66,14 @@ function useHls(video, camId, quality, tick, setSt, maxStreams = 8) {
         const release = Promise.resolve(pending).catch(() => null).then(() => {
           const stop = new AbortController();
           const timer = setTimeout(() => stop.abort(), 5000);
-          return api('POST', 'cameras/' + camId + '/live/stop', null, { signal: stop.signal }).catch(() => {}).finally(() => clearTimeout(timer));
+          return api('POST', routePrefix + 'cameras/' + camId + '/live/stop', null, { signal: stop.signal }).catch(() => {}).finally(() => clearTimeout(timer));
         });
         rrLiveReleases.add(release);
         release.finally(() => { rrLiveReleases.delete(release); if (slot) { slot = false; rrLiveRelease(); } });
       } else if (slot) { slot = false; rrLiveRelease(); }
       rrLiveWake();
     };
-  }, [camId, quality, tick, maxStreams]);
+  }, [camId, quality, tick, maxStreams, routePrefix]);
 }
 // Full-screen camera window: live (main stream) or this camera's archive, a «‹» to leave (also in the installed app),
 // a glass dock at the bottom (Снимок, Архив, Поворот, Свет, Снимки, Весь экран), tap the picture to hide / show the controls.

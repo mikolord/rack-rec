@@ -19,6 +19,7 @@ final class TvIcon extends View {
         paint.setColor(isSelected() ? Color.rgb(91,160,255) : Color.WHITE); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1.7f); paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND);
         switch (kind) {
             case "view": canvas.drawRoundRect(3, 4, 21, 17, 1, 1, paint); canvas.drawLine(3, 21, 21, 21, paint); break;
+            case "sites": for(int i=0;i<2;i++){int y=4+i*9;canvas.drawRoundRect(2,y,22,y+7,2,2,paint);canvas.drawLine(15,y+3.5f,18,y+3.5f,paint);} break;
             case "grid": for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) canvas.drawRoundRect(3+x*10, 3+y*10, 11+x*10, 11+y*10, 1, 1, paint); break;
             case "archive": canvas.drawRoundRect(3, 3, 21, 21, 1, 1, paint); canvas.drawLine(8,3,8,21,paint); canvas.drawLine(16,3,16,21,paint); canvas.drawLine(3,8,8,8,paint); canvas.drawLine(3,16,8,16,paint); canvas.drawLine(16,8,21,8,paint); canvas.drawLine(16,16,21,16,paint); break;
             case "events": { Path p = new Path(); p.moveTo(5,17); p.lineTo(7,14); p.lineTo(7,10); p.cubicTo(7,3,17,3,17,10); p.lineTo(17,14); p.lineTo(19,17); p.close(); canvas.drawPath(p,paint); canvas.drawArc(9,17,15,22,0,180,false,paint); break; }

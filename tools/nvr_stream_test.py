@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rackrec import ff
 from srvtest import TestServer
+from hub_fixture import check, installation, join
 
 
 def pattern():
@@ -88,15 +89,22 @@ class Playback(socketserver.StreamRequestHandler):
             return
 
 
-def test(family, port):
-    with TestServer() as server:
+def test(family, port, hub=None):
+    with TestServer(env={'SSL_CERT_FILE': hub.gateway.ca} if hub else None) as server:
         opts = {'host':'127.0.0.1', 'rtspPort':port, 'mode':family, 'count':2}
         status, preview = server.call('POST','/api/nvr/channels/preview',opts)
         assert status == 200
         assert server.call('POST','/api/nvr/channels/import',{'preview':preview['preview'],'channels':[2]})[0] == 200
         camera = server.call('GET','/api/state')[1]['cameras'][0]
         assert camera['record']=='off'
-        base = '/api/archive/' + camera['id'] + '/nvr'
+        original = server
+        if hub:
+            site_id = join(hub, server, family, cameras=[camera['id']])
+            base = '/api/hub/sites/' + site_id + '/archive/' + camera['id'] + '/nvr'
+            server = hub
+            assert check(server, base)['family'] == family
+        else:
+            base = '/api/archive/' + camera['id'] + '/nvr'
         body = {'from':'2026-01-02T03:04:05+03:00','to':'2026-01-02T03:04:07+03:00'}
         code, result = server.call('POST',base,body)
         assert code==200
@@ -117,7 +125,8 @@ def test(family, port):
         assert server.call('DELETE',job)[0]==200
         assert server.call('GET',job+'/video',raw=True)[0]==404
         assert not list(Path(server.rec_dir).rglob('*.mp4'))
-        print('ok', family, 'RTSP playback, seekable H.264 MP4, range, disposal and no local recording')
+        assert not list(Path(original.rec_dir).rglob('*.mp4'))
+        print('ok', 'Hub' if hub else 'local', family, 'RTSP playback, seekable H.264 MP4, range, disposal and no local recording')
 
 
 if __name__ == '__main__':
@@ -132,6 +141,11 @@ if __name__ == '__main__':
             try:
                 for family in ('dahua', 'hikvision'):
                     test(family, mock.server_address[1])
+                assert len(mock.seen)==2
+                mock.seen.clear()
+                with installation() as hub:
+                    for family in ('dahua', 'hikvision'):
+                        test(family, mock.server_address[1], hub)
                 assert len(mock.seen)==2
             finally:
                 mock.shutdown()

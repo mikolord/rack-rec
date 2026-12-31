@@ -419,6 +419,7 @@ const SET_SECS = [
   ['disk', 'Диск и запись', true, 'disk', '#8e8e93', 'server'],
   ['notify', 'Уведомления', true, 'bell', '#ff3b30', 'server'],
   ['users', 'Пользователи', true, 'user', '#0a84ff', 'server'],
+  ['hub', 'Viora Hub', true, 'net', '#0da893', 'server'],
   ['identity', 'Вход и регистрация', true, 'key', '#5856d6', 'server'],
   ['security', 'Безопасность', true, 'lock', '#5856d6', 'server'],
   ['net', 'Сеть', true, 'net', '#0a84ff', 'server'],
@@ -531,6 +532,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onDe
       {sec === 'notify' && <><TelegramSettings s={s} /><ExtList list={EXT.settings} section="notify" s={s} /></>}
       {sec === 'rules' && <ExtList list={EXT.settings} section="rules" s={s} />}
       {sec === 'journal' && <ExtList list={EXT.settings} section="journal" s={s} />}
+      {sec === 'hub' && admin && <HubSettings s={s} reload={reload} />}
       {sec === 'identity' && admin && <IdentityConfig />}
       {sec === 'users' && admin && <><InvitationSettings s={s} /><UsersPanel s={s} /></>}
       {sec === 'privacy' && <>

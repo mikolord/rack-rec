@@ -14,7 +14,7 @@ function DeskGrid({ grid, single, setGrid, setSingle, disabled }) {
 }
 
 function DeskSide({ tab = 'live', all, cams, sel, setSel, setSingle, toggleFav, favs, name, admin, theme, toggleTheme,
-    onRecSettings, offline, tabs, setTab, streams, children, tick }) {
+    onRecSettings, offline, tabs, setTab, streams, children, tick, remotePrefix = '' }) {
   React.useLayoutEffect(() => {
     document.body.classList.add('vd-open');
     return () => document.body.classList.remove('vd-open');
@@ -42,6 +42,7 @@ function DeskSide({ tab = 'live', all, cams, sel, setSel, setSingle, toggleFav, 
       <small><i className={'dot' + (!offline && online ? ' on' : '')} />
         {offline ? 'Нет связи' : all.some(c => c.online == null) ? 'Проверка камер…' : online + ' из ' + all.length + ' в сети'}</small>
     </div></div>
+    <HubSwitch rail />
     <nav aria-label="Разделы">{tabs.map(t => <button key={t.id} aria-current={t.id === tab ? 'page' : undefined}
       onClick={() => setTab(t.id)}><Icon n={t.icon} /><span>{t.label}</span></button>)}</nav>
     <div className="vd-split" />
@@ -53,17 +54,18 @@ function DeskSide({ tab = 'live', all, cams, sel, setSel, setSingle, toggleFav, 
       return <div key={c.id} className={'vd-row' + (current ? ' vd-current' : '')}>
         <button type="button" className="vd-open-channel" aria-pressed={current} title={c.name}
           onClick={() => setSel(c.id)} onDoubleClick={setSingle ? () => setSingle(true) : undefined}>
-          <CamThumb key={tick} id={c.id} /><span><b>{c.name}</b><small>{status(c)}</small></span>
+           {remotePrefix && offline ? <span className="cthumb"><Icon n="camera" /></span> :
+            <CamThumb key={tick} id={c.id} prefix={remotePrefix} />}<span><b>{c.name}</b><small>{status(c)}</small></span>
         </button>
-        <button type="button" className="vd-star" aria-label={(star ? 'Убрать из избранного' : 'В избранное') + ' · ' + c.name}
-          aria-pressed={star} onClick={() => toggleFav(c.id)}><Icon n="star" /></button>
+        {!remotePrefix && <button type="button" className="vd-star" aria-label={(star ? 'Убрать из избранного' : 'В избранное') + ' · ' + c.name}
+          aria-pressed={star} onClick={() => toggleFav(c.id)}><Icon n="star" /></button>}
       </div>;
     })}</div>}
     <div className="vd-bottom">
       {children}
       <div className="vd-split" />
-      <button className="vd-device" onClick={() => onRecSettings('about')}><Icon n="nvr" />
-        <span><b>{name}</b><small>Регистратор</small></span><Icon n="chev" />
+      <button className="vd-device" onClick={() => onRecSettings(remotePrefix ? (admin ? 'hub' : 'privacy') : 'about')}><Icon n="nvr" />
+        <span><b>{name}</b><small>{remotePrefix ? 'Viora Hub' : 'Регистратор'}</small></span><Icon n="chev" />
       </button>
       <div className="vd-account">
         <button onClick={() => onRecSettings('privacy')}><span><Icon n="user" /></span>{admin ? 'Администратор' : 'Зритель'}</button>

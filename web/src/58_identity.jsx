@@ -417,8 +417,8 @@ function IdentityConfig() {
     <section className="panel">
       <h3 className="sec">Адрес для входа</h3>
       <p className="vp-hint">Кнопки сервисов появятся только по этому адресу. Локальный вход по паролю сохранится.</p>
-      <Field label="HTTPS-адрес Viora" hint="Только адрес сайта, без пути и номера камеры">
-        <input type="url" value={data.origin} placeholder="https://video.example.org" spellCheck={false} autoCorrect="off"
+      <Field label="HTTPS-адрес Viora" hint={data.fixed ? "Адрес задан в настройках запуска сервера" : "Только адрес сайта, без пути и номера камеры"}>
+        <input type="url" readOnly={!!data.fixed} value={data.origin} placeholder="https://video.example.org" spellCheck={false} autoCorrect="off"
           autoCapitalize="off" onChange={e => setData({ ...data, origin: e.target.value })} />
       </Field>
       {!data.secure && <div className="note">Здесь можно подготовить адреса возврата. Для ввода ключей и сохранения настроек открой Viora по HTTPS.</div>}

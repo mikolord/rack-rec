@@ -28,7 +28,7 @@ docker() {
           *'{{.State.Running}}'*) cat "$id.up" ;;
           *) exit 91 ;;
         esac ;;
-      create) echo "$2" > new.name; echo false > new.up; echo new ;;
+      create) printf '%s\n' "$@" > candidate.args; echo "$2" > new.name; echo false > new.up; echo new ;;
       stop) echo false > "$3.up" ;;
       rename)
         if [ "$scenario" = bad_rename ] && [ "$1" = new ] && [ "$2" = rackrec ]; then return 1; fi
@@ -59,8 +59,22 @@ def test(scenario):
             (job / path).write_text(content)
         subprocess.run(['tar', '-cf', 'source.tar', '-T', '/dev/null'], cwd=job, check=True)
         script = SCRIPT.replace('root=/volume1/docker/rackrec', 'root="$PWD"')
+        if scenario == 'proxy':
+            (job / 'viora.env').write_text('RR_PUBLIC_ORIGIN=https://video.example.org\nRR_TRUSTED_PROXIES=127.0.0.1,192.0.2.9\nRR_HUB_ENABLED=1\n')
+        if scenario == 'unexpected':
+            (job / 'viora.env').write_text('RR_PORT=1234\n')
         result = subprocess.run(['bash', '-c', MOCK + '\nscenario=' + scenario + '\n' + script, 'test', '0.56.4'], cwd=job)
-        success = scenario == 'ok'
+        if scenario == 'unexpected':
+            assert result.returncode != 0 and (job / 'status').read_text().strip() == 'preflight_failed'
+            assert (job / 'owner').read_text().strip() == old
+            assert not (job / 'candidate.args').exists()
+            print('ok refused unexpected runtime setting')
+            return
+        if scenario == 'proxy':
+            args = (job / 'candidate.args').read_text().splitlines()
+            for item in (job / 'viora.env').read_text().splitlines():
+                assert args[args.index(item) - 1] == '-e'
+        success = scenario in ('ok', 'proxy')
         assert (result.returncode == 0) == success
         assert (job / 'status').read_text().strip() == ('healthy' if success else 'rolled_back')
         assert (job / 'owner').read_text().strip() == ('new' if success else old)
@@ -74,5 +88,5 @@ def test(scenario):
 
 
 if __name__ == '__main__':
-    for name in ('ok', 'bad_rename', 'bad_start', 'bad_health', 'bad_version', 'recording_lost', 'traceback'):
+    for name in ('ok', 'proxy', 'unexpected', 'bad_rename', 'bad_start', 'bad_health', 'bad_version', 'recording_lost', 'traceback'):
         test(name)

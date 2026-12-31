@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
 
 from rackrec import mfa
-from identity_tls import issue_certificate
+from tools.identity_tls import issue_certificate
 PASSWORD = 'example-password'
 PROVIDERS = {'accounts.google.com': 'google', 'oauth.yandex.ru': 'yandex', 'oauth.telegram.org': 'telegram'}
 

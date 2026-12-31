@@ -138,22 +138,35 @@ function queueSnapshot(start) {
 }
 
 // A camera picture with a placeholder (the picture may be missing: camera offline, no ffmpeg)
-function CamThumb({ id }) {
+function CamThumb({ id, prefix = '' }) {
   const [bad, setBad] = useState(false);
   const [src, setSrc] = useState(null);
-  const release = useRef(null);
+  const release = useRef(null), frame = useRef(null);
   useEffect(() => {
-    let alive = true;
+    let alive = true, observer;
     setSrc(null); setBad(false);
-    queueSnapshot(done => {
+    const load = () => queueSnapshot(done => {
       if (!alive) { done(); return; }
       release.current = done;
-      setSrc(`/api/cameras/${id}/snapshot.jpg`);
+      setSrc(`/api/${prefix}cameras/${id}/snapshot.jpg`);
     });
-    return () => { alive = false; if (release.current) { release.current(); release.current = null; } };
-  }, [id]);
+    // Only queue remote thumbnails near the viewport. An off-screen browser
+    // lazy request must not occupy either of the two active recorder slots.
+    if (prefix && frame.current && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(items => {
+        if (alive && items.some(item => item.isIntersecting)) {
+          observer.disconnect(); load();
+        }
+      }, { rootMargin: '250px 0px' });
+      observer.observe(frame.current);
+    } else load();
+    return () => {
+      alive = false; observer?.disconnect();
+      if (release.current) { release.current(); release.current = null; }
+    };
+  }, [id, prefix]);
   const finish = () => { if (release.current) { const d = release.current; release.current = null; d(); } };
-  return <span className="cthumb"><Icon n="camera" />{src && !bad && <img src={src} alt="" loading="lazy"
+  return <span className="cthumb" ref={frame}><Icon n="camera" />{src && !bad && <img src={src} alt="" loading={prefix ? "eager" : "lazy"}
     onLoad={finish} onError={() => { setBad(true); finish(); }} />}</span>;
 }
 
