@@ -1,0 +1,765 @@
+package org.viora.tv;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.text.SpannableString;
+import android.text.style.ForegroundColorSpan;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.StateListDrawable;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
+import android.widget.ImageView;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.GridLayout;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.VideoView;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.time.ZonedDateTime;
+import java.time.LocalDateTime;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
+import java.util.TimeZone;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private String base = "";
+    private String cookie = "";
+    private LinearLayout root;
+    private VideoView video;
+    private String liveId;
+    private final List<WallVideo> wallPlayers = new ArrayList<>();
+    private final List<String> wallIds = new ArrayList<>();
+    private Runnable playerBack;
+    private Runnable screenBack;
+    private String nvrJob;
+    private String nvrCam;
+    private boolean nvrFlow;
+    private final Handler handler = new Handler();
+    private volatile int generation;
+    private JSONObject state;
+    private Runnable resumePlayback;
+    private Runnable pendingResume;
+    private final ExecutorService queue = Executors.newSingleThreadExecutor();
+    private final ExecutorService images = Executors.newFixedThreadPool(3);
+    private Runnable tourStep;
+    private boolean touring;
+    private boolean wallSound;
+    private JSONObject selectedCam;
+    private final Map<String, MediaPlayer> wallMedia = new HashMap<>();
+    private View wallHeader, wallDock, wallFirst;
+    private boolean edgeChrome;
+    private boolean fullMuted = true;
+    private MediaPlayer fullMedia;
+    private Runnable hideControls;
+    private int wallPage;
+    private JSONArray archiveSegments;
+    private ArchiveTimeline archiveTimeline;
+    private TextView archiveClock;
+    private double archiveTime;
+    private int archiveIndex = -1, archiveOffset;
+    private boolean archivePrepared, archiveMuted = true, archiveClip, archiveClipLoading;
+    private double archiveSourceStart, archiveSourceEnd;
+    private volatile int archiveSerial;
+    private File archiveClipFile;
+    private final ExecutorService archiveJobs = Executors.newFixedThreadPool(2);
+    private final ExecutorService statusJobs = Executors.newSingleThreadExecutor();
+    private Dialog activeDialog;
+    private float archiveSpeed = 1f;
+    private MediaPlayer archiveMedia;
+    private void clearChrome() { if (hideControls != null) handler.removeCallbacks(hideControls); hideControls = null; wallHeader = null; wallDock = null; wallFirst = null; edgeChrome = false; }
+    private void showChrome() {
+        if (wallHeader == null || wallDock == null) return;
+        boolean hidden = wallHeader.getVisibility() == View.GONE;
+        wallHeader.setVisibility(View.VISIBLE); wallDock.setVisibility(View.VISIBLE); if (archiveClock != null && edgeChrome) archiveClock.setVisibility(View.VISIBLE);
+        root.setPadding(edgeChrome ? 0 : dp(20), 0, edgeChrome ? 0 : dp(20), 0);
+        if (hidden && wallFirst != null) wallFirst.requestFocus();
+        if (hideControls != null) handler.removeCallbacks(hideControls);
+        hideControls = () -> { if (wallHeader != null && wallDock != null) { if (wallFirst != null && wallDock.hasFocus()) wallFirst.requestFocus(); wallHeader.setVisibility(View.GONE); wallDock.setVisibility(View.GONE); if (archiveClock != null && edgeChrome) archiveClock.setVisibility(View.GONE); root.setPadding(0,0,0,0); } };
+        handler.postDelayed(hideControls, 10000);
+    }
+    private String cameraCount(int n) { int last=n%10, lastTwo=n%100; String word=lastTwo>=11&&lastTwo<=14?"камер":last==1?"камера":last>=2&&last<=4?"камеры":"камер"; return n+" "+word; }
+    private void setGuard(JSONObject value, View icon, TextView label) {
+        JSONObject settings=value.optJSONObject("settings");String arm=settings==null?"":settings.optString("arm","");String guard="away".equals(arm)?"Охрана":"home".equals(arm)?"Дома":"off".equals(arm)?"Снято":"";
+        icon.setVisibility(guard.isEmpty()?View.GONE:View.VISIBLE);label.setText(guard.isEmpty()?"":"  "+guard+"    │    ");
+    }
+    private void scheduleHeaderRefresh(TextView counter, View shield, TextView guard, int token, int previousCount) {
+        handler.postDelayed(() -> {
+            if(token!=generation||statusJobs.isShutdown())return;
+            final String origin=base, session=cookie;
+            statusJobs.execute(() -> {
+                try {
+                    HttpURLConnection c=(HttpURLConnection)new URL(origin+"/api/state").openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(5000);c.setReadTimeout(10000);c.setRequestProperty("Cookie",session);
+                    ByteArrayOutputStream body=new ByteArrayOutputStream();try {if(c.getResponseCode()!=200)throw new Exception();try(InputStream in=c.getInputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(body.size()+n>5_000_000)throw new Exception();body.write(b,0,n);}}}finally{c.disconnect();}JSONObject fresh=new JSONObject(body.toString("UTF-8"));
+                    runOnUiThread(() -> {if(token!=generation)return; if(!fresh.optBoolean("authed")){counter.setText("  Требуется вход");shield.setVisibility(View.GONE);guard.setText("");return;}
+                        JSONArray cameras=fresh.optJSONArray("cameras");JSONObject user=fresh.optJSONObject("user");boolean admin=user!=null&&"admin".equals(user.optString("role"));int total=0,known=0,online=0;
+                        if(cameras!=null)for(int i=0;i<cameras.length();i++){JSONObject cam=cameras.optJSONObject(i);if(cam==null||!cam.optBoolean("enabled",true))continue;boolean view=admin;JSONArray rights=cam.optJSONArray("rights");if(rights!=null)for(int j=0;j<rights.length();j++)if("view".equals(rights.optString(j)))view=true;if(!view)continue;total++;if(!cam.isNull("online")){known++;if(cam.optBoolean("online"))online++;}}
+                        if(total>0&&known==total){SpannableString label=new SpannableString("  ●  "+online+" из "+total+" в сети");label.setSpan(new ForegroundColorSpan(online>0?0xff32d74b:0xff88888f),2,3,0);counter.setText(label);}else counter.setText("  "+cameraCount(total)+" · проверка…");
+                        setGuard(fresh,shield,guard);state=fresh;if(selectedCam!=null)selectedCam=cameraById(selectedCam.optString("id"));wallVolume();scheduleHeaderRefresh(counter,shield,guard,token,total);
+                    });
+                } catch(Exception e) {runOnUiThread(() -> {if(token==generation){counter.setText("  "+cameraCount(previousCount)+" · нет связи");shield.setVisibility(View.GONE);guard.setText("");scheduleHeaderRefresh(counter,shield,guard,token,previousCount);}});}
+            });
+        },45000);
+    }
+    private void wallVolume() {
+        String selected = selectedCam == null ? "" : selectedCam.optString("id");
+        for (Map.Entry<String,MediaPlayer> entry : wallMedia.entrySet()) { try { float volume = wallSound && entry.getKey().equals(selected) ? 1f : 0f; entry.getValue().setVolume(volume, volume); } catch (IllegalStateException ignored) { } }
+    }
+    private void stopTourTimer() {
+        if (tourStep != null) handler.removeCallbacks(tourStep);
+        tourStep = null;
+    }
+    private void scheduleTour() {
+        if (tourStep != null) {
+            handler.removeCallbacks(tourStep);
+            handler.postDelayed(tourStep, 30000);
+        }
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            scheduleTour();
+            if (wallHeader != null && wallHeader.getVisibility() == View.GONE && event.getKeyCode() != KeyEvent.KEYCODE_BACK) { showChrome(); return true; }
+            if (wallHeader != null) showChrome();
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    private void awake(boolean on) {
+        int flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        if (on) getWindow().addFlags(flag); else getWindow().clearFlags(flag);
+    }
+    private interface Job { void run() throws Exception; }
+    private void background(Job job) { if (queue.isShutdown()) return; queue.execute(() -> { try { job.run(); } catch (Exception e) { runOnUiThread(() -> message("Ошибка: " + e.getMessage())); } }); }
+    private void message(String value) { dialog(value, "Понятно", null); }
+    private void dialog(String value, String accept, Runnable action) {
+        if (isFinishing() || isDestroyed() || (activeDialog != null && activeDialog.isShowing())) return;
+        Dialog d = new Dialog(this); activeDialog=d; d.setOnDismissListener(ignored -> { if(activeDialog==d)activeDialog=null; }); LinearLayout panel = new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL); panel.setPadding(dp(26),dp(24),dp(26),dp(22)); panel.setBackground(surface(0xff202026,24,0xff484850));
+        TextView content = text(value == null ? "Не удалось выполнить действие" : value, 20, Color.WHITE); panel.addView(content);
+        LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.END); LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1,-2);rp.topMargin=dp(18);panel.addView(row,rp);
+        if (action != null) { Button cancel=new Button(this);cancel.setText("Отмена");row.addView(cancel);cancel.setOnClickListener(v -> d.dismiss()); }
+        Button yes=new Button(this);yes.setText(accept);row.addView(yes);yes.setOnClickListener(v -> { d.dismiss(); if(action!=null)action.run(); });
+        d.setContentView(panel); if(d.getWindow()!=null){d.getWindow().setBackgroundDrawableResource(android.R.color.transparent);d.getWindow().setLayout(Math.min(dp(560),getResources().getDisplayMetrics().widthPixels-dp(60)),-2);} d.show(); yes.requestFocus();
+    }
+    @Override public void onCreate(Bundle b) { super.onCreate(b); File[] stale=getCacheDir().listFiles((dir,name) -> name.startsWith("archive-temp-") && name.endsWith(".mp4")); if(stale!=null)for(File file:stale)file.delete(); base = getPreferences(0).getString("server", ""); cookie = getPreferences(0).getString("session", ""); if (base.isEmpty()) connect(); else load(); }
+    private void page(String title) {
+        stopTourTimer(); clearChrome(); awake(false);
+        generation++;
+        resumePlayback = null;
+        playerBack = null;
+        screenBack = null;
+        nvrFlow = false;
+        cancelNvr();
+        stopVideo();
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(36, 24, 36, 24); root.setBackgroundColor(0xff090a0e);
+        TextView heading = new TextView(this); heading.setText(title); heading.setTextColor(Color.WHITE); heading.setTextSize(25); root.addView(heading); setContentView(root);
+    }
+    private Button button(LinearLayout box, String text, Runnable click) { Button b = new Button(this); b.setText(text); b.setTextSize(17); b.setAllCaps(false); b.setOnClickListener(v -> click.run()); if (box.getOrientation()==LinearLayout.VERTICAL) { LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(52));p.setMargins(0,dp(4),0,dp(4));box.addView(b,p); } else box.addView(b); if (!root.hasFocus()) b.requestFocus(); return b; }
+    private LinearLayout optionsPanel() { ScrollView scroll=new ScrollView(this); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); LinearLayout outer=new LinearLayout(this);outer.setGravity(Gravity.CENTER_HORIZONTAL);scroll.addView(outer);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);outer.addView(panel,new LinearLayout.LayoutParams(Math.min(dp(700),getResources().getDisplayMetrics().widthPixels-dp(96)),-2));return panel; }
+    private EditText field(LinearLayout box, String hint, boolean secret) { EditText e = new EditText(this); e.setSingleLine(); e.setHint(hint); e.setTextColor(Color.WHITE); e.setHintTextColor(Color.LTGRAY); if (secret) e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD); box.addView(e); return e; }
+    private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    private GradientDrawable surface(int color, int radius, int stroke) {
+        GradientDrawable d = new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius));
+        if (stroke != 0) d.setStroke(dp(1), stroke); return d;
+    }
+    private TextView text(String value, int size, int color) { TextView t = new TextView(this); t.setText(value); t.setTextColor(color); t.setTextSize(size); return t; }
+    private void immersive() { getWindow().getDecorView().setSystemUiVisibility(5894 | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY); }
+    private LinearLayout brandBar(String subtitle) {
+        LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo = new ImageView(this); logo.setImageResource(R.drawable.viora_icon); row.addView(logo, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        TextView name = text("Viora", 27, Color.WHITE); name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-2, -2); np.setMargins(dp(10), 0, dp(18), 0); row.addView(name, np);
+        if (subtitle != null && !subtitle.isEmpty()) { TextView sub = text("│  " + subtitle, 20, Color.WHITE); row.addView(sub); }
+        return row;
+    }
+    private Button roundKey(String value) {
+        Button b = new Button(this); b.setBackgroundResource(R.drawable.tv_key); b.setText(value); b.setTextSize(25); b.setAllCaps(false); b.setPadding(0,0,0,0);
+        b.setMinWidth(0); b.setMinHeight(0); return b;
+    }
+    private void textLink(LinearLayout parent, String icon, String title, Runnable action) {
+        LinearLayout link=new LinearLayout(this);link.setGravity(Gravity.CENTER_VERTICAL);link.setPadding(dp(6),dp(8),dp(14),dp(8));link.setFocusable(true);link.setClickable(true);link.setContentDescription(title);parent.addView(link);
+        TvIcon glyph=new TvIcon(this,icon);glyph.setSelected(true);link.addView(glyph,new LinearLayout.LayoutParams(dp(19),dp(19)));TextView label=text("  "+title,16,0xff68a4ff);link.addView(label);
+        link.setOnFocusChangeListener((v,focused) -> link.setBackground(focused?surface(0xff25354f,18,0xff4b93ff):null));link.setOnClickListener(v -> action.run());
+    }
+    private void connect() {
+        state = null; page(""); root.removeAllViews(); root.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xff050507,0xff0c111b,0xff17171d})); immersive(); root.setPadding(dp(56), dp(36), dp(56), dp(32));
+        screenBack = this::finish;
+        LinearLayout header = brandBar(null); View headerSpace=new View(this);header.addView(headerSpace,new LinearLayout.LayoutParams(0,1,1));TextView serverStatus=text(base.isEmpty()?"Сервер не указан":"Проверяем сервер…",16,0xffb7b7c0);header.addView(serverStatus);root.addView(header, new LinearLayout.LayoutParams(-1, dp(50)));
+        if(!base.isEmpty()){int token=generation;background(() -> {try{request("GET","/api/state",null);runOnUiThread(() -> {if(token==generation){SpannableString status=new SpannableString("Сервер  ●");status.setSpan(new ForegroundColorSpan(0xff32d74b),8,9,0);serverStatus.setText(status);}});}catch(Exception e){runOnUiThread(() -> {if(token==generation)serverStatus.setText("Сервер недоступен");});}});}
+        LinearLayout body = new LinearLayout(this); body.setGravity(Gravity.CENTER_VERTICAL); root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout copy = new LinearLayout(this); copy.setOrientation(LinearLayout.VERTICAL); body.addView(copy, new LinearLayout.LayoutParams(0, -2, 6));
+        TextView title = text("Вход по коду", 46, Color.WHITE); title.setTypeface(Typeface.DEFAULT, Typeface.BOLD); copy.addView(title);
+        TextView guide = text("На телефоне открой Viora: Настройки → Пользователи → Android TV. Получи код и введи его здесь.", 18, 0xffc6c6d0); guide.setPadding(0, dp(14), dp(20), dp(25)); copy.addView(guide);
+        LinearLayout slots = new LinearLayout(this); copy.addView(slots); List<TextView> digits = new ArrayList<>(); StringBuilder code = new StringBuilder();
+        int width = Math.max(dp(25), Math.min(dp(56), (getResources().getDisplayMetrics().widthPixels - dp(200)) / 18));
+        for (int i = 0; i < 8; i++) { TextView d = text("", 25, Color.WHITE); d.setGravity(Gravity.CENTER); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(width, dp(66)); p.setMargins(0,0,dp(i == 3 ? 12 : 5),0); slots.addView(d,p); digits.add(d); }
+        Runnable refresh = () -> { for (int i = 0; i < digits.size(); i++) { TextView d = digits.get(i); d.setText(i < code.length() ? String.valueOf(code.charAt(i)) : ""); d.setBackground(surface(i == code.length() ? 0xff102643 : 0xff25252d, 10, i == code.length() ? 0xff4b93ff : 0xff3d3d47)); } };
+        refresh.run(); TextView hint = text("◷  Код действует 2 минуты", 16, 0xffa6a6b0); hint.setPadding(0,dp(16),0,dp(24)); copy.addView(hint);
+        LinearLayout links = new LinearLayout(this); copy.addView(links); textLink(links,"key","Войти с паролем",this::passwordScreen); textLink(links,"wifi",base.isEmpty() ? "Указать сервер" : "Сменить сервер",this::serverScreen);
+        LinearLayout pad = new LinearLayout(this); pad.setOrientation(LinearLayout.VERTICAL); pad.setGravity(Gravity.CENTER); body.addView(pad, new LinearLayout.LayoutParams(0, -2, 4));
+        String[][] keys = {{"1","2","3"},{"4","5","6"},{"7","8","9"},{"⌫","0","✓"}}; int size = Math.max(dp(42), Math.min(dp(80), (getResources().getDisplayMetrics().heightPixels - dp(180)) / 4));
+        Button first = null;
+        for (String[] line : keys) { LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER); pad.addView(row); for (String key : line) {
+            Button b = roundKey(key); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(size, size); p.setMargins(dp(5),dp(5),dp(5),dp(5)); row.addView(b,p); if (first == null) first = b;
+            b.setOnClickListener(v -> { if ("⌫".equals(key)) { if (code.length() > 0) code.deleteCharAt(code.length()-1); refresh.run(); } else if ("✓".equals(key)) { if (base.isEmpty()) { serverScreen(); return; } if (code.length() != 8) { message("Введите восьмизначный код"); return; } String token = code.toString(); background(() -> { JSONObject result = request("POST", "/api/tv/pair", new JSONObject().put("code", token)); if (!result.optBoolean("ok") || cookie.isEmpty()) throw new Exception("Вход не выполнен"); getPreferences(0).edit().putString("server",base).putString("session",cookie).apply(); runOnUiThread(this::load); }); } else { if (code.length() < 8) code.append(key); refresh.run(); } });
+        } }
+        if (first != null) { first.setFocusableInTouchMode(true); first.requestFocus(); }
+    }
+    private void serverScreen() {
+        page("Сервер Viora"); immersive(); screenBack = this::connect; LinearLayout form=optionsPanel();
+        TextView help = text("Укажите локальный IP и порт или HTTPS-адрес сервера", 18, 0xffc6c6d0); form.addView(help);
+        EditText address = field(form, "Адрес сервера", false); address.setText(base); address.requestFocus();
+        button(form, "Продолжить", () -> { try { String next = validateServer(address.getText().toString().trim()); if (!next.equals(base)) { cookie = ""; getPreferences(0).edit().remove("session").apply(); } base = next; getPreferences(0).edit().putString("server",base).apply(); connect(); } catch (Exception e) { message(e.getMessage()); } });
+        button(form, "Назад", this::connect);
+    }
+    private void passwordScreen() {
+        page("Вход с паролем"); immersive(); screenBack = this::connect;
+        LinearLayout form = optionsPanel();
+        if (base.isEmpty()) { button(form, "Указать сервер", this::serverScreen); }
+        EditText name = field(form, "Имя зрителя", false); name.setText("admin"); EditText password = field(form, "Пароль", true); EditText factor = field(form, "Код защиты, если включена", false);
+        button(form, "Войти", () -> { if (base.isEmpty()) { serverScreen(); return; } String user = name.getText().toString().trim(), pass = password.getText().toString(), code = factor.getText().toString(); background(() -> { JSONObject result = request("POST", "/api/login", new JSONObject().put("name",user).put("password",pass).put("code",code)); if (result.optBoolean("needCode")) { runOnUiThread(() -> message("Введите код защиты и повторите вход")); return; } if (!result.optBoolean("ok") || cookie.isEmpty()) throw new Exception("Вход не выполнен"); getPreferences(0).edit().putString("server",base).putString("session",cookie).apply(); runOnUiThread(this::load); }); });
+        button(form, "Назад", this::connect);
+    }
+    static String validateServer(String raw) throws Exception {
+        if (raw.matches("[0-9.]+(:[0-9]{1,5})?/?")) raw = "http://" + raw;
+        Uri u = Uri.parse(raw); String scheme = u.getScheme(); String host = u.getHost();
+        if (host == null || u.getUserInfo() != null || u.getQuery() != null || u.getFragment() != null || (u.getPath() != null && !u.getPath().isEmpty() && !"/".equals(u.getPath()))) throw new Exception("Укажите адрес сервера без пути");
+        if ("http".equalsIgnoreCase(scheme)) {
+            if (!host.matches("[0-9.]+")) throw new Exception("HTTP разрешён только для локального IP");
+            InetAddress ip = InetAddress.getByName(host); if (!(ip.isSiteLocalAddress() || ip.isLoopbackAddress())) throw new Exception("HTTP разрешён только для локального IP");
+        } else if (!"https".equalsIgnoreCase(scheme)) throw new Exception("Используйте HTTPS или локальный HTTP");
+        return raw.endsWith("/") ? raw.substring(0, raw.length() - 1) : raw;
+    }
+    private JSONObject request(String method, String path, JSONObject body) throws Exception {
+        HttpURLConnection c = (HttpURLConnection)new URL(base + path).openConnection(); c.setInstanceFollowRedirects(false); c.setConnectTimeout(10000); c.setReadTimeout(20000); c.setRequestMethod(method); if (!cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+        if (body != null) { c.setDoOutput(true); c.setRequestProperty("Content-Type", "application/json"); c.getOutputStream().write(body.toString().getBytes(StandardCharsets.UTF_8)); }
+        int status = c.getResponseCode(); String set = c.getHeaderField("Set-Cookie"); if (set != null && set.contains("=")) cookie = set.split(";", 2)[0];
+        InputStream input = status < 400 ? c.getInputStream() : c.getErrorStream(); ByteArrayOutputStream out = new ByteArrayOutputStream(); byte[] buf = new byte[4096]; int n; while (input != null && (n = input.read(buf)) != -1) { out.write(buf, 0, n); if (out.size() > 5_000_000) throw new Exception("Слишком большой ответ"); } c.disconnect();
+        JSONObject response = new JSONObject(out.toString("UTF-8")); if (status >= 400) throw new Exception(response.optString("error", "HTTP " + status)); return response;
+    }
+    private void load() {
+        page("Подключение…");
+        background(() -> {
+            try {
+                JSONObject s = request("GET", "/api/state", null);
+                if (!s.optBoolean("authed")) { runOnUiThread(this::connect); return; }
+                state = s; runOnUiThread(() -> wall(0));
+            } catch (Exception e) {
+                runOnUiThread(() -> { page("Сервер недоступен"); button(root, "Повторить", this::load); button(root, "Изменить сервер", this::connect); });
+            }
+        });
+    }
+    private boolean right(JSONObject camera, String name) { if ("admin".equals(state.optJSONObject("user").optString("role"))) return true; JSONArray a = camera.optJSONArray("rights"); if (a != null) for (int i = 0; i < a.length(); i++) if (name.equals(a.optString(i))) return true; return false; }
+    private void cameras() {
+        page("Viora · камеры");
+        touring = false;
+        screenBack = this::finish;
+        resumePlayback = this::load;
+        LinearLayout row = new LinearLayout(this); root.addView(row); button(row, "Видеостена", () -> wall(0)); button(row, "Обновить", this::load); button(row, "Сервер / выйти", () -> { cookie = ""; getPreferences(0).edit().remove("session").apply(); connect(); }); button(row, "Обновление приложения", this::checkUpdate);
+        int width = getResources().getDisplayMetrics().widthPixels;
+        int cols = width >= 1152 ? 4 : 3;
+        int tileWidth = Math.max(100, (width - 100) / cols - 10);
+        ScrollView scroll = new ScrollView(this); root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        GridLayout grid = new GridLayout(this); grid.setColumnCount(cols); scroll.addView(grid);
+        JSONArray cameras = state.optJSONArray("cameras"); if (cameras == null || cameras.length() == 0) { TextView t = new TextView(this); t.setTextColor(Color.WHITE); t.setText("Нет доступных камер"); grid.addView(t); return; }
+        for (int i = 0; i < cameras.length(); i++) {
+            JSONObject cam = cameras.optJSONObject(i); if (cam == null) continue;
+            LinearLayout tile = new LinearLayout(this); tile.setOrientation(1); tile.setPadding(5, 5, 5, 5); grid.addView(tile);
+            ImageView image = new ImageView(this); image.setBackgroundColor(Color.rgb(38, 48, 69)); image.setScaleType(ImageView.ScaleType.CENTER_CROP); tile.addView(image, new LinearLayout.LayoutParams(tileWidth, tileWidth * 9 / 16));
+            Button b = new Button(this); b.setText(cam.optString("name", "Камера")); b.setWidth(tileWidth); b.setSingleLine(true); b.setEllipsize(android.text.TextUtils.TruncateAt.END); b.setAllCaps(false); b.setOnClickListener(v -> cameraMenu(cam)); tile.addView(b);
+            if (right(cam, "view")) thumbnail(cam.optString("id"), image, generation);
+        }
+    }
+    private void thumbnail(String id, ImageView image, int page) {
+        if (!id.matches("[0-9a-f]{8}") || page != generation || images.isShutdown()) return;
+        if (image.getVisibility() != View.VISIBLE) {
+            handler.postDelayed(() -> thumbnail(id, image, page), 15000);
+            return;
+        }
+        final String origin = base, session = cookie;
+        images.execute(() -> {
+            if (page != generation) return;
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection)new URL(origin + "/api/cameras/" + id + "/snapshot.jpg").openConnection();
+                c.setInstanceFollowRedirects(false); c.setConnectTimeout(5000); c.setReadTimeout(10000);
+                c.setRequestProperty("Cookie", session);
+                if (c.getResponseCode() == 200) {
+                    ByteArrayOutputStream body = new ByteArrayOutputStream();
+                    try (InputStream in = c.getInputStream()) {
+                        int n; byte[] buf = new byte[16384];
+                        while ((n = in.read(buf)) != -1) {
+                            if (page != generation || body.size() + n > 5000000) return;
+                            body.write(buf, 0, n);
+                        }
+                    }
+                    byte[] data = body.toByteArray();
+                    BitmapFactory.Options options = new BitmapFactory.Options();
+                    options.inJustDecodeBounds = true;
+                    BitmapFactory.decodeByteArray(data, 0, data.length, options);
+                    if (options.outWidth < 1 || options.outHeight < 1 || options.outWidth > 16384 || options.outHeight > 16384) return;
+                    options.inJustDecodeBounds = false;
+                    options.inSampleSize = 1;
+                    while (options.outWidth / options.inSampleSize > 960 || options.outHeight / options.inSampleSize > 540) options.inSampleSize *= 2;
+                    Bitmap bitmap = BitmapFactory.decodeByteArray(data, 0, data.length, options);
+                    if (bitmap != null) runOnUiThread(() -> { if (page == generation) image.setImageBitmap(bitmap); });
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+                if (page == generation) handler.postDelayed(() -> thumbnail(id, image, page), 15000);
+            }
+        });
+    }
+    private GradientDrawable wallBorder(boolean focused) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(Color.TRANSPARENT);
+        shape.setStroke(dp(focused ? 4 : 1), focused ? 0xff3d8bff : 0xff303035);
+        shape.setCornerRadius(dp(12));
+        return shape;
+    }
+    private void wall(int pageNumber) {
+        List<JSONObject> available = new ArrayList<>();
+        JSONArray all = state.optJSONArray("cameras");
+        if (all != null) for (int i = 0; i < all.length(); i++) {
+            JSONObject cam = all.optJSONObject(i);
+            if (cam != null && cam.optBoolean("enabled", true) && right(cam, "view")) available.add(cam);
+        }
+        WallLayout layout = new WallLayout(getPreferences(0).getInt("wallSide", 2),
+                available.size(), pageNumber, state.optInt("liveLimit", 8));
+        final int index = layout.index, pages = layout.pages, side = layout.side;
+        if (pages <= 1) touring = false;
+        page(""); root.removeAllViews(); root.setPadding(dp(20),0,dp(20),0); root.setBackgroundColor(Color.BLACK);
+        wallPage = index;
+        JSONObject recorderSettings = state.optJSONObject("settings"); String recorderName = recorderSettings == null ? "" : recorderSettings.optString("name", ""); LinearLayout header = brandBar(recorderName.isEmpty() ? "Регистратор" : recorderName);
+        header.setGravity(Gravity.CENTER_VERTICAL); int online = 0, known = 0; for (JSONObject c : available) if (!c.isNull("online")) { known++; if (c.optBoolean("online")) online++; }
+        TextView counter = text("",15,0xffaaaab3); if (known == available.size() && known > 0) { SpannableString count = new SpannableString("  ●  " + online + " из " + available.size() + " в сети"); count.setSpan(new ForegroundColorSpan(online > 0 ? 0xff32d74b : 0xff88888f),2,3,0); counter.setText(count); } else counter.setText("  " + cameraCount(available.size()) + " · проверка…"); header.addView(counter); View gap = new View(this); header.addView(gap,new LinearLayout.LayoutParams(0,1,1));
+        TvIcon shield = new TvIcon(this,"shield"); header.addView(shield,new LinearLayout.LayoutParams(dp(19),dp(19))); TextView guardText=text("",16,0xffc7c7cf);header.addView(guardText); setGuard(state,shield,guardText);
+        TextView clock = text(android.text.format.DateFormat.format("HH:mm", System.currentTimeMillis()).toString(),22,Color.WHITE); header.addView(clock); root.addView(header,new LinearLayout.LayoutParams(-1,dp(56))); wallHeader = header;
+        int clockToken = generation; Runnable updateTime = new Runnable() { public void run() { if (clockToken == generation && wallHeader == header) { clock.setText(android.text.format.DateFormat.format("HH:mm", System.currentTimeMillis())); handler.postDelayed(this,30000); } } }; handler.postDelayed(updateTime,30000);
+        scheduleHeaderRefresh(counter,shield,guardText,clockToken,available.size());
+        screenBack = this::finish;
+        if (available.isEmpty()) {
+            TextView empty = new TextView(this); empty.setText("Нет доступных камер для просмотра");
+            empty.setTextColor(Color.WHITE); empty.setTextSize(20); root.addView(empty);
+            button(root, "Камеры", this::cameras);
+            return;
+        }
+        awake(true);
+        getWindow().getDecorView().setSystemUiVisibility(5894 | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        resumePlayback = () -> wall(index);
+        int token = generation;
+        int limit = layout.streams;
+        LinearLayout rows = new LinearLayout(this); rows.setOrientation(LinearLayout.VERTICAL);
+        root.addView(rows, new LinearLayout.LayoutParams(-1, 0, 1));
+        for (int row = 0; row < side; row++) {
+            LinearLayout line = new LinearLayout(this); line.setOrientation(LinearLayout.HORIZONTAL);
+            rows.addView(line, new LinearLayout.LayoutParams(-1, 0, 1));
+            for (int col = 0; col < side; col++) {
+                int slot = row * side + col, position = layout.first + slot;
+                FrameLayout cell = new FrameLayout(this);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1); lp.setMargins(5, 5, 5, 5); line.addView(cell, lp);
+                cell.setBackground(surface(0xff17171b,12,0)); cell.setClipToOutline(true);
+                if (position >= available.size()) continue;
+                JSONObject cam = available.get(position); String id = cam.optString("id");
+                if (!id.matches("[0-9a-f]{8}")) continue;
+                ImageView preview = new ImageView(this); preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                cell.addView(preview, new FrameLayout.LayoutParams(-1, -1));
+                TextView label = new TextView(this); JSONObject rec = cam.optJSONObject("rec"); boolean recording = rec != null && "recording".equals(rec.optString("state")); SpannableString cameraName = new SpannableString((recording ? "●  " : "") + cam.optString("name", "Камера")); if (recording) cameraName.setSpan(new ForegroundColorSpan(0xffff453a),0,1,0); label.setText(cameraName); label.setTextSize(side == 2 ? 20 : 15); label.setTextColor(Color.WHITE); label.setPadding(dp(12), dp(28), dp(12), dp(8)); label.setSingleLine(true); label.setEllipsize(android.text.TextUtils.TruncateAt.END); label.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00000000,0xdd000000}));
+                cell.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+                TextView status = new TextView(this); status.setText(slot < limit ? "Подключение…" : "◉ Снимок"); status.setTextSize(side == 2 ? 15 : 12); status.setTextColor(Color.WHITE); status.setPadding(dp(10), dp(4), dp(10), dp(8)); status.setSingleLine(true);
+                cell.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
+                cell.setFocusable(true); cell.setClickable(true); cell.setContentDescription(cam.optString("name", "Камера")); cell.setForeground(wallBorder(false));
+                cell.setOnFocusChangeListener((v, focused) -> { cell.setForeground(wallBorder(focused)); if (focused) { selectedCam = cam; wallVolume(); } });
+                cell.setOnClickListener(v -> live(cam, () -> wall(index)));
+                if (slot == 0) { wallFirst = cell; selectedCam = cam; cell.requestFocus(); }
+                thumbnail(id, preview, token);
+                if (slot >= limit) continue;
+                WallVideo player = new WallVideo(this);
+                cell.addView(player, 0, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+                wallPlayers.add(player); wallIds.add(id);
+                background(() -> {
+                    try {
+                        if (generation != token) return;
+                        JSONObject result = request("POST", "/api/cameras/" + id + "/live", new JSONObject().put("quality", "sub"));
+                        String path = result.getString("url");
+                        if (!path.matches("/live/[0-9a-f]{8}(-s)?/index\\.m3u8")) throw new Exception("Неверный поток");
+                        runOnUiThread(() -> {
+                            if (generation != token) return;
+                            Map<String,String> headers = new HashMap<>(); headers.put("Cookie", cookie);
+                            final boolean[] finished = {false};
+                            player.start(Uri.parse(base + path), headers, new WallVideo.Listener() {
+                                public void prepared(MediaPlayer mp) { if (generation == token) { wallMedia.put(id,mp); wallVolume(); } }
+                                public void frame() { if (generation == token) { finished[0]=true; preview.setVisibility(View.INVISIBLE); status.setText(""); status.setVisibility(View.GONE); } }
+                                public void error() { finished[0]=true; player.post(player::stop); if (generation == token) { wallMedia.remove(id); preview.setVisibility(View.VISIBLE); status.setVisibility(View.VISIBLE); status.setText("Снимок · видео недоступно"); stopLive(id); } }
+                            });
+                            handler.postDelayed(() -> { if (generation == token && !finished[0]) { finished[0] = true; player.stop(); wallMedia.remove(id); preview.setVisibility(View.VISIBLE); status.setText("Снимок · видео недоступно"); stopLive(id); } }, 20000);
+                        });
+                    } catch (Exception e) {
+                        runOnUiThread(() -> { if (generation == token) status.setText("Снимок · поток недоступен"); });
+                    }
+                });
+            }
+        }
+        LinearLayout holder = new LinearLayout(this); holder.setGravity(Gravity.CENTER); root.addView(holder,new LinearLayout.LayoutParams(-1,dp(88))); wallDock = holder;
+        LinearLayout nav = new LinearLayout(this); nav.setPadding(dp(6),dp(5),dp(6),dp(5)); nav.setGravity(Gravity.CENTER); nav.setBackground(surface(0xff1d1d21, 40, 0xff48484d)); holder.addView(nav);
+        dockButton(nav, "view", "Просмотр", () -> { if (hideControls != null) hideControls.run(); });
+        dockButton(nav, "grid", "Сетка", () -> gridOptions(layout));
+        dockButton(nav, "archive", "Архив", () -> { JSONObject cam = selectedCam; if (cam == null || !right(cam,"archive")) message("Нет доступа к архиву этой камеры"); else days(cam); });
+        dockButton(nav, "events", "События", this::eventsScreen);
+        final LinearLayout[] soundItem = new LinearLayout[1]; soundItem[0] = dockButton(nav, "sound", wallSound ? "Звук вкл." : "Звук", () -> { wallSound = !wallSound; wallVolume(); ((TextView)soundItem[0].getChildAt(1)).setText(wallSound ? "Звук вкл." : "Звук"); });
+        dockButton(nav, "settings", "Настройки", () -> wallSettings(layout));
+        showChrome(); startTour(layout, token);
+    }
+    private LinearLayout dockButton(LinearLayout dock, String icon, String title, Runnable action) {
+        LinearLayout item = new LinearLayout(this); item.setOrientation(LinearLayout.VERTICAL); item.setGravity(Gravity.CENTER); item.setFocusable(true); item.setClickable(true); item.setContentDescription(title);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(108),dp(68)); p.setMargins(dp(2),0,dp(2),0); dock.addView(item,p);
+        TvIcon glyph = new TvIcon(this, icon); item.addView(glyph,new LinearLayout.LayoutParams(dp(25),dp(25)));
+        TextView label = text(title,14,Color.WHITE); label.setGravity(Gravity.CENTER); item.addView(label);
+        boolean active = ("view".equals(icon) && getPreferences(0).getInt("wallSide",2) == 2) || ("grid".equals(icon) && getPreferences(0).getInt("wallSide",2) > 2);
+        if (active) { item.setBackground(surface(0xff38383e,35,0)); glyph.setSelected(true); label.setTextColor(0xff68a4ff); }
+        item.setOnFocusChangeListener((v, focused) -> { item.setBackground(focused || active ? surface(0xff424249,35,0) : null); glyph.setSelected(focused || active); glyph.invalidate(); label.setTextColor(focused || active ? 0xff68a4ff : Color.WHITE); });
+        item.setOnClickListener(v -> action.run()); return item;
+    }
+    private void gridOptions(WallLayout layout) {
+        page("Сетка камер"); immersive(); screenBack = () -> wall(layout.index); LinearLayout panel=optionsPanel();
+        TextView hint = text("Выберите количество камер на экране", 19, 0xffb7b7c0); panel.addView(hint);
+        for (int n = 2; n <= 4; n++) { final int side = n; button(panel, n + " × " + n + "   ·   " + n*n + (n == 2 ? " камеры" : " камер"), () -> { getPreferences(0).edit().putInt("wallSide",side).apply(); wall(layout.first / (side*side)); }); }
+        if (layout.pages > 1) { button(panel,"Предыдущая страница",() -> wall((layout.index + layout.pages - 1) % layout.pages)); button(panel,"Следующая страница",() -> wall(layout.next())); button(panel,touring ? "Выключить тур" : "Тур · каждые 30 с",() -> { touring = !touring; wall(layout.index); }); }
+        button(panel,"Назад",() -> wall(layout.index));
+    }
+    private void wallSettings(WallLayout layout) {
+        page("Настройки"); immersive(); screenBack = () -> wall(layout.index); LinearLayout panel=optionsPanel();
+        button(panel,"Сетка и страницы",() -> gridOptions(layout));
+        button(panel,"Обновить список камер",this::load);
+        button(panel,"Обновление приложения",this::checkUpdate);
+        button(panel,"Сменить сервер или выйти",() -> { cookie = ""; getPreferences(0).edit().remove("session").apply(); connect(); });
+        button(panel,"Назад",() -> wall(layout.index));
+    }
+    private Button wallButton(LinearLayout nav, String text, Runnable action) {
+        Button b = button(nav, text, action);
+        b.setTextSize(16); b.setAllCaps(false); b.setSingleLine(true);
+        return b;
+    }
+    private void startTour(WallLayout layout, int token) {
+        stopTourTimer();
+        if (!touring || layout.pages == 1) return;
+        tourStep = () -> { if (generation == token && touring) wall(layout.next()); };
+        scheduleTour();
+    }
+    private void cameraMenu(JSONObject cam) {
+        page(cam.optString("name", "Камера")); screenBack=() -> wall(wallPage); int page = generation;
+        if (right(cam, "view")) button(root, "Прямой эфир", () -> live(cam));
+        if (right(cam, "archive")) {
+            button(root, "Архив Viora", () -> days(cam));
+            String cid = cam.optString("id");
+            if (cid.matches("[0-9a-f]{8}")) background(() -> {
+                try {
+                    JSONObject cap = request("GET", "/api/archive/" + cid + "/nvr", null);
+                    if (cap.optBoolean("supported")) runOnUiThread(() -> { if (page == generation) button(root, "Архив регистратора", () -> nvrScreen(cam, cap)); });
+                } catch (Exception ignored) { }
+            });
+        }
+        button(root, "Назад к камерам", () -> wall(wallPage));
+    }
+    private void cancelNvr() {
+        String id = nvrJob, cid = nvrCam; nvrJob = null; nvrCam = null;
+        if (id != null && cid != null) deleteNvr(cid, id);
+    }
+    private void deleteNvr(String cid, String id) {
+        if (!cid.matches("[0-9a-f]{8}") || !id.matches("[0-9a-f]{24}")) return;
+        background(() -> { try { request("DELETE", "/api/archive/" + cid + "/nvr/" + id, null); } catch (Exception ignored) { } });
+    }
+    private void nvrScreen(JSONObject cam, JSONObject cap) {
+        page("Архив регистратора"); nvrFlow = true; screenBack = () -> cameraMenu(cam);
+        LinearLayout form = optionsPanel();
+        TextView note = new TextView(this); note.setTextColor(Color.WHITE); note.setTextSize(18);
+        String zone = ZoneId.systemDefault().getId();
+        note.setText("Часовой пояс телевизора: " + zone + ". " + ("dahua".equals(cap.optString("family")) ? "Для Dahua укажите время по часам регистратора." : "Время указывается в часовом поясе телевизора.") + " Фрагмент до 60 секунд, без звука."); form.addView(note);
+        button(form, "Последняя минута", () -> nvrStart(cam, cap, ZonedDateTime.now().minusMinutes(1)));
+        button(form, "5 минут назад", () -> nvrStart(cam, cap, ZonedDateTime.now().minusMinutes(5)));
+        button(form, "Выбрать дату и время", () -> nvrManual(cam, cap));
+        button(form, "Назад", () -> cameraMenu(cam));
+    }
+    private void nvrManual(JSONObject cam, JSONObject cap) {
+        page("Дата и время регистратора"); immersive(); nvrFlow=true; screenBack=() -> nvrScreen(cam,cap); LinearLayout form=optionsPanel();
+        TextView hint=text("Местное время телевизора: " + ZoneId.systemDefault().getId() + ("dahua".equals(cap.optString("family")) ? ". Для Dahua сверяйте часы регистратора." : ""),18,0xffc6c6d0);form.addView(hint);
+        EditText input=field(form,"ГГГГ-ММ-ДД ЧЧ:ММ",false); DateTimeFormatter fmt=DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm",Locale.US).withResolverStyle(ResolverStyle.STRICT);input.setText(ZonedDateTime.now().minusMinutes(1).format(fmt));
+        LinearLayout row=new LinearLayout(this);form.addView(row);
+        button(row,"− день",() -> shiftDate(input,fmt,-1440));button(row,"+ день",() -> shiftDate(input,fmt,1440));button(row,"− час",() -> shiftDate(input,fmt,-60));button(row,"+ час",() -> shiftDate(input,fmt,60));
+        button(form,"Получить минуту",() -> { try { LocalDateTime value=LocalDateTime.parse(input.getText().toString().trim(),fmt); ZonedDateTime selected=value.atZone(ZoneId.systemDefault()); dialog("Начало: "+selected.format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))+" · "+ZoneId.systemDefault().getId()+"\nПолучить одну минуту?","Получить",() -> nvrStart(cam,cap,selected)); } catch(Exception e) { message("Укажите дату и время в формате ГГГГ-ММ-ДД ЧЧ:ММ"); } });
+        button(form,"Назад",() -> nvrScreen(cam,cap));
+    }
+    private void shiftDate(EditText input, DateTimeFormatter fmt, int minutes) { try { input.setText(LocalDateTime.parse(input.getText().toString().trim(),fmt).plusMinutes(minutes).format(fmt)); } catch(Exception e) { message("Укажите дату и время в формате ГГГГ-ММ-ДД ЧЧ:ММ"); } }
+    private void nvrStart(JSONObject cam, JSONObject cap, ZonedDateTime start) {
+        page("Архив регистратора · получение записи…"); nvrFlow = true; screenBack = () -> nvrScreen(cam, cap);
+        TextView note = new TextView(this); note.setTextColor(Color.WHITE); note.setTextSize(20); note.setText("Получаем фрагмент. Нажмите Назад для отмены."); root.addView(note);
+        button(root, "Отмена", () -> nvrScreen(cam, cap));
+        final int token = generation; final String cid = cam.optString("id");
+        ZonedDateTime from = start.withNano(0); int seconds = Math.max(1, Math.min(60, cap.optInt("maxSeconds", 60)));
+        background(() -> {
+            try {
+                JSONObject body = new JSONObject().put("from", from.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)).put("to", from.plusSeconds(seconds).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+                String job = request("POST", "/api/archive/" + cid + "/nvr", body).getString("job");
+                if (!job.matches("[0-9a-f]{24}")) throw new Exception("Неверный ответ регистратора");
+                if (token != generation) { try { request("DELETE", "/api/archive/" + cid + "/nvr/" + job, null); } catch (Exception ignored) { } return; }
+                runOnUiThread(() -> { if (token != generation) { deleteNvr(cid, job); return; } nvrJob = job; nvrCam = cid; nvrPoll(cam, cap, cid, job, token); });
+            } catch (Exception e) { runOnUiThread(() -> { if (token == generation) nvrError(cam, cap, e.getMessage()); }); }
+        });
+    }
+    private void nvrPoll(JSONObject cam, JSONObject cap, String cid, String job, int token) {
+        handler.postDelayed(() -> {
+            if (token != generation || !job.equals(nvrJob)) return;
+            background(() -> {
+                try {
+                    JSONObject result = request("GET", "/api/archive/" + cid + "/nvr/" + job, null);
+                    runOnUiThread(() -> {
+                        if (token != generation || !job.equals(nvrJob)) return;
+                        String status = result.optString("state");
+                        if ("working".equals(status)) nvrPoll(cam, cap, cid, job, token);
+                        else if ("ready".equals(status)) play(base + "/api/archive/" + cid + "/nvr/" + job + "/video", () -> nvrScreen(cam, cap), null);
+                        else nvrError(cam, cap, result.optString("error", "Не удалось получить запись"));
+                    });
+                } catch (Exception e) { runOnUiThread(() -> { if (token == generation) nvrError(cam, cap, e.getMessage()); }); }
+            });
+        }, 1000);
+    }
+    private void nvrError(JSONObject cam, JSONObject cap, String error) {
+        page("Архив регистратора"); nvrFlow = true; screenBack = () -> nvrScreen(cam, cap);
+        TextView text = new TextView(this); text.setTextColor(Color.WHITE); text.setTextSize(20); text.setText(error == null || error.isEmpty() ? "Не удалось получить запись" : error); root.addView(text);
+        button(root, "Назад", () -> nvrScreen(cam, cap));
+    }
+    private void live(JSONObject cam) { live(cam, () -> cameraMenu(cam)); }
+    private void live(JSONObject cam, Runnable back) { selectedCam = cam; page("Подключение к камере…"); screenBack = back; String id = cam.optString("id"); int page = generation; background(() -> { JSONObject r = request("POST", "/api/cameras/" + id + "/live", new JSONObject()); String path = r.getString("url"); if (!path.matches("/live/[0-9a-f]{8}(-s)?/index\\.m3u8")) throw new Exception("Неверный адрес потока"); runOnUiThread(() -> { if (page != generation) { stopLive(id); return; } liveId = id; play(base + path, back, () -> live(cam, back)); }); }); }
+    private void eventsScreen() {
+        page("События"); immersive(); screenBack = () -> wall(wallPage); int token = generation;
+        TextView loading = text("Загружаем события…", 19, 0xffaaaab3); root.addView(loading);
+        background(() -> { try {
+            JSONArray events = request("GET", "/api/events?limit=100", null).optJSONArray("events");
+            runOnUiThread(() -> { if (token != generation) return; root.removeView(loading); ScrollView scroll = new ScrollView(this); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); scroll.addView(list);
+                if (events == null || events.length() == 0) list.addView(text("Событий пока нет",20,0xffaaaab3));
+                else for (int i=0;i<events.length();i++) { JSONObject ev=events.optJSONObject(i); if(ev==null) continue; String id=ev.optString("cam"), kind=ev.optString("kind"); JSONObject cam = cameraById(id); String label = "motion".equals(kind) ? "Движение" : "offline".equals(kind) ? "Нет связи" : "online".equals(kind) ? "На связи" : kind; double time=ev.optDouble("t",0); String when=new SimpleDateFormat("dd.MM HH:mm:ss",Locale.getDefault()).format(new Date((long)(time*1000))); button(list,when+"   ·   "+label+"   ·   "+(cam==null ? "Система" : cam.optString("name")), () -> { if(cam != null && right(cam,"archive")) archiveRequest(cam,null,Math.max(0,time-3)); else message("Нет доступа к архиву этого события"); }); }
+                button(list,"Назад",() -> wall(wallPage));
+            });
+        } catch(Exception e) { runOnUiThread(() -> { if(token==generation) { loading.setText("Не удалось загрузить события"); button(root,"Повторить",this::eventsScreen); button(root,"Назад",() -> wall(wallPage)); } }); } });
+    }
+    private JSONObject cameraById(String id) { JSONArray a=state.optJSONArray("cameras"); if(a!=null)for(int i=0;i<a.length();i++){JSONObject c=a.optJSONObject(i);if(c!=null&&id.equals(c.optString("id")))return c;}return null; }
+    private void days(JSONObject cam) { archiveRequest(cam,null,-1); }
+    private void archiveRequest(JSONObject cam, String chosen, double target) {
+        page("Архив · загрузка…"); immersive(); screenBack = () -> wall(wallPage); int token=generation; String cid=cam.optString("id");
+        background(() -> { try {
+            JSONArray days=request("GET","/api/archive/"+cid+"/days",null).optJSONArray("days");
+            if(days==null) days=new JSONArray(); String day=chosen;
+            if(day==null && target>0) day=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date((long)(target*1000)));
+            if(day==null && days.length()>0) day=days.optString(days.length()-1);
+            if(day==null || !day.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) { JSONArray finalDays=days; runOnUiThread(() -> { if(token==generation) archiveEmpty(cam,finalDays); }); return; }
+            JSONObject data=request("GET","/api/archive/"+cid+"?day="+day,null);
+            if (chosen == null && target > 0 && data.has("start") && data.has("end")) {
+                int adjustment = target < data.optDouble("start") ? -1 : target >= data.optDouble("end") ? 1 : 0;
+                if (adjustment != 0) { String adjacent = LocalDate.parse(day).plusDays(adjustment).toString(); for(int i=0;i<days.length();i++) if(adjacent.equals(days.optString(i))) { day=adjacent; data=request("GET","/api/archive/"+cid+"?day="+day,null); break; } }
+            }
+            JSONArray finalDays=days; String finalDay=day; JSONObject finalData=data;
+            runOnUiThread(() -> { if(token==generation) archiveView(cam,finalDays,finalDay,finalData,target); });
+        } catch(Exception e){runOnUiThread(() -> { if(token==generation){page("Архив недоступен");immersive();button(root,"Повторить",() -> archiveRequest(cam,chosen,target));button(root,"Назад",() -> wall(wallPage));}});} });
+    }
+    private void archiveEmpty(JSONObject cam, JSONArray days) {
+        page("Архив · " + cam.optString("name")); immersive(); screenBack=() -> wall(wallPage);
+        root.addView(text("Записей пока нет",22,0xffb5b5bf)); addNvrAction(root,cam,generation); button(root,"Назад",() -> wall(wallPage));
+    }
+    private void addNvrAction(LinearLayout container, JSONObject cam, int token) {
+        if (!right(cam,"archive")) return; String cid=cam.optString("id"); if(!cid.matches("[0-9a-f]{8}"))return;
+        background(() -> { try { JSONObject cap=request("GET","/api/archive/"+cid+"/nvr",null); if(cap.optBoolean("supported"))runOnUiThread(() -> {if(token==generation)button(container,container==root ? "Архив регистратора" : "Регистратор",() -> nvrScreen(cam,cap));}); } catch(Exception ignored){} });
+    }
+    private void archiveChooseDay(JSONObject cam, JSONArray days, String selected) {
+        page("Дата записи"); immersive(); screenBack=() -> archiveRequest(cam,selected,archiveTime);
+        ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);scroll.addView(list);
+        for(int i=days.length()-1;i>=0;i--){String day=days.optString(i);if(day.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"))button(list,day,() -> archiveRequest(cam,day,-1));}
+        button(list,"Назад",() -> archiveRequest(cam,selected,archiveTime));
+    }
+    private void archiveView(JSONObject cam, JSONArray days, String day, JSONObject data, double target) {
+        page("");root.removeAllViews();root.setPadding(0,0,0,0);root.setBackgroundColor(Color.BLACK);immersive();awake(true);
+        screenBack=() -> wall(wallPage); resumePlayback=() -> archiveRequest(cam,day,archiveTime); int token=generation;
+        archiveSegments=data.optJSONArray("segments");if(archiveSegments==null)archiveSegments=new JSONArray();JSONArray events=data.optJSONArray("events");if(events==null)events=new JSONArray();
+        archiveIndex=-1;archivePrepared=false;archiveMedia=null;archiveClip=false;archiveClipLoading=false;
+        double initial=target; if(initial<0&&archiveSegments.length()>0){JSONObject last=archiveSegments.optJSONObject(archiveSegments.length()-1);initial=last==null?0:Math.max(last.optDouble("start"),last.optDouble("end")-15);}
+        if(initial<=0)initial=data.optDouble("start",System.currentTimeMillis()/1000d); archiveTime=initial;
+        FrameLayout stage=new FrameLayout(this);root.addView(stage,new LinearLayout.LayoutParams(-1,-1));
+        video=new VideoView(this);stage.addView(video,new FrameLayout.LayoutParams(-1,-1));
+        if(archiveSegments.length()==0) { TextView noVideo=text("За этот день записей нет",22,0xffc7c7cf);noVideo.setGravity(Gravity.CENTER);stage.addView(noVideo,new FrameLayout.LayoutParams(-1,-1)); }
+        LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(40),dp(20),dp(40),dp(8));top.setBackgroundColor(0x99000000);stage.addView(top,new FrameLayout.LayoutParams(-1,dp(75),Gravity.TOP));
+        Button back=button(top,"‹",() -> wall(wallPage));back.setTextSize(25); TextView heading=text("  "+cam.optString("name","Камера")+"   │   Архив",23,Color.WHITE);heading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);top.addView(heading); View topSpace=new View(this);top.addView(topSpace,new LinearLayout.LayoutParams(0,1,1)); JSONObject settings=state.optJSONObject("settings");String arm=settings==null?"":settings.optString("arm","");String guard="away".equals(arm)?"Охрана":"home".equals(arm)?"Дома":"off".equals(arm)?"Снято":"";if(!guard.isEmpty()){TvIcon shield=new TvIcon(this,"shield");top.addView(shield,new LinearLayout.LayoutParams(dp(19),dp(19)));top.addView(text("  "+guard+"    │    ",16,Color.WHITE));}top.addView(text(android.text.format.DateFormat.format("HH:mm",System.currentTimeMillis()).toString(),22,Color.WHITE));
+        LinearLayout bottom=new LinearLayout(this);bottom.setOrientation(LinearLayout.VERTICAL);bottom.setPadding(dp(28),dp(15),dp(28),dp(16));bottom.setBackground(surface(0xe6202025,26,0xff48484d));FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(-1,dp(180),Gravity.BOTTOM);bp.setMargins(dp(36),0,dp(36),dp(22));stage.addView(bottom,bp);
+        archiveClock=text("",31,Color.WHITE);archiveClock.setTypeface(Typeface.DEFAULT,Typeface.BOLD);FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);cp.setMargins(dp(48),0,0,dp(212));stage.addView(archiveClock,cp);
+        archiveTimeline=new ArchiveTimeline(this,archiveSegments,events,archiveTime,t -> archiveSeek(cam,t,token));bottom.addView(archiveTimeline,new LinearLayout.LayoutParams(-1,dp(76)));
+        LinearLayout controls=new LinearLayout(this);controls.setGravity(Gravity.CENTER_VERTICAL);bottom.addView(controls,new LinearLayout.LayoutParams(-1,0,1));
+        button(controls,"▣  "+day,() -> archiveChooseDay(cam,days,day));View space=new View(this);controls.addView(space,new LinearLayout.LayoutParams(0,1,1));
+        button(controls,"↶ 15",() -> archiveSeek(cam,archiveTime-15,token)); Button toggle=button(controls,"Ⅱ",() -> {});toggle.setOnClickListener(v -> {if(video!=null){if(video.isPlaying()){video.pause();toggle.setText("▶");}else{video.start();toggle.setText("Ⅱ");}}});toggle.setTextSize(23);
+        button(controls,"15 ↷",() -> archiveSeek(cam,archiveTime+15,token));View space2=new View(this);controls.addView(space2,new LinearLayout.LayoutParams(0,1,1));
+        addNvrAction(controls,cam,token);
+        Button sound=button(controls,archiveMuted?"Звук выкл.":"Звук вкл.",() -> {});sound.setOnClickListener(v -> {archiveMuted=!archiveMuted;sound.setText(archiveMuted?"Звук выкл.":"Звук вкл.");if(archiveMedia!=null)try{archiveMedia.setVolume(archiveMuted?0:1,archiveMuted?0:1);}catch(IllegalStateException ignored){} });
+        Button speed=button(controls,formatSpeed(),() -> {});speed.setOnClickListener(v -> {archiveSpeed=archiveSpeed==1f?1.5f:archiveSpeed==1.5f?2f:1f;speed.setText(formatSpeed());applyArchiveSpeed();});
+        if(right(cam,"view"))button(controls,"▶  В эфир",() -> live(cam,() -> archiveRequest(cam,day,archiveTime)));
+        video.setOnPreparedListener(mp -> {
+            if(token!=generation)return;
+            int duration=mp.getDuration();
+            if(duration<=0) {
+                archivePrepared=false;
+                if(!archiveClip && archiveIndex>=0) { JSONObject part=archiveSegments.optJSONObject(archiveIndex); if(part!=null) { deferArchiveClip(cam,part,archiveTime,token); return; } }
+                message("Этот фрагмент не поддерживает перемотку"); return;
+            }
+            archiveMedia=mp;archivePrepared=true;archiveClipLoading=false;mp.setVolume(archiveMuted?0:1,archiveMuted?0:1);
+            archiveOffset=Math.min(archiveOffset,Math.max(0,duration-1000)); archiveTime=archiveSourceStart+archiveOffset/1000d;
+            if(archiveOffset>0)video.seekTo(archiveOffset);video.start();applyArchiveSpeed();
+        });
+        video.setOnCompletionListener(mp -> {
+            if(token!=generation||archiveIndex<0)return;JSONObject current=archiveSegments.optJSONObject(archiveIndex);
+            if(archiveClip && current!=null && current.optDouble("end")-archiveSourceEnd>=1) { deferArchiveClip(cam,current,archiveSourceEnd+.1,token); return; }
+            if(archiveIndex+1<archiveSegments.length()){JSONObject next=archiveSegments.optJSONObject(archiveIndex+1);if(next!=null)archiveSeek(cam,next.optDouble("start"),token);}
+        });
+        video.setOnErrorListener((mp,what,extra) -> {if(token==generation){JSONObject current=archiveIndex>=0?archiveSegments.optJSONObject(archiveIndex):null;if(!archiveClip&&current!=null)deferArchiveClip(cam,current,archiveTime,token);else message("Не удалось воспроизвести запись");}return true;});
+        edgeChrome=true;wallHeader=top;wallDock=bottom;wallFirst=archiveTimeline; showChrome();
+        archiveTimeline.requestFocus(); archiveSeek(cam,archiveTime,token); updateArchiveClock(token);
+    }
+    private String formatSpeed() { return archiveSpeed == 1f ? "1×" : archiveSpeed == 1.5f ? "1,5×" : "2×"; }
+    private void applyArchiveSpeed() { if (archiveMedia != null) try { archiveMedia.setPlaybackParams(archiveMedia.getPlaybackParams().setSpeed(archiveSpeed)); } catch (IllegalArgumentException | IllegalStateException ignored) { } }
+    private void updateArchiveClock(int token) {
+        if(token!=generation||archiveClock==null)return;
+        if(archivePrepared && video!=null && archiveIndex>=0 && video.isPlaying()) {archiveTime=archiveSourceStart+video.getCurrentPosition()/1000d;}
+        archiveClock.setText(new SimpleDateFormat("HH:mm:ss  ·  dd MMMM",new Locale("ru")).format(new Date((long)(archiveTime*1000)))); if(archiveTimeline!=null)archiveTimeline.position(archiveTime);
+        handler.postDelayed(() -> updateArchiveClock(token),500);
+    }
+    private void archiveSeek(JSONObject cam, double requested, int token) {
+        if(token!=generation||archiveSegments==null||archiveSegments.length()==0)return;
+        double[] starts=new double[archiveSegments.length()], ends=new double[archiveSegments.length()];
+        for(int i=0;i<archiveSegments.length();i++){JSONObject part=archiveSegments.optJSONObject(i);starts[i]=part==null?Double.NaN:part.optDouble("start",Double.NaN);ends[i]=part==null?Double.NaN:part.optDouble("end",Double.NaN);}
+        ArchivePosition position=ArchivePosition.find(starts,ends,requested,requested<archiveTime); if(position==null)return; int found=position.index; double time=position.time;
+        JSONObject seg=archiveSegments.optJSONObject(found);if(seg==null)return;String file=seg.optString("file");if(!file.matches("[A-Za-z0-9_./-]+")||file.contains(".."))return;
+        archiveTime=time;
+        if(found==archiveIndex && archiveClip && archiveClipLoading && time>=archiveSourceStart && time<archiveSourceEnd) { archiveOffset=(int)Math.max(0,(time-archiveSourceStart)*1000); if(archiveTimeline!=null)archiveTimeline.position(archiveTime); return; }
+        if(found==archiveIndex && archivePrepared && time>=archiveSourceStart && time<archiveSourceEnd) {
+            int duration=video.getDuration(); if(duration>0){archiveOffset=(int)Math.max(0,Math.min(Math.max(0,duration-1000),(time-archiveSourceStart)*1000));archiveTime=archiveSourceStart+archiveOffset/1000d;video.seekTo(archiveOffset);if(!video.isPlaying())video.start();}
+        } else if(found==archiveIndex && archiveClip) {
+            loadArchiveClip(cam,seg,time,token);
+        } else {
+            archiveSerial++; archiveIndex=found;archivePrepared=false;archiveClip=false;archiveClipLoading=false;archiveSourceStart=seg.optDouble("start");archiveSourceEnd=seg.optDouble("end");archiveOffset=(int)Math.max(0,Math.min(Integer.MAX_VALUE,(time-archiveSourceStart)*1000));
+            Map<String,String> headers=new HashMap<>();headers.put("Cookie",cookie);video.setVideoURI(Uri.parse(base+"/rec/"+file+"?fast=1"),headers);
+        }
+        if(archiveTimeline!=null)archiveTimeline.position(archiveTime);
+    }
+    private void deferArchiveClip(JSONObject cam, JSONObject segment, double wanted, int token) {
+        final VideoView current=video;final int serial=archiveSerial,index=archiveIndex;
+        if(current!=null)current.post(() -> {if(token==generation&&serial==archiveSerial&&video==current&&index==archiveIndex)loadArchiveClip(cam,segment,wanted,token);});
+    }
+    private void loadArchiveClip(JSONObject cam, JSONObject segment, double wanted, int token) {
+        ArchiveClipPlan plan=ArchiveClipPlan.make(segment.optDouble("start",Double.NaN),segment.optDouble("end",Double.NaN),wanted);
+        if(plan==null){message("Не удалось подготовить запись для перемотки");return;}
+        final int serial=++archiveSerial; final String cid=cam.optString("id"), origin=base, session=cookie;
+        if(!cid.matches("[0-9a-f]{8}"))return;
+        archiveClip=true;archiveClipLoading=true;archiveSourceStart=plan.from;archiveSourceEnd=plan.to;archiveTime=plan.position;archiveOffset=(int)Math.max(0,(plan.position-plan.from)*1000);video.stopPlayback();
+        archiveJobs.execute(() -> {
+            File tmp=new File(getCacheDir(),"archive-temp-"+token+"-"+serial+".mp4");HttpURLConnection connection=null;
+            try {
+                connection=(HttpURLConnection)new URL(origin+"/api/archive/"+cid+"/clip?from="+plan.from+"&to="+plan.to).openConnection();
+                connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(10000);connection.setReadTimeout(120000);connection.setRequestProperty("Cookie",session);
+                if(connection.getResponseCode()!=200)throw new Exception("Сервер не смог подготовить запись");
+                long size=0;try(InputStream in=connection.getInputStream();FileOutputStream out=new FileOutputStream(tmp)){byte[] buf=new byte[32768];int n;while((n=in.read(buf))!=-1){if(token!=generation||serial!=archiveSerial)throw new Exception("Отменено");size+=n;if(size>128_000_000)throw new Exception("Фрагмент слишком большой");out.write(buf,0,n);}}
+                if(size<1024)throw new Exception("Сервер вернул пустой фрагмент");
+                runOnUiThread(() -> { if(token!=generation||serial!=archiveSerial){tmp.delete();return;} if(archiveClipFile!=null&&!archiveClipFile.equals(tmp))archiveClipFile.delete();archiveClipFile=tmp;archiveClipLoading=false;video.setVideoPath(tmp.getAbsolutePath()); });
+            } catch(Exception e) {tmp.delete();runOnUiThread(() -> {if(token==generation&&serial==archiveSerial){archiveClipLoading=false;message(e.getMessage()==null?"Не удалось подготовить запись":e.getMessage());}});}
+            finally {if(connection!=null)connection.disconnect();}
+        });
+    }
+    private void play(String url, Runnable back, Runnable resume) {
+        resumePlayback = resume; playerBack = back;
+        root.removeAllViews(); root.setPadding(0,0,0,0); root.setBackgroundColor(Color.BLACK); immersive(); awake(true); edgeChrome = true;
+        FrameLayout stage = new FrameLayout(this); root.addView(stage,new LinearLayout.LayoutParams(-1,-1));
+        video = new VideoView(this); stage.addView(video,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout top = new LinearLayout(this); top.setPadding(dp(35),dp(16),dp(35),dp(8)); top.setGravity(Gravity.CENTER_VERTICAL); top.setBackgroundColor(0x88000000); stage.addView(top,new FrameLayout.LayoutParams(-1,dp(72),Gravity.TOP));
+        Button close=button(top,"‹",back); close.setTextSize(25); TextView name=text("   "+(selectedCam == null ? "Viora" : selectedCam.optString("name","Камера")),23,Color.WHITE);name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);top.addView(name); if(liveId!=null)top.addView(text("   ●  Эфир",17,0xffff6259));
+        LinearLayout holder = new LinearLayout(this); holder.setGravity(Gravity.CENTER); FrameLayout.LayoutParams foot=new FrameLayout.LayoutParams(-1,dp(88),Gravity.BOTTOM);foot.bottomMargin=dp(12);stage.addView(holder,foot);
+        LinearLayout controls = new LinearLayout(this);controls.setPadding(dp(8),dp(5),dp(8),dp(5));controls.setGravity(Gravity.CENTER);controls.setBackground(surface(0xee1d1d21,40,0xff48484d));holder.addView(controls);
+        dockButton(controls,"back","Назад",back);
+        if(liveId==null)dockButton(controls,"rewind","−15 сек",() -> {if(video!=null)video.seekTo(Math.max(0,video.getCurrentPosition()-15000));});
+        final LinearLayout[] pauseItem=new LinearLayout[1];pauseItem[0]=dockButton(controls,"pause","Пауза",() -> {if(video!=null){if(video.isPlaying()){video.pause();((TextView)pauseItem[0].getChildAt(1)).setText("Продолжить");}else{video.start();((TextView)pauseItem[0].getChildAt(1)).setText("Пауза");}}});
+        if(liveId==null)dockButton(controls,"forward","+15 сек",() -> {if(video!=null)video.seekTo(Math.min(video.getDuration(),video.getCurrentPosition()+15000));});
+        final LinearLayout[] soundItem=new LinearLayout[1]; soundItem[0]=dockButton(controls,"sound",fullMuted?"Звук":"Звук вкл.",() -> {fullMuted=!fullMuted; if(fullMedia!=null)try{fullMedia.setVolume(fullMuted?0:1,fullMuted?0:1);}catch(IllegalStateException ignored){} ((TextView)soundItem[0].getChildAt(1)).setText(fullMuted?"Звук":"Звук вкл.");});
+        if(liveId!=null && selectedCam!=null && right(selectedCam,"archive"))dockButton(controls,"archive","Архив",() -> days(selectedCam));
+        wallHeader=top;wallDock=holder;wallFirst=close;showChrome();
+        Map<String,String> headers=new HashMap<>();headers.put("Cookie",cookie);final VideoView player=video;final int token=generation;final int[] retries={0};
+        player.setOnPreparedListener(mp -> {fullMedia=mp;mp.setVolume(fullMuted?0:1,fullMuted?0:1);retries[0]=0;mp.start();});
+        player.setOnErrorListener((mp,what,extra) -> {if(++retries[0]>6){message("Видео недоступно. Вернитесь и повторите попытку.");return true;}handler.postDelayed(() -> {if(token==generation&&video==player){player.setVideoURI(Uri.parse(url),headers);player.start();}},3000);return true;});
+        player.setVideoURI(Uri.parse(url),headers); close.requestFocus();
+    }
+    private void stopLive(String id) { background(() -> { try { request("POST", "/api/cameras/" + id + "/live/stop", new JSONObject()); } catch (Exception ignored) { } }); }
+    private void stopVideo() { archiveSerial++; archiveClipLoading=false; if(archiveClipFile!=null){archiveClipFile.delete();archiveClipFile=null;} fullMedia = null; archivePrepared = false; archiveMedia = null; archiveTimeline = null; archiveClock = null; wallMedia.clear(); for (WallVideo p : wallPlayers) p.stop(); wallPlayers.clear(); for (String id : wallIds) stopLive(id); wallIds.clear(); if (video != null) { video.stopPlayback(); video = null; } if (liveId != null) { String id = liveId; liveId = null; stopLive(id); } }
+    @Override public void onBackPressed() { if (playerBack != null) { Runnable action = playerBack; playerBack = null; action.run(); } else if (screenBack != null) { Runnable action = screenBack; screenBack = null; action.run(); } else if (state != null) wall(wallPage); else connect(); }
+    @Override protected void onDestroy() { handler.removeCallbacksAndMessages(null); images.shutdownNow(); archiveJobs.shutdownNow(); statusJobs.shutdownNow(); queue.shutdown(); super.onDestroy(); }
+    @Override protected void onStop() { super.onStop(); stopTourTimer(); awake(false); pendingResume = resumePlayback != null ? resumePlayback : nvrFlow ? (playerBack != null ? playerBack : screenBack) : null; resumePlayback = null; generation++; cancelNvr(); stopVideo(); }
+    @Override protected void onResume() { super.onResume(); if (pendingResume != null) { Runnable action = pendingResume; pendingResume = null; action.run(); } }
+    private HttpURLConnection github(String address) throws Exception {
+        URL url = new URL(address);
+        for (int i = 0; i < 6; i++) {
+            if (!"https".equalsIgnoreCase(url.getProtocol())) throw new Exception("Обновление требует HTTPS");
+            HttpURLConnection c = (HttpURLConnection)url.openConnection(); c.setInstanceFollowRedirects(false); c.setConnectTimeout(15000); c.setReadTimeout(30000); c.setRequestProperty("User-Agent", "Viora-TV");
+            int status = c.getResponseCode(); if (status >= 300 && status < 400) { String location = c.getHeaderField("Location"); c.disconnect(); if (location == null) throw new Exception("Пустой адрес перенаправления"); url = new URL(url, location); continue; }
+            if (status != 200) { c.disconnect(); throw new Exception("GitHub: HTTP " + status); } return c;
+        } throw new Exception("Слишком много перенаправлений");
+    }
+    private void checkUpdate() {
+        background(() -> {
+            HttpURLConnection c = github("https://api.github.com/repos/mikolord/rack-rec/releases/latest"); ByteArrayOutputStream data = new ByteArrayOutputStream(); byte[] b = new byte[8192]; int n; InputStream in = c.getInputStream(); while ((n = in.read(b)) != -1) { data.write(b, 0, n); if (data.size() > 2_000_000) throw new Exception("Слишком большой ответ GitHub"); } c.disconnect();
+            JSONObject release = new JSONObject(data.toString("UTF-8"));
+            String tag = release.getString("tag_name");
+            String installed = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (new SemVer(tag).compareTo(new SemVer(installed)) <= 0) { runOnUiThread(() -> message("Установлена последняя версия")); return; }
+            JSONArray assets = release.getJSONArray("assets"); String address = null; for (int i = 0; i < assets.length(); i++) { JSONObject asset = assets.getJSONObject(i); if ("viora-tv.apk".equals(asset.optString("name"))) address = asset.optString("browser_download_url"); }
+            if (address == null || !address.startsWith("https://github.com/mikolord/rack-rec/releases/download/")) throw new Exception("В последнем выпуске нет viora-tv.apk");
+            final String download = address; runOnUiThread(() -> dialog("Доступна версия " + tag + ". Скачать обновление Viora TV?", "Скачать", () -> background(() -> downloadUpdate(download))));
+        });
+    }
+    @SuppressWarnings("deprecation") private void downloadUpdate(String address) throws Exception {
+        File target = new File(getCacheDir(), "update.apk"); File tmp = new File(getCacheDir(), "update-temp.apk"); HttpURLConnection c = github(address); long size = 0; try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(tmp)) { byte[] b = new byte[32768]; int n; while ((n = in.read(b)) != -1) { size += n; if (size > 100_000_000) throw new Exception("Слишком большой APK"); out.write(b, 0, n); } } catch(Exception e) { tmp.delete(); throw e; } finally { c.disconnect(); }
+        PackageManager pm = getPackageManager(); PackageInfo installed = pm.getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES); PackageInfo candidate = pm.getPackageArchiveInfo(tmp.getAbsolutePath(), PackageManager.GET_SIGNATURES);
+        if (candidate == null || !getPackageName().equals(candidate.packageName) || candidate.versionCode <= installed.versionCode || candidate.signatures == null || installed.signatures == null || candidate.signatures.length != 1 || installed.signatures.length != 1 || !Arrays.equals(candidate.signatures[0].toByteArray(), installed.signatures[0].toByteArray())) { tmp.delete(); throw new Exception("APK не прошёл проверку имени, версии или подписи"); }
+        if (target.exists() && !target.delete()) throw new Exception("Не удалось заменить скачанный файл"); if (!tmp.renameTo(target)) throw new Exception("Не удалось сохранить APK");
+        runOnUiThread(() -> { Intent intent = new Intent(Intent.ACTION_VIEW); intent.setDataAndType(Uri.parse("content://org.viora.tv.apk/update.apk"), "application/vnd.android.package-archive"); intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); try { startActivity(intent); } catch (Exception e) { message("Не удалось открыть установщик: " + e.getMessage()); } });
+    }
+}

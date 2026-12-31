@@ -32,6 +32,10 @@ def is_demo(cam):
     return cam['url'].startswith('demo://')
 
 
+# XM firmware uses credentials in the RTSP path. Store only an empty template.
+_XM = re.compile(r'/user=([^&]*)&password=([^&]*)&channel=([0-9]{1,3})&stream=([01])\.sdp', re.I)
+
+
 def normalize(url, user='', password=''):
     """-> (clean url without credentials, user, password) or raises ValueError with a human text."""
     url = (url or '').strip()
@@ -59,7 +63,16 @@ def normalize(url, user='', password=''):
     if p.username and not user:
         user = urllib.parse.unquote(p.username)
         password = urllib.parse.unquote(p.password or '')
-    clean = urllib.parse.urlunsplit((p.scheme.lower(), netloc, p.path or '', p.query, ''))
+    path = p.path or ''
+    xm = _XM.fullmatch(path)
+    if xm and p.query.lower() == 'real_stream':
+        if not user and xm[1]:
+            user = urllib.parse.unquote(xm[1])
+            password = urllib.parse.unquote(xm[2])
+        path = f'/user=&password=&channel={xm[3]}&stream={xm[4]}.sdp'
+    elif re.search(r'(?:^|[/&;])(?:pass(?:word)?|passwd|pwd)=', path, re.I):
+        raise ValueError('Укажите пароль отдельно от пути потока')
+    clean = urllib.parse.urlunsplit((p.scheme.lower(), netloc, path, p.query, ''))
     return clean, user or '', password or ''
 
 
@@ -68,12 +81,18 @@ def full_url(cam):
     if is_demo(cam) or not cam.get('user'):
         return cam['url']
     p = urllib.parse.urlsplit(cam['url'])
-    auth = urllib.parse.quote(cam['user'], safe='') + ':' + urllib.parse.quote(cam.get('password') or '', safe='')
+    user, password = urllib.parse.quote(cam['user'], safe=''), urllib.parse.quote(cam.get('password') or '', safe='')
+    xm = _XM.fullmatch(p.path)
+    if xm and p.query.lower() == 'real_stream':
+        path = f'/user={user}&password={password}&channel={xm[3]}&stream={xm[4]}.sdp'
+        return urllib.parse.urlunsplit((p.scheme, p.netloc, path, p.query, ''))
+    auth = user + ':' + password
     return urllib.parse.urlunsplit((p.scheme, f'{auth}@{p.netloc}', p.path, p.query, ''))
 
 
 def mask(text, cam):
-    text = text or ''
+    text = re.sub(r'(rtsp[s]?://)[^/\s@]+@', r'\1***@', text or '', flags=re.I)
+    text = re.sub(r'([/&?](?:user|password|passwd|pwd)=)[^&\s?]+', r'\1***', text, flags=re.I)
     for secret in (cam.get('password'), urllib.parse.quote(cam.get('password') or '', safe='')):
         if secret:
             text = text.replace(secret, '***')

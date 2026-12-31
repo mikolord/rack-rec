@@ -64,7 +64,7 @@ function ShareAccess({ s, name, onBack }) {
     if (!r.ok) { toast(r.error, true); return; }
     setDone({ name: f.name.trim(), password: f.password }); load();
   };
-  const text = d => `Доступ к камерам «${name}»\nАдрес: ${location.origin}\nИмя: ${d.name}\nПароль: ${d.password}\n\nМожно смотреть камеры и архив, скачивать записи. Изменить ничего нельзя.`;
+  const text = d => `Доступ к камерам «${name}»\nАдрес: ${((s.settings || {}).publicUrl || location.origin)}\nИмя: ${d.name}\nПароль: ${d.password}\n\nМожно смотреть камеры и архив, скачивать записи. Изменить ничего нельзя.`;
   const send = async d => {
     if (navigator.share) { try { await navigator.share({ title: 'Доступ к камерам', text: text(d) }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     copy(d);

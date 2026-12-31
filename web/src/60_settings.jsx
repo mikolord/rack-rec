@@ -187,6 +187,7 @@ function UsersPanel({ s }) {
         </div>
         {edit === u.name && <UserEdit u={u} cams={cams} onSave={b => { put(u.name, b); setEdit(null); }} />}
       </div>)}
+      {list && <TvPairing list={list} />}
       <div className="mono" style={{ margin: '14px 0 8px' }}>Новый пользователь</div>
       <div className="row">
         <Field label="Имя"><input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} autoCapitalize="off" autoComplete="off" placeholder="mama" /></Field>
@@ -342,7 +343,7 @@ function SharePanel({ s }) {
   useEffect(() => { load(); }, []);
   const name = id => ((s.cameras || []).find(c => c.id === id) || {}).name || id;
   const copy = async u => {
-    const url = location.origin + u;
+    const url = ((s.settings || {}).publicUrl || location.origin) + u;
     try { await navigator.clipboard.writeText(url); toast('Ссылка скопирована'); } catch (e) { askText('Ссылка на отрезок', url, { readOnly: true, hint: 'Браузер не дал скопировать сам: нажми «Скопировать».' }); }
   };
   const revoke = async id => { await api('DELETE', 'shares/' + id).catch(e => toast(e.message, true)); load(); };
@@ -377,9 +378,19 @@ function UpdatePanel({ s }) {
   const latest = (data && data.latest) || {}, job = (data && data.job) || {}, state = (data && data.state) || {};
   return <section className="panel">
     <h3 className="sec">Обновление Viora</h3>
+    <div className="hint-line">Браузер и PWA получают интерфейс от этого сервера. Для телевизора установите подписанный APK.</div>
+    <div className="actions"><a className="btn sm" href="https://github.com/mikolord/rack-rec/releases/latest/download/viora-tv.apk" rel="noopener noreferrer">Скачать для Android TV</a></div>
     <div className="kv"><span>Установленная версия</span><b>{s.version}</b></div>
     <div className="hint-line">Новые версии доступны на GitHub. Записи и настройки сохраняются.</div>
     {data && <>
+      <label className="check"><input type="checkbox" checked={!!data.autoCheck} disabled={busy || job.running} onChange={async e => {
+        setBusy(true);
+        try { await api('PUT', 'update/preferences', {enabled: e.target.checked}); await load(); }
+        catch (err) { setError(err.message); } finally { setBusy(false); }
+      }} /> Проверять GitHub раз в сутки</label>
+      <div className="hint-line">Установку запускает администратор. {data.checkedAt ? 'Последняя проверка ' + new Date(data.checkedAt*1000).toLocaleString('ru-RU') : ''}</div>
+      {data.checkError && <div className="note bad">{data.checkError}</div>}
+      {latest.tag && <a className="btn sm" href={'https://github.com/mikolord/rack-rec/releases/tag/' + latest.tag} target="_blank" rel="noopener noreferrer">Что нового</a>}
       <div className="kv"><span>GitHub</span><b>{latest.version ? 'версия ' + latest.version : 'готов к проверке'}</b></div>
       {latest.version && !latest.newer && <div className="hint-line">Установлена актуальная версия.</div>}
       <div className="actions">
@@ -396,22 +407,12 @@ function UpdatePanel({ s }) {
   </section>;
 }
 
-function AiSettings() {
-  const rows = [['Люди', 'person'], ['Собаки и кошки', 'pet'], ['Машины', 'car']];
-  return (
-    <section className="panel">
-      <h3 className="sec">AI-функции</h3>
-      <div className="hint-line" style={{ paddingTop: 0 }}>Распознавание людей, собак и машин на записи, чтобы в событиях и уведомлениях было «человек у калитки», а не просто «движение». Пока в разработке.</div>
-      {rows.map(([l, k]) => <label key={k} className="check" style={{ opacity: 0.5 }}><input type="checkbox" disabled /> {l}</label>)}
-    </section>
-  );
-}
-
 // [id, title, admin only, icon, tile colour, group]
 const SET_SECS = [
   ['users', 'Пользователи', true, 'user', '#0a84ff', 1], ['privacy', 'Безопасность', false, 'lock', '#5856d6', 1],
   ['net', 'Сеть', true, 'net', '#0a84ff', 2], ['disk', 'Диск и запись', true, 'disk', '#8e8e93', 2],
   ['notify', 'Уведомления', true, 'bell', '#ff3b30', 2], ['rules', 'Правила', true, 'joy', '#ff9f0a', 2],
+  ['ai', 'Видеоаналитика', true, 'spark', '#0b9584', 2],
   ['share', 'Общий доступ', true, 'share', '#34c759', 3], ['journal', 'Журнал', true, 'list', '#30d158', 3],
   ['about', 'Система', false, 'info', '#636366', 3],
 ];
@@ -449,7 +450,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
   const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false);
   const secs = SET_SECS.filter(x => admin || !x[2]);
-  const [sec0, setSec] = useState(() => { const saved = lsGet('rr_set_sec', 'about'); return saved === 'update' || saved === 'ai' ? 'about' : saved; });
+  const [sec0, setSec] = useState(() => { const saved = lsGet('rr_set_sec', 'about'); return saved === 'update' ? 'about' : saved; });
   const sec = secs.some(x => x[0] === sec0) ? sec0 : secs[0][0];
   const wide = useWide('(min-width: 900px)');
   const [opened, setOpened] = useState(() => { const o = lsGet('rr_set_open', '') === '1'; lsSet('rr_set_open', ''); return o; });   // phone: list → section → «‹ Настройки»; quick settings open a section directly
@@ -482,7 +483,8 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
       {showPane && <div className="set-pane" key={sec}>
       {!wide && <button className="nav-back" onClick={() => setOpened(false)}><Icon n="back" />Настройки</button>}
       <div className="page-head"><h2>{meta ? meta[1] : ''}</h2></div>
-      {sec === 'net' && <><NetworkSettings s={s} /><ExtList list={EXT.settings} section="net" s={s} /></>}
+      {sec === 'ai' && admin && <><AiSettings s={s} /><ExtList list={EXT.settings} section="ai" s={s} /></>}
+      {sec === 'net' && <><NetworkSettings s={s} /><VioraConnections s={s} /><VioraRemote /><ExtList list={EXT.settings} section="net" s={s} /></>}
       {sec === 'disk' && <><ArchiveSettings s={s} /><SystemPanel s={s} /><ExtList list={EXT.settings} section="disk" s={s} /></>}
       {sec === 'notify' && <><TelegramSettings s={s} /><ExtList list={EXT.settings} section="notify" s={s} /></>}
       {sec === 'rules' && <ExtList list={EXT.settings} section="rules" s={s} />}
@@ -504,6 +506,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
       </>}
       {sec === 'share' && <><SharePanel s={s} /><ExtList list={EXT.settings} section="share" s={s} /></>}
       {sec === 'about' && <>
+        <InstallHint />
         {admin && <RecName s={s} />}
         <section className="panel">
           <h3 className="sec">Оформление</h3>
@@ -518,7 +521,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin }) {
           <div className="kv"><span>Работает</span><b>{up < 3600 ? Math.round(up / 60) + ' мин' : up < 86400 ? Math.round(up / 3600) + ' ч' : Math.round(up / 86400) + ' дн'}</b></div>
           <div className="kv"><span>Камер</span><b>{(s.cameras || []).length}</b></div>
         </section>
-        {admin && <><UpdatePanel s={s} /><ExtList list={EXT.settings} section="update" s={s} /><ExtList list={EXT.settings} section="about" s={s} /><ExtList list={EXT.settings} section="ai" s={s} /></>}
+        {admin && <><UpdatePanel s={s} /><ExtList list={EXT.settings} section="update" s={s} /><ExtList list={EXT.settings} section="about" s={s} /></>}
         <button className="btn danger wide-btn" onClick={onLogout}><Icon n="logout" /> Выйти</button>
       </>}
       </div>}

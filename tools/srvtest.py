@@ -13,6 +13,24 @@ import http.cookiejar, json, os, shutil, socket, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def wait_until_ready(proc, base, timeout=45):
+    """Cold Docker storage may take a while. Require a real state response."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = proc.poll()
+        if status is not None:
+            raise RuntimeError(f'Test server exited before startup (code {status})')
+        try:
+            with urllib.request.urlopen(base + '/api/state', timeout=2) as response:
+                state = json.load(response)
+            if isinstance(state, dict) and state.get('version') and 'setupNeeded' in state:
+                return
+        except (OSError, ValueError):
+            pass
+        time.sleep(.2)
+    raise TimeoutError(f'Test server failed to become ready within {timeout}s')
+
+
 class TestServer:
     def __init__(self, password='correct horse', env=None, config=None):
         """config: a dict written as data/config.json before start (then no first-run setup is done)"""
@@ -32,14 +50,13 @@ class TestServer:
         self.proc = subprocess.Popen([sys.executable, '-m', 'rackrec'], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.base = f'http://127.0.0.1:{self.port}'
         self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-        for _ in range(100):
-            try:
-                urllib.request.urlopen(self.base + '/api/state', timeout=1)
-                break
-            except Exception:
-                time.sleep(0.1)
-        if self.config is None:
-            self.call('POST', '/api/setup', {'password': self.password})
+        try:
+            wait_until_ready(self.proc, self.base)
+            if self.config is None:
+                self.call('POST', '/api/setup', {'password': self.password})
+        except Exception:
+            self.__exit__()
+            raise
         return self
 
     def call(self, method, path, body=None, raw=False, anon=False, headers=None, timeout=60):

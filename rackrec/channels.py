@@ -48,7 +48,7 @@ def channels(ip,user,pw):
             if not streams:continue
             main,url=streams[0]
             sub=next((u for _,u in reversed(streams) if u!=url),'')
-            result.append(dict(ch=ch,name=main['name'],main=url,sub=sub,width=main['width'],height=main['height'],codec=main['codec']))
+            result.append(dict(ch=ch,source=source,name=main['name'],main=url,sub=sub,width=main['width'],height=main['height'],codec=main['codec']))
         return result
     except (onvif.OnvifError,OSError,ValueError):
         raise onvif.OnvifError('Не удалось получить каналы: проверь связь и логин регистратора') from None

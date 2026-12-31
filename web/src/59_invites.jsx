@@ -7,7 +7,7 @@ function InvitationSettings({ s }) {
   const load = () => api('GET', 'invitations').then(setData).catch(e => toast(e.message, true));
   useEffect(() => { load(); }, []);
   const create = async () => {
-    try { const r = await api('POST', 'invitations', {}); setLink(location.origin + '/#invite=' + r.token); load(); }
+    try { const r = await api('POST', 'invitations', {}); setLink(((s.settings || {}).publicUrl || location.origin) + '/#invite=' + r.token); load(); }
     catch (e) { toast(e.message, true); }
   };
   const copy = async () => {

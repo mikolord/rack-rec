@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, live, locks, mfa, notify, problems, ptz, quota, recorder, share, snapgrab, storage, store, users
 
-VERSION = '0.56.4'
+VERSION = '0.57.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -30,7 +30,7 @@ class App:
         os.makedirs(REC, exist_ok=True)
         self.snapdir = os.path.join(DATA, 'snaps')
         os.makedirs(self.snapdir, exist_ok=True)
-        self.live = live.Live(LIVE_ROOT)
+        self.live = live.Live(LIVE_ROOT, self.cfg.data['settings'].get('liveLimit', 8))
         self.discover = discover.Discover(self)
         self.creds = creds.Creds(self.cfg)
         self.bulk = {'running': False, 'items': []}
@@ -244,7 +244,7 @@ class App:
         return {'id': c['id'], 'name': c['name'], 'url': c['url'], 'host': '' if ff.is_demo(c) else self.host(c), 'sub': c.get('sub', ''), 'user': c.get('user', ''), 'hasPassword': bool(c.get('password')),
                 'transport': c.get('transport', 'tcp'), 'enabled': c.get('enabled', True), 'demo': ff.is_demo(c),
                 'codec': c.get('codec'), 'width': c.get('width'), 'height': c.get('height'), 'fps': c.get('fps'),
-                'hasAudio': bool(c.get('audio')), 'audioRec': bool(c.get('audio_rec')), 'quotaGb': c.get('quota_gb'),
+                'hasSub': bool(c.get('sub')), 'hasAudio': bool(c.get('audio')), 'audioRec': bool(c.get('audio_rec')), 'quotaGb': c.get('quota_gb'),
                 'preRec': c.get('pre_rec', 10), 'postRec': c.get('post_rec', 20),
                 'online': st.get('online'), 'checked': st.get('checked'), 'error': st.get('error', ''),
                 'record': c.get('record', 'off'), 'rec': self.recorder.status().get(c['id'], {}),
@@ -652,7 +652,7 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             if out['authed']:
                 u = self.current_user()
                 mine = [c for c in cfg.cameras if self.may(c['id']) or self.may(c['id'], 'archive')]
-                out.update({'user': {'name': u['name'], 'role': u['role'],
+                out.update({'liveLimit': APP.live.limit, 'user': {'name': u['name'], 'role': u['role'],
                                      'rights': sorted(APP.users.rights_of(u))},
                             'cameras': [dict(APP.public(c), rights=sorted(APP.users.rights_of(u, c['id']))) for c in mine],
                             'ffmpeg': {'ok': ff.available(), 'version': ff.version()}, 'disk': APP.disk(),
@@ -667,6 +667,9 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                                          'arm': APP.alarms.arm_mode(),
                                          'telegram': telegram_public(cfg.data['settings'].get('telegram') or {}),
                                          'notify': dict(alarms.DEFAULT_NOTIFY, **(cfg.data['settings'].get('notify') or {}))}})
+                if self.admin():
+                    out['settings']['preferCopy'] = cfg.data['settings'].get('preferCopy', True)
+                    out['settings']['publicUrl'] = cfg.data.get('rackAgent', {}).get('publicUrl', '')
                 if not self.admin():
                     # Viewers use the recorder's own streams, never the camera connection details.
                     for camera in out['cameras']:
@@ -1030,7 +1033,9 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             if not self.may(str(d['cam']), 'archive'):
                 return self.err(403, 'Нет доступа к записям этой камеры')
             r = APP.shares.create(str(d['cam']), d.get('from'), d.get('to'), d.get('hours', 24), str(d.get('note') or ''))
-            return self.send(200, {'ok': True, 'url': '/s/' + r['token'], 'expires': r['expires']})
+            origin = cfg.data.get('rackAgent', {}).get('publicUrl', '')
+            return self.send(200, {'ok': True, 'url': '/s/' + r['token'], 'publicUrl': origin, 'expires': r['expires']},
+                             headers={'Cache-Control': 'no-store'})
         if p == 'creds' and method == 'GET':
             return self.send(200, {'creds': APP.creds.public()})
         if p == 'creds' and method == 'POST':
@@ -1170,6 +1175,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 with cfg.lock:
                     changed = (new['url'], new['sub'], new.get('user'), new.get('password'), new.get('transport')) != \
                               (cam['url'], cam.get('sub', ''), cam.get('user'), cam.get('password'), cam.get('transport'))
+                    if new['url'] != cam['url']:
+                        cam.pop('nvr', None)
                     cam.update(new)
                     if 'schedule' not in new:
                         cam.pop('schedule', None)
@@ -1211,7 +1218,12 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                 return self.send(200, jpg, 'image/jpeg', {'Cache-Control': 'no-store'})
             if sub == 'live' and method == 'POST':
                 # quality 'sub' = the camera's light stream (the multi-view grid): its own HLS session «<id>-s»
-                light = self.body().get('quality') == 'sub' and cam.get('sub') and not ff.is_demo(cam)
+                request = self.body()
+                light = request.get('quality') == 'sub' and cam.get('sub') and not ff.is_demo(cam)
+                # A low-resolution HEVC stream requires software transcoding.
+                # Prefer the original H.264 stream when Viora can pass it through.
+                if light and request.get('preferCopy', cfg.data['settings'].get('preferCopy', True)) and cam.get('sub_codec') in ('hevc', 'h265') and cam.get('codec') == 'h264':
+                    light = False
                 key, src = (cid + '-s', dict(cam, id=cid + '-s', url=cam['sub'])) if light else (cid, cam)
                 try:
                     codec = cam.get('sub_codec' if light else 'codec')

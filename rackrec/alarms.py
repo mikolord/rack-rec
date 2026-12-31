@@ -36,8 +36,13 @@ class Alarms:
         m = cam.get('motion')
         if not (isinstance(m, dict) and m.get('source') in ('video', 'camera')):
             m = None
+            ai = self.app.cfg.data.get('frigate') or {}
+            local = (ai.get('enabled') and ai.get('source') == 'local' and cam.get('id') in ai.get('localCameras', ()))
             if schedule.mode_at(cam, now or datetime.now()) == 'motion' or self.guarded(cam):
                 m = {'source': 'video', 'sens': 5}
+            elif local:
+                # The AI fallback must never change existing camera, guard or recording settings.
+                m = {'source': 'video', 'sens': ai.get('sensitivity', 8)}
         if m and m['source'] == 'video':
             zones = [z.get('pts') for z in cam.get('zones') or [] if isinstance(z, dict) and z.get('on', True) and len(z.get('pts') or []) >= 3]
             if zones:
@@ -159,6 +164,9 @@ class Alarms:
         if 'end' in pending:
             self._end(ev['id'], pending['end'])
         self.hook('alarm' if alarm else 'motion', cid, ev.get('text') or 'Движение', data)
+        bridge = getattr(self.app, 'analytics', None)
+        if bridge is not None:
+            bridge.submit(cid, ev['id'], jpeg)
         if alarm:
             self.notifier.event(dict(ev, kind='alarm'), cam.get('name', ''), jpeg)
         else:

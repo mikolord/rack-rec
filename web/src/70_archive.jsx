@@ -300,17 +300,22 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   const pending = useRef(0);
   const waitTimer = useRef(null);
   const seekTo = useRef(null);
+  const seekRange = useRef(false);
+  const externalRangePending = useRef(false);
   const loadLocks = useCallback(() => { if (admin) api('GET', 'locks?cam=' + cid).then(r => setLocks(r.locks)).catch(() => {}); }, [cid]);
   const loadBms = useCallback(() => api('GET', 'bookmarks?cam=' + cid).then(r => setBms(r.bookmarks || [])).catch(() => {}), [cid]);
   useEffect(() => { loadLocks(); loadBms(); setSel(null); }, [cid]);
 
   useEffect(() => {
     if (!seek || seek.cid !== cid) return;
+    if (!Number.isFinite(seek.t)) return;
     seekTo.current = seek.t;
+    seekRange.current = seek.range === true;
     const dd = dayOf(seek.t);
-    if (dd === day && data) { seekTo.current = null; play(seek.t); } else if (dd !== day) { setSeg(null); setDay(dd); }
+    if (dd === day && data && data.day === dd) { seekTo.current = null; applyExternalSeek(seek.t, seekRange.current, data); seekRange.current = false; }
+    else if (dd !== day) { setSeg(null); setDay(dd); }
   }, [seek && seek.n]);
-  useEffect(() => { if (seekTo.current && data && data.day === dayOf(seekTo.current)) { const t = seekTo.current; seekTo.current = null; play(t); } }, [data]);
+  useEffect(() => { if (seekTo.current != null && data && data.day === dayOf(seekTo.current)) { const t = seekTo.current, range = seekRange.current; seekTo.current = null; seekRange.current = false; applyExternalSeek(t, range, data); } }, [data]);
   useEffect(() => {
     setDays(null); setData(null); setSeg(null); setCur(null); setErr('');
     api('GET', `archive/${cid}/days`).then(r => {
@@ -378,7 +383,7 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
     if (!sg || sg.start > limit) { toast('Дальше записи нет'); return; }
     setErr('');
     pending.current = off;
-    if (seg && seg.file === sg.file && video.current) { video.current.currentTime = off; startPlayback(video.current); }
+    if (seg && seg.file === sg.file && video.current) { video.current.currentTime = off; if (externalRangePending.current) externalRangePending.current = false; startPlayback(video.current); }
     else setSeg(sg);
     setCur(sg.start + off);
   };
@@ -386,8 +391,8 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
     const v = video.current; if (!v || !seg) return;
     v.src = '/rec/' + seg.file + (archiveIos() ? '?fast=1' : ''); v.playbackRate = rate; startPlayback(v);
   }, [seg && seg.file]);
-  const onMeta = () => { const v = video.current; if (pending.current) { v.currentTime = Math.min(pending.current, (v.duration || 1e9) - 0.5); pending.current = 0; } v.playbackRate = rate; };
-  const onTime = () => { if (seg) setCur(seg.start + video.current.currentTime); };
+  const onMeta = () => { const v = video.current; if (pending.current) { v.currentTime = Math.min(pending.current, (v.duration || 1e9) - 0.5); pending.current = 0; } externalRangePending.current = false; v.playbackRate = rate; };
+  const onTime = () => { if (seg && (!externalRangePending.current || !pending.current)) setCur(seg.start + video.current.currentTime); };
   const onEnded = () => { if (seg) play(seg.end + 0.5); };
   const onErr = () => { clearWait(); const e = video.current && video.current.error; setErr(cam.codec === 'h265' ? 'Этот браузер не умеет показывать H.265. Открой в Safari или переключи камеру на H.264 в её настройках.' : 'Не удалось открыть запись' + (e ? ' (код ' + e.code + ')' : '')); };
   const jump = d => { if (cur) play(clampN(cur + d, data.start, data.end - 1)); };
@@ -401,6 +406,18 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   const sorted = (days || []).slice().sort();
   const prevDay = sorted.filter(d => d < day).pop(), nextDay = sorted.find(d => d > day);
 
+  const applyExternalSeek = (t, range, loaded) => {
+    externalRangePending.current = range === true;
+    play(t);
+    if (range) {
+      const period = loaded.timeline.find(x => t >= x.start && t < x.end);
+      if (period && period.end - period.start >= 2) {
+        const b = Math.min(period.end, Math.max(period.start + 2, t + 30));
+        const a = Math.max(period.start, b - 60);
+        setSel([Math.floor(a), Math.ceil(b)]); setFocus({ a, b, n: Date.now() });
+      }
+    }
+  };
   const startSel = () => {
     if (!data) return;
     const c = cur != null ? cur : (data.timeline.length ? data.timeline[data.timeline.length - 1].end - 60 : data.start + 43200);
@@ -410,7 +427,7 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
   const share = async () => {
     const r = await api('POST', 'shares', { cam: cid, from: sel[0], to: sel[1], hours: 72 }).catch(e => ({ ok: false, error: e.message }));
     if (!r.ok) { toast(r.error, true); return; }
-    const url = location.origin + r.url;
+    const url = (r.publicUrl || location.origin) + r.url;
     try { await navigator.clipboard.writeText(url); toast('Ссылка скопирована, действует 3 дня'); }
     catch (e) { askText('Ссылка на отрезок', url, { readOnly: true, hint: 'Кто откроет ссылку, увидит только этот отрезок, без пароля. Действует 3 дня.' }); }
   };
@@ -455,6 +472,7 @@ function ArchivePlayer({ cam, admin, seek, onEdit, embedded }) {
 
   return (
     <div className={'ap' + (embedded ? ' embedded' : '')}>
+      <NvrArchiveAction cam={cam} onOpen={() => { if (video.current) video.current.pause(); }} />
       {cam.record === 'off' && <div className="note">Запись этой камеры выключена: архив пополняться не будет.{onEdit && <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => onEdit(cam.id)}>Включить</button>}</div>}
       <div className="ap-grid"><div className="ap-main">
       <div className="player" ref={box}>
@@ -564,12 +582,13 @@ function CamPicker({ cams, value, onChange }) {
   </>;
 }
 
-function ArchiveTab({ s, onEdit, seek, admin }) {
+function ArchiveTab({ s, onEdit, seek, admin, onCameraChange }) {
   const cams = (s.cameras || []).filter(c => canRight(c, 'archive'));
-  const [cid, setCid] = useState(() => { const v = lsGet('rr_arch_cam', ''); return cams.some(c => c.id === v) ? v : (cams.find(c => c.record !== 'off') || cams[0] || {}).id || ''; });
+  const [cid, setCid] = useState(() => { const v = (seek && seek.cid) || lsGet('rr_arch_cam', ''); return cams.some(c => c.id === v) ? v : (cams.find(c => c.record !== 'off') || cams[0] || {}).id || ''; });
   useEffect(() => { if (seek && seek.cid && seek.cid !== cid) setCid(seek.cid); }, [seek && seek.n]);
   useEffect(() => { if (cid) lsSet('rr_arch_cam', cid); }, [cid]);
   const cam = cams.find(c => c.id === cid) || cams[0];
+  useEffect(() => { if (onCameraChange) onCameraChange(cam ? cam.id : ''); }, [cam && cam.id, onCameraChange]);
   const name = (s.settings && s.settings.name) || 'Viora';
   return <div className="archive">
     <div className="page-head"><h2>Архив</h2></div>

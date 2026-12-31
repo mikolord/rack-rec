@@ -88,6 +88,7 @@ function App() {
   const [offline, setOffline] = useState(false);
   const [invite, setInvite] = useState(() => { const m = /^#invite=([A-Za-z0-9_-]{32,80})$/.exec(location.hash); return m ? m[1] : ''; });
   const [theme, toggleTheme, mode, setMode] = useTheme();
+  const wideLive = useWide('(min-width: 1000px) and (min-height: 580px)');
 
   const [dockDirection, setDockDirection] = useState('');
   const [requestedTab, setTabState] = useState(() => { const h = location.hash.slice(1); return [...TABS, ...EXT.tabs].some(t => t.id === h) ? h : 'live'; });
@@ -95,8 +96,10 @@ function App() {
   const [editing, setEditing] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [seek, setSeek] = useState(null);
+  const [archiveId, setArchiveId] = useState('');
+  const [settingsVisit, setSettingsVisit] = useState(0);
 
-  const setTab = (t, direction = '') => { setDockDirection(direction); setTabState(t); try { history.replaceState(null, '', '#' + t); } catch (e) {} window.scrollTo(0, 0); };
+  const setTab = (t, direction = '') => { if (t !== 'archive') setSeek(null); setDockDirection(direction); setTabState(t); try { history.replaceState(null, '', '#' + t); } catch (e) {} window.scrollTo(0, 0); };
   const load = useCallback(async () => {
     try {
       const state = await api('GET', 'state');
@@ -140,7 +143,8 @@ function App() {
       if (!start.horizontal && Math.abs(dy) > 15 && Math.abs(dy) > Math.abs(dx)) { start = null; return; }
       if (dx > 12 && dx > Math.abs(dy) * 1.4) start.horizontal = true;
       if (start.horizontal) {
-        if (e.cancelable) e.preventDefault();
+        const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        if (e.cancelable && !ios) e.preventDefault();
         if (start.panel) {
           start.panel.style.animation = 'none'; start.panel.style.transition = 'none'; start.panel.style.willChange = 'transform';
           start.panel.style.transform = `translate3d(${Math.max(0, Math.min(dx, innerWidth))}px, 0, 0)`;
@@ -168,8 +172,12 @@ function App() {
   useEffect(() => {
     load();
     const t = setInterval(() => { if (!document.hidden) load(); }, 10000);
+    const lost = () => setOffline(true);
+    const visible = () => { if (!document.hidden) load(); };
     window.addEventListener('online', load);
-    return () => { clearInterval(t); window.removeEventListener('online', load); };
+    window.addEventListener('offline', lost);
+    document.addEventListener('visibilitychange', visible);
+    return () => { clearInterval(t); window.removeEventListener('online', load); window.removeEventListener('offline', lost); document.removeEventListener('visibilitychange', visible); };
   }, [load]);
 
   if (invite) return <><InvitationRegister token={invite} onClose={() => { history.replaceState(null, '', location.pathname); setInvite(''); }} /><Toasts /></>;
@@ -188,6 +196,13 @@ function App() {
   const tab = tabs.some(t => t.id === requestedTab) ? requestedTab : 'live';
   const cams = s.cameras || [];
   const shown = cams.filter(c => c.enabled);
+  const wide = wideLive && shown.length > 0;
+  const desktop = wide && tab === 'live';
+  const onArchive = (cid, t, range) => { setSeek({ cid, t, range, n: Date.now() }); setTab('archive'); };
+  const onRecSettings = sec => {
+    lsSet('rr_set_sec', typeof sec === 'string' ? sec : 'about'); lsSet('rr_set_open', '1');
+    setSettingsVisit(v => v + 1); setTab('settings');
+  };
   const online = shown.filter(c => c.online).length;
   const viewCam = viewing && cams.find(c => c.id === viewing.id);
   const openCam = (id, mode) => setViewing({ id, mode: mode || 'live' });
@@ -203,18 +218,21 @@ function App() {
 
   return (
     <>
-      <header className="top">
+      {wide && !desktop && <DesktopNavigation tab={tab} s={s} shown={shown} archiveId={archiveId} onArchive={onArchive} onRecSettings={onRecSettings}
+        tabs={tabs} setTab={setTab} admin={admin} theme={theme} toggleTheme={toggleTheme} offline={offline} />}
+      {!wide && <header className="top">
         <div className="brand">
           <img src="/icon.svg" alt="" />
           <div style={{ minWidth: 0 }}>
             <b>{(s.settings || {}).name || 'Viora'}</b>
-            <div className="sub">{cams.length ? `${online} из ${shown.length} в сети` : 'нет камер'}</div>
+            <div className="sub">{!shown.length ? 'нет активных камер' : shown.some(c => c.online == null) ? 'проверка камер…' : `${online} из ${shown.length} в сети`}</div>
           </div>
         </div>
         <nav className="tabs">{tabs.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}><Icon n={t.icon} />{t.label}</button>)}</nav>
         <button className="icon-btn" onClick={toggleTheme} aria-label="Тема"><Icon n={theme === 'dark' ? 'sun' : 'moon'} /></button>
-      </header>
-      <main key={tab} className={dockDirection ? 'dock-slide-' + dockDirection : ''}>
+      </header>}
+      {offline && <div className="rr-offline" role="status"><span>Нет связи с регистратором</span><button type="button" onClick={load}>Повторить</button></div>}
+      <main key={tab} className={desktop ? 'vd-main' : wide ? 'vd-other' : dockDirection ? 'dock-slide-' + dockDirection : ''}>
         {tab === 'live' && (shown.length === 0
           ? <div className="empty">
               <div className="lens"><i /></div>
@@ -224,18 +242,19 @@ function App() {
                 <button className="btn primary" onClick={() => setTab('cameras')}><Icon n="camera" /> К камерам</button>
               </> : <p>Обратись к администратору регистратора, чтобы получить доступ к камерам.</p>}
             </div>
-          : <LiveView s={s} cams={shown} onOpen={openCam} onEdit={admin ? setEditing : null} arm={(s.settings || {}).arm || 'off'} reload={load} admin={admin}
-              name={(s.settings || {}).name || 'Viora'} paused={!!viewCam} onRecSettings={sec => { lsSet('rr_set_sec', typeof sec === 'string' ? sec : 'about'); lsSet('rr_set_open', '1'); setTab('settings'); }}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
-        {tab === 'archive' && <ArchiveTab s={s} onEdit={admin ? setEditing : null} seek={seek} admin={admin} />}
-        {tab === 'events' && <EventsTab s={s} onArchive={(cid, t) => { setSeek({ cid, t, n: Date.now() }); setTab('archive'); }} />}
+          : <LiveView s={s} cams={shown} desktop={desktop} tabs={tabs} setTab={setTab} theme={theme} toggleTheme={toggleTheme}
+              onSeek={onArchive} onEdit={admin ? setEditing : null} arm={(s.settings || {}).arm || 'off'} reload={load} admin={admin}
+              name={(s.settings || {}).name || 'Viora'} offline={offline} paused={!!viewCam || offline} onRecSettings={onRecSettings}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
+        {tab === 'archive' && <ArchiveTab s={s} onEdit={admin ? setEditing : null} seek={seek} admin={admin} onCameraChange={setArchiveId} />}
+        {tab === 'events' && <EventsTab s={s} onArchive={onArchive} />}
         {tab === 'cameras' && admin && <CamerasTab s={s} reload={load} onView={openCam} onEdit={setEditing} onAdd={() => setAdding(true)} />}
         {admin && EXT.tabs.filter(t => t.id === tab).map(t => <ExtGuard key={t.id}><t.Comp s={s} reload={load} /></ExtGuard>)}
-        {tab === 'settings' && <SettingsTab s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} />}
+        {tab === 'settings' && <SettingsTab key={settingsVisit} s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} />}
       </main>
-      <AuDock tabs={tabs} tab={tab} setTab={setTab} />
+      {!wide && <AuDock tabs={tabs} tab={tab} setTab={setTab} />}
       {admin && adding && <CameraForm onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
       {admin && editCam && <CameraForm cam={editCam} onClose={() => setEditing(null)} onSaved={c => { setEditing(null); if (!c) setViewing(null); load(); }} />}
-      {viewCam && <Viewer key={viewCam.id} cam={viewCam} start={viewing.mode} admin={admin} onClose={() => { api('POST', 'cameras/' + viewCam.id + '/live/stop').catch(() => {}); setViewing(null); }} onSettings={admin ? () => setEditing(viewCam.id) : null} />}
+      {viewCam && <Viewer key={viewCam.id} cam={viewCam} start={viewing.mode} admin={admin} offline={offline} onClose={() => setViewing(null)} onSettings={admin ? () => setEditing(viewCam.id) : null} />}
       <Toasts />
     </>
   );

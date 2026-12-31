@@ -127,7 +127,7 @@ class Events:
             self._append(ev, path)
             self._index[event_id] = (ev, path)
 
-    def tag(self, event_id, obj):
+    def tag(self, event_id, obj, *, confidence=None):
         """add what the camera recognised (human | vehicle | animal) to an existing event"""
         if not isinstance(event_id, str) or not _ID.fullmatch(event_id) or obj not in ('human', 'vehicle', 'animal'):
             raise ValueError('Неверное событие или объект')
@@ -142,6 +142,10 @@ class Events:
             if obj in objs:
                 return False
             data['objects'] = objs + [obj]
+            if confidence is not None:
+                if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
+                    raise ValueError('Неверная уверенность детектора')
+                data.setdefault('openvino', {})[obj] = round(confidence, 3)
             ev['data'] = data
             self._append(ev, path)
             self._index[event_id] = (ev, path)

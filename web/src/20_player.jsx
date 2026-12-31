@@ -1,13 +1,37 @@
 // Starts the camera's HLS session on the server and plays it in <video>. quality: 'main' | 'sub' (light stream for the grid).
 // hls.js first (Chrome claims native HLS but chokes on it); native HLS is for iPhone Safari.
-function useHls(video, camId, quality, tick, setSt) {
+const rrLiveReleases = new Set();
+let rrLiveSlots = 0;
+const rrLiveWaiters = [];
+function rrLiveWake() { rrLiveWaiters.splice(0).forEach(wake => wake()); }
+async function rrLiveAcquire(limit, cancelled) {
+  while (rrLiveSlots >= limit && !cancelled()) await new Promise(resolve => rrLiveWaiters.push(resolve));
+  if (cancelled()) return false;
+  rrLiveSlots++;
+  return true;
+}
+function rrLiveRelease() { rrLiveSlots--; rrLiveWake(); }
+
+
+function useHls(video, camId, quality, tick, setSt, maxStreams = 8) {
   useEffect(() => {
     if (!camId) return;                               // the window shows the archive: no live stream
-    let hls = null, dead = false;
+    let hls = null, dead = false, started = false, slot = false;
+    let pending = null, timeout = null;
+    const controller = new AbortController();
     setSt({ phase: 'starting', error: '' });
     (async () => {
       try {
-        const r = await api('POST', 'cameras/' + camId + '/live', { quality });
+        await Promise.all(Array.from(rrLiveReleases));
+        if (dead) return;
+        slot = await rrLiveAcquire(maxStreams, () => dead);
+        if (!slot) return;
+        if (dead) { slot = false; rrLiveRelease(); return; }
+        timeout = setTimeout(() => controller.abort(), 25000);
+        pending = api('POST', 'cameras/' + camId + '/live', { quality }, { signal: controller.signal });
+        const r = await pending;
+        clearTimeout(timeout); timeout = null;
+        started = true;
         if (dead) return;
         const v = video.current;
         if (window.Hls && Hls.isSupported()) {
@@ -30,14 +54,30 @@ function useHls(video, camId, quality, tick, setSt) {
           setSt({ phase: 'error', error: 'Этот браузер не умеет воспроизводить поток' }); return;
         }
         v.play().catch(() => {});
-      } catch (e) { if (!dead) setSt({ phase: 'error', error: e.message }); }
+      } catch (e) { clearTimeout(timeout); if (slot && !dead && !started) { slot = false; rrLiveRelease(); } if (!dead) setSt({ phase: 'error', error: e.message }); }
     })();
-    return () => { dead = true; if (hls) hls.destroy(); const v = video.current; if (v) { v.removeAttribute('src'); v.load(); } };
-  }, [camId, quality, tick]);
+    return () => {
+      dead = true;
+      clearTimeout(timeout); controller.abort();
+      if (hls) hls.destroy();
+      const v = video.current;
+      if (v) { v.removeAttribute('src'); v.load(); }
+      if (pending || started) {
+        const release = Promise.resolve(pending).catch(() => null).then(() => {
+          const stop = new AbortController();
+          const timer = setTimeout(() => stop.abort(), 5000);
+          return api('POST', 'cameras/' + camId + '/live/stop', null, { signal: stop.signal }).catch(() => {}).finally(() => clearTimeout(timer));
+        });
+        rrLiveReleases.add(release);
+        release.finally(() => { rrLiveReleases.delete(release); if (slot) { slot = false; rrLiveRelease(); } });
+      } else if (slot) { slot = false; rrLiveRelease(); }
+      rrLiveWake();
+    };
+  }, [camId, quality, tick, maxStreams]);
 }
 // Full-screen camera window: live (main stream) or this camera's archive, a «‹» to leave (also in the installed app),
 // a glass dock at the bottom (Снимок, Архив, Поворот, Свет, Снимки, Весь экран), tap the picture to hide / show the controls.
-function Viewer({ cam, onClose, onSettings, start, admin }) {
+function Viewer({ cam, onClose, onSettings, start, admin, offline }) {
   const video = useRef(null);
   const [st, setSt] = useState({ phase: 'starting', error: '' });
   const [tick, setTick] = useState(0);
@@ -52,11 +92,12 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
   const [flash, setFlash] = useState(0);
   const [gallery, setGallery] = useState(false);
   const live = mode === 'live';
+  const hidden = useHidden();
 
-  useHls(video, live ? cam.id : '', 'main', tick, setSt);
+  useHls(video, live && !hidden && !offline ? cam.id : '', 'main', tick, setSt);
   useEffect(() => { let alive = true; setPtzInfo(null); setLightInfo(null); setGestureZoom(1); if (canRight(cam, 'manage')) { if (!cam.demo) api('GET', 'cameras/' + cam.id + '/ptz').then(r => { if (alive) setPtzInfo(r); }).catch(() => {}); api('GET', 'cameras/' + cam.id + '/light').then(r => { if (alive) setLightInfo(r); }).catch(() => {}); } return () => { alive = false; }; }, [cam.id]);
   useEffect(() => {
-    const k = e => { if (e.key === 'Escape') { if (panel) setPanel(''); else if (!live) setMode('live'); else onClose(); } };
+    const k = e => { if (e.key === 'Escape' && !document.fullscreenElement) { if (panel) setPanel(''); else if (!live) setMode('live'); else onClose(); } };
     document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k);
   }, [panel, live]);
   useEffect(() => { document.documentElement.classList.add('viewer-open'); return () => document.documentElement.classList.remove('viewer-open'); }, []);
@@ -106,8 +147,9 @@ function Viewer({ cam, onClose, onSettings, start, admin }) {
         <div className="vstage" onClick={() => { if (panel) setPanel(''); else setUi(!ui); }}>
           <video ref={video} playsInline muted={!sound} autoPlay controls={false} style={{ transform: `translate(${gesturePan.x}px, ${gesturePan.y}px) scale(${gestureZoom})` }} onPlaying={() => setSt({ phase: 'playing', error: '' })} />
           {st.phase === 'playing' && <CameraGesture key={cam.id} cam={cam} ptz={ptzInfo} onZoom={setGestureZoom} onPan={setGesturePan} />}
-          {st.phase === 'starting' && <div className="state"><Spinner /><div style={{ color: '#9aa1aa', fontSize: 14 }}>Подключаюсь к камере…</div></div>}
-          {st.phase === 'error' && <div className="state" onClick={e => e.stopPropagation()}>
+          {offline && <div className="state" role="status">Нет связи с регистратором</div>}
+          {!offline && st.phase === 'starting' && <div className="state"><Spinner /><div style={{ color: '#9aa1aa', fontSize: 14 }}>Подключаюсь к камере…</div></div>}
+          {!offline && st.phase === 'error' && <div className="state" onClick={e => e.stopPropagation()}>
             <div><div style={{ fontSize: 17, marginBottom: 6 }}>Не удалось показать поток</div><div style={{ color: '#9aa1aa' }}>{st.error}</div></div>
             <button className="vpill" onClick={() => setTick(t => t + 1)}>Повторить</button>
           </div>}

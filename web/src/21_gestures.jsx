@@ -42,6 +42,26 @@ function CameraGesture({ cam, ptz, onZoom, onPan, demo, onTap }) {
     pan.current = { x: clampN(x, -r.width * (z - 1) / 2, r.width * (z - 1) / 2), y: clampN(y, -r.height * (z - 1) / 2, r.height * (z - 1) / 2) };
     publish();
   };
+  // The wheel only magnifies the local image. It never sends PTZ commands to a real camera.
+  useEffect(() => {
+    const target = root.current;
+    if (!target || demo) return;
+    const wheel = e => {
+      if (!matchMedia('(pointer: fine)').matches || e.ctrlKey || e.metaKey || e.altKey || !e.deltaY || points.current.size) return;
+      const prev = digital.current;
+      if (prev === 1 && e.deltaY > 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 300 : 1);
+      const next = clampN(prev * Math.pow(2, clampN(-delta / 420, -.7, .7)), 1, 4);
+      const rect = target.getBoundingClientRect();
+      const x = e.clientX - rect.left - rect.width / 2, y = e.clientY - rect.top - rect.height / 2;
+      digital.current = displayZoom.current = next;
+      setPan(x + (pan.current.x - x) * next / prev, y + (pan.current.y - y) * next / prev, next);
+      setHint(false); show('Цифровой ' + next.toFixed(1) + '×');
+    };
+    target.addEventListener('wheel', wheel, { passive: false });
+    return () => target.removeEventListener('wheel', wheel);
+  }, [cam.id, demo]);
   const down = e => {
     if (e.button > 0 || e.target.closest('button')) return;
     points.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -103,7 +123,7 @@ function CameraGesture({ cam, ptz, onZoom, onPan, demo, onTap }) {
   };
   return <div ref={root} className="cg-layer" onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
     onClick={e => { if (suppress.current) { suppress.current = false; e.stopPropagation(); e.preventDefault(); } else if (onTap) { e.stopPropagation(); onTap(); } }}>
-    {hint && <div className="cg-hint">Разведите два пальца для увеличения{ptz && ptz.ptz && ptz.pan_tilt !== false ? ' · Поворот — кнопка ниже' : ''}</div>}
+    {hint && <div className="cg-hint">{!demo && matchMedia('(pointer: fine)').matches ? 'Масштаб — колёсиком мыши' : 'Разведите два пальца для увеличения'}{ptz && ptz.ptz && ptz.pan_tilt !== false ? ' · Поворот — кнопка ниже' : ''}</div>}
     {label && <div className="cg-hint cg-zoom-label">{label}</div>}
   </div>;
 }

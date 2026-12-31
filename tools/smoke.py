@@ -4,6 +4,8 @@ Parts that need ffmpeg (snapshot, live HLS) run only if ffmpeg exists (inside th
 """
 import http.cookiejar, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
+from srvtest import wait_until_ready
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 fails = []
 
@@ -44,11 +46,7 @@ def call(method, path, body=None, raw=False, opener=None):
 
 
 try:
-    for _ in range(50):
-        try:
-            urllib.request.urlopen(BASE + '/api/state', timeout=1); break
-        except Exception:
-            time.sleep(0.2)
+    wait_until_ready(proc, BASE)
     c, s = call('GET', '/api/state')
     check('state: версия и первый запуск', c == 200 and s.get('setupNeeded') is True and s.get('authed') is False and 'cameras' not in s)
     ffmpeg = bool(shutil.which('ffmpeg'))

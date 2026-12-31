@@ -1,5 +1,6 @@
 """Invitation flow through mobile browser."""
 import os
+import re
 try:
     from playwright.sync_api import sync_playwright
 except ImportError:
@@ -23,7 +24,7 @@ with sync_playwright() as playwright, TestServer() as server:
     page.goto(server.base + '/#settings')
     page.get_by_role('button', name='Пользователи', exact=True).click()
     page.get_by_role('button', name='Создать ссылку').click()
-    page.get_by_text('Ссылка до', exact=False).wait_for()
+    page.get_by_text(re.compile(r'^Ссылка до \d')).wait_for()
     link = page.locator('.note div').filter(has_text='#invite=').inner_text()
     assert '#invite=' in link
     guest = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, service_workers='block')

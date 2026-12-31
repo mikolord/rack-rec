@@ -168,6 +168,9 @@ with patch.object(u, '_json', return_value=[{'name': 'v9.0.0', 'commit': {'sha':
 
 with TestServer() as s:
     check('anonymous cannot access updates', s.call('GET', '/api/update', anon=True)[0] == 401)
+    check('automatic checks opt in', not s.call('GET', '/api/update')[1]['autoCheck'])
+    check('invalid preference rejected', s.call('PUT', '/api/update/preferences', {'enabled':'false'})[0] == 400)
+    check('preference saved', s.call('PUT','/api/update/preferences',{'enabled':False})[1]['enabled'] is False)
     status = s.call('GET', '/api/update')[1]
     check('administrator sees no token', status.get('configured') is False and 'token' not in status)
     jar = next(handler.cookiejar for handler in s.op.handlers if hasattr(handler, 'cookiejar'))

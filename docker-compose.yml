@@ -12,3 +12,29 @@ services:
     environment:
       - RR_PORT=9996               # change if 9996 is taken
       - TZ=Europe/Moscow
+
+  # Optional. Prepare the socket directory first, see frigate/README.md.
+  viora-openvino:
+    profiles: ["openvino"]
+    image: ghcr.io/blakeblackshear/frigate:0.18.4
+    entrypoint: ["/usr/bin/python3", "-B", "/worker.py"]
+    network_mode: none
+    user: "65534:65534"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      HOME: /tmp
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
+    volumes:
+      - ./data/ai-worker:/exchange:rw
+      - ./frigate/worker.py:/worker.py:ro

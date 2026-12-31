@@ -29,6 +29,10 @@ TOKEN_FILE = os.path.join(update_boot.UPDATES, 'github-token')
 _lock = threading.Lock()
 _job = {'running': False}
 _latest = {}
+_checked_at = 0
+_check_error = ''
+_done = threading.Event()
+_wake = threading.Event()
 
 
 class UpdateError(Exception):
@@ -214,11 +218,61 @@ def _run(tag, sha, current):
         _job.update(running=False, error='Не удалось подготовить обновление', stage='Обновление не установлено')
 
 
+def _automatic_check(app):
+    global _latest, _checked_at, _check_error
+    from .server import VERSION
+    while not _done.is_set():
+        _wake.wait(900)
+        _wake.clear()
+        if _done.is_set():
+            break
+        if not app.cfg.data['settings'].get('checkUpdates') or time.time() - _checked_at < 86400:
+            continue
+        with _lock:
+            if _job.get('running'):
+                continue
+        try:
+            result = check(VERSION)
+            error = ''
+        except UpdateError as e:
+            result, error = {}, str(e)
+        with _lock:
+            if not _job.get('running') and app.cfg.data['settings'].get('checkUpdates'):
+                _latest, _checked_at, _check_error = result, int(time.time()), error
+
+
+@ext.on_start
+def periodic(app):
+    _done.clear()
+    if app.cfg.data['settings'].get('checkUpdates'):
+        _wake.set()
+    threading.Thread(target=_automatic_check, args=(app,), name='release-check', daemon=True).start()
+
+
+@ext.on_stop
+def end_periodic():
+    _done.set()
+    _wake.set()
+
+
+@ext.route('PUT', r'update/preferences')
+def preferences(h, app, m):
+    enabled = h.body().get('enabled')
+    if type(enabled) is not bool:
+        return h.err(400, 'Укажите режим проверки')
+    with app.cfg.lock:
+        app.cfg.data['settings']['checkUpdates'] = enabled
+        app.cfg.save()
+    _wake.set()
+    return h.send(200, {'ok': True, 'enabled': enabled})
+
+
 @ext.route('GET', r'update')
 def status(h, app, match):
     from .server import VERSION
     state = update_boot.read_state()
-    return h.send(200, {'current': VERSION, 'configured': bool(_token()), 'latest': _latest,
+    return h.send(200, {'current': VERSION, 'autoCheck': bool(app.cfg.data['settings'].get('checkUpdates')),
+                        'checkedAt': _checked_at, 'checkError': _check_error, 'configured': bool(_token()), 'latest': _latest,
                         'job': dict(_job), 'state': state, 'canApply': _can_apply()}, headers={'Cache-Control': 'no-store'})
 
 
@@ -243,7 +297,7 @@ def token_set(h, app, match):
 @ext.route('POST', r'update/check')
 def check_route(h, app, match):
     h.body()
-    global _latest
+    global _latest, _checked_at, _check_error
     from .server import VERSION
     with _lock:
         if _job.get('running'):
@@ -257,7 +311,7 @@ def check_route(h, app, match):
         return h.err(400, str(e))
     with _lock:
         if not _job.get('running'):
-            _latest = latest
+            _latest, _checked_at, _check_error = latest, int(time.time()), ''
     return h.send(200, {'ok': True, 'latest': latest})
 
 

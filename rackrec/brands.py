@@ -51,6 +51,9 @@ _HIK = [('Основной', '/Streaming/Channels/{ch}01'), ('Дополните
 PATHS = {
     'dahua': _DAHUA,
     'hikvision': _HIK,
+    'Tiandy': [('Основной', '/{ch}/1'), ('Дополнительный', '/{ch}/2')],
+    'Xiongmai (XMEye)': [('Основной', '/user=&password=&channel={ch}&stream=0.sdp?real_stream'),
+                         ('Дополнительный', '/user=&password=&channel={ch}&stream=1.sdp?real_stream')],
     'Reolink': [('Основной', '/h264Preview_{ch:02d}_main'), ('Дополнительный', '/h264Preview_{ch:02d}_sub')],
     'Tapo (TP-Link)': [('Основной', '/stream1'), ('Дополнительный', '/stream2')],
     'TP-Link VIGI': [('Основной', '/stream1'), ('Дополнительный', '/stream2')],
@@ -62,7 +65,7 @@ PATHS = {
     'Vivotek': [('Основной', '/live.sdp'), ('Дополнительный', '/live2.sdp')],
     'Milesight': [('Основной', '/main'), ('Дополнительный', '/sub')],
 }
-# the long tail of OEM cameras (Tiandy, Longse, Optimus, XMEye boards, no-name): the usual guesses, tried when nothing better is known
+# the long tail of OEM cameras (Longse, Optimus, no-name): the usual guesses, tried when nothing better is known
 GENERIC = [('Основной', '/stream1'), ('Дополнительный', '/stream2'), ('Основной', '/live'), ('Основной', '/live/ch0'), ('Основной', '/live/ch00_0'),
            ('Основной', '/ch0_0.h264'), ('Основной', '/1'), ('Основной', '/11'), ('Основной', '/h264'), ('Основной', '/onvif1'),
            ('Основной', '/cam1/h264'), ('Основной', '/live1.sdp'), ('Основной', '/media/video1'), ('Основной', '/profile1/media.smp')]

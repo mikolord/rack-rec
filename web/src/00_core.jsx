@@ -13,6 +13,11 @@ if ('serviceWorker' in navigator) {
   worker.register('/sw.js').catch(() => {});
 }
 
+// Keep the browser's install opportunity until the user chooses the install action.
+let rrInstallEvent = null;
+addEventListener('beforeinstallprompt', event => { event.preventDefault(); rrInstallEvent = event; dispatchEvent(new Event('rr-install-ready')); });
+addEventListener('appinstalled', () => { rrInstallEvent = null; dispatchEvent(new Event('rr-install-ready')); });
+
 // iOS in the installed app ignores "user-scalable=no": the page can stay zoomed, and then a tap
 // lands on a different button than the one under the finger. We take the pinch away and undo a zoom.
 if (document.addEventListener && (matchMedia('(pointer: coarse)').matches || (matchMedia('(display-mode: standalone)').matches || navigator.standalone))) {
@@ -88,7 +93,7 @@ async function api(method, path, body, opts) {
   const headers = body ? { 'Content-Type': 'application/json' } : {};
   if (opts && opts.confirm) headers['X-RR-Confirm'] = opts.confirm;
   const r = await fetch('/api/' + path, {
-    method, credentials: 'same-origin',
+    method, credentials: 'same-origin', signal: opts && opts.signal,
     headers: Object.keys(headers).length ? headers : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });

@@ -12,8 +12,8 @@ function EventsTab({ s, onArchive }) {
   const load = useCallback(async () => {
     const q = new URLSearchParams({ limit: 300 });
     if (cam) q.set('cam', cam);
-    if (kind) q.set('kinds', kind === 'obj' || kind === 'alarm' ? 'motion' : kind);
-    try { const ev = (await api('GET', 'events?' + q)).events; setList(kind === 'obj' ? ev.filter(e => objectsOf(e).length) : kind === 'alarm' ? ev.filter(e => e.data && e.data.alarm) : ev); } catch (e) { toast(e.message, true); }
+    if (kind) q.set('kinds', ['obj','alarm','frigate','openvino','human','animal','vehicle'].includes(kind) ? 'motion' : kind);
+    try { const ev = (await api('GET', 'events?' + q)).events; setList(kind === 'openvino' ? ev.filter(e => e.data && e.data.openvino) : kind === 'frigate' ? ev.filter(e => e.data && e.data.source === 'frigate') : OBJ_NAME[kind] ? ev.filter(e => ((e.data && e.data.objects) || []).includes(kind)) : kind === 'obj' ? ev.filter(e => objectsOf(e).length) : kind === 'alarm' ? ev.filter(e => e.data && e.data.alarm) : ev); } catch (e) { toast(e.message, true); }
   }, [cam, kind]);
   useEffect(() => { load(); const t = setInterval(() => { if (!document.hidden) load(); }, 15000); return () => clearInterval(t); }, [load]);
   const camera = id => cams.find(c => c.id === id);
@@ -31,7 +31,7 @@ function EventsTab({ s, onArchive }) {
     <div className="page-head"><h2>События</h2><button className="btn sm" onClick={load}><Icon n="refresh" /> Обновить</button></div>
     <div className="row ev-filters">
       <Select className="compact" title="Камера" value={cam} onChange={setCam} options={[{ value: '', label: 'Все камеры', icon: 'grid' }, ...cams.map(c => ({ value: c.id, label: c.name, dot: c.online === false ? 'off' : c.enabled ? 'on' : 'idle' }))]} />
-      <Select className="compact" title="События" value={kind} onChange={setKind} options={[{ value: '', label: 'Все события', icon: 'bell' }, { value: 'motion', label: 'Движение', icon: 'spark' }, { value: 'alarm', label: 'Тревоги', icon: 'shield' }, { value: 'obj', label: 'Люди, машины, животные', icon: 'user' }, { value: 'offline,online', label: 'Связь с камерами', icon: 'net' }]} />
+      <Select className="compact" title="События" value={kind} onChange={setKind} options={[{ value: '', label: 'Все события', icon: 'bell' }, { value: 'motion', label: 'Движение', icon: 'spark' }, { value: 'alarm', label: 'Тревоги', icon: 'shield' }, { value: 'obj', label: 'Люди, машины, животные', icon: 'user' }, { value: 'human', label: 'Люди', icon: 'user' }, { value: 'vehicle', label: 'Транспорт', icon: 'grid' }, { value: 'animal', label: 'Животные', icon: 'spark' }, { value: 'frigate', label: 'Frigate', icon: 'spark' }, { value: 'openvino', label: 'OpenVINO', icon: 'spark' }, { value: 'offline,online', label: 'Связь с камерами', icon: 'net' }]} />
       <button className="btn sm ev-view" onClick={() => { setCompact(!compact); lsSet('rr_events_compact', compact ? '0' : '1'); }} aria-label={compact ? 'Показать события с миниатюрами' : 'Показать события списком'}><Icon n={compact ? 'grid' : 'list'} /> {compact ? 'С миниатюрами' : 'Списком'}</button>
     </div>
     {!list && <div className="hint-line">Загружаю события…</div>}
@@ -53,7 +53,7 @@ function EventsTab({ s, onArchive }) {
               return <div key={e.id} className={'ev-entry' + (isSelected ? ' selected' : '')}>
                 <button className="ev-entry-head" onClick={() => setSelected(isSelected ? '' : e.id)} aria-expanded={isSelected}>
                   {!compact && e.snap && <img src={`/api/events/${e.id}/snap.jpg`} alt="" loading="lazy" />}
-                  <span><b>{title}</b><small>{hms(e.t)}{e.end ? ' · ' + Math.max(1, Math.round(e.end - e.t)) + ' с' : e.kind === 'motion' ? ' · идёт' : ''}</small></span><span>{isSelected ? '−' : '+'}</span>
+                  <span><b>{title}</b><small>{e.data && e.data.source === 'frigate' ? 'Frigate · ' + Math.round(e.data.score * 100) + '% · ' : e.data && e.data.openvino ? 'OpenVINO · ' + Math.round(100 * Math.max(...Object.values(e.data.openvino))) + '% · ' : ''}{hms(e.t)}{e.end ? ' · ' + Math.max(1, Math.round(e.end - e.t)) + ' с' : e.kind === 'motion' ? ' · идёт' : ''}</small></span><span>{isSelected ? '−' : '+'}</span>
                 </button>
                 {isSelected && <div className="ev-entry-actions">
                   {e.snap && <button className="btn sm" onClick={() => { setImageZoom(1); setBig(e); }}>Снимок</button>}

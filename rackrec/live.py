@@ -1,4 +1,5 @@
 """Live view: one ffmpeg -> HLS process per camera, started on demand and stopped when nobody asks for it for IDLE seconds."""
+from collections import deque
 import os, shutil, subprocess, threading, time
 from . import ff
 
@@ -8,7 +9,8 @@ RESTARTS = 10                      # quick restarts in a row (the stream died ag
 
 
 class Live:
-    def __init__(self, root):
+    def __init__(self, root, limit=MAX_STREAMS):
+        self.limit = limit if type(limit) is int and 1 <= limit <= 25 else MAX_STREAMS
         self.root = root
         os.makedirs(root, exist_ok=True)
         self.s = {}                       # camera id -> {proc, last, dir, codec}
@@ -44,14 +46,13 @@ class Live:
             if not s or s['proc'].poll() is not None:
                 if s:
                     self._drop(cid)
-                if sum(1 for x in self.s.values() if x['proc'].poll() is None) >= MAX_STREAMS:
-                    raise ff.FFError(f'Уже идёт {MAX_STREAMS} живых потоков, закрой лишние')
+                if sum(1 for x in self.s.values() if x['proc'].poll() is None) >= self.limit:
+                    raise ff.FFError(f'Уже идёт {self.limit} живых потоков, закрой лишние')
                 d = self.folder(cid)
                 shutil.rmtree(d, ignore_errors=True)
                 os.makedirs(d, exist_ok=True)
-                err = open(os.path.join(d, 'err.log'), 'wb')
                 cmd = ff.live_cmd(cam, d, codec)
-                proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True)
+                proc, err = self._launch(cmd)
                 self.s[cid] = {'proc': proc, 'last': time.time(), 'dir': d, 'codec': codec, 'err': err, 'cmd': cmd,
                                'started': time.time(), 'restarts': 0, 'viewers': {}}
             self._touch(self.s[cid], viewer)
@@ -76,12 +77,25 @@ class Live:
         self.stop(cid)
         raise ff.FFError('Поток не успел запуститься: камера отвечает слишком долго')
 
+    @staticmethod
+    def _launch(cmd):
+        # FFmpeg may echo a credential-bearing URL. Keep only a short in-memory tail.
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, start_new_session=True)
+        tail = deque(maxlen=8)
+
+        def drain():
+            with proc.stderr as pipe:
+                for block in iter(lambda: pipe.read1(512), b''):
+                    tail.append(block)
+
+        threading.Thread(target=drain, daemon=True).start()
+        return proc, tail
+
     def _err_text(self, cid):
-        try:
-            with open(os.path.join(self.folder(cid), 'err.log'), 'rb') as f:
-                return f.read()[-3000:].decode(errors='replace')
-        except OSError:
-            return ''
+        with self.lock:
+            tail = self.s.get(cid, {}).get('err')
+            return b''.join(list(tail or ())).decode(errors='replace')
 
     def _drop(self, cid):
         s = self.s.pop(cid, None)
@@ -94,7 +108,6 @@ class Live:
                     s['proc'].wait(3)
                 except subprocess.TimeoutExpired:
                     s['proc'].kill()
-            s['err'].close()
         except Exception:
             pass
         shutil.rmtree(s['dir'], ignore_errors=True)
@@ -136,8 +149,7 @@ class Live:
                         # segment numbers go on (epoch), the player sees a discontinuity and keeps playing
                         s['restarts'] = 0 if now - s.get('started', 0) > 60 else s.get('restarts', 0) + 1
                         try:
-                            s['proc'] = subprocess.Popen(s['cmd'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                                         stderr=s['err'], start_new_session=True)
+                            s['proc'], s['err'] = self._launch(s['cmd'])
                             s['started'] = now
                         except OSError:
                             self._drop(cid)

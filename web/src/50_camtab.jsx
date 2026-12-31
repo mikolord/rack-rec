@@ -101,6 +101,7 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
   const [d, setD] = useState(null);
   const [compact, setCompact] = useState(() => lsGet('rr_cam_compact', '0') === '1');
   const [connect, setConnect] = useState(null);
+  const [recorderImport, setRecorderImport] = useState(null);
   const [activate, setActivate] = useState(null);
   const [netsOpen, setNetsOpen] = useState(false);
   const [ip, setIp] = useState('');
@@ -141,6 +142,7 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
         <div className="cam-discover-actions">
           <button type="button" className="btn primary cam-search-button" disabled={d && d.running} onClick={search}><Icon n={d && d.running ? 'refresh' : 'search'} />{d && d.running ? 'Ищем камеры…' : 'Найти камеры'}</button>
           <button type="button" className="btn cam-manual-button" onClick={onAdd}><Icon n="plus" /> Вручную</button>
+          <button type="button" className="btn" onClick={() => setRecorderImport({})}>Каналы регистратора</button>
         </div>
         <div className="cam-search-status" aria-live="polite"><span className={'dot' + (d && d.running ? ' on pulse' : '')} /><span>{progress || (d && d.finished ? 'Поиск ' + ago(d.finished) : 'Нажмите «Найти камеры»')}</span><button type="button" onClick={() => setNetsOpen(o => !o)} aria-expanded={netsOpen}>Сети</button></div>
         {d && d.running && d.total ? <div className="cam-search-progress"><i style={{ width: Math.round(100 * d.done / d.total) + '%' }} /></div> : null}
@@ -156,7 +158,7 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
             <label className="check"><input type="checkbox" checked={toAdd.every(x => picked[x.ip])} onChange={e => setPicked(e.target.checked ? Object.fromEntries(toAdd.map(x => [x.ip, true])) : {})} /> Выбрать все</label>
             {pickedList.length > 0 && <button className="btn sm primary" onClick={() => setBulk(pickedList)}>Подключить выбранные: {pickedList.length}</button>}
           </div>}
-          {toAdd.length ? <div className="list">{toAdd.map(it => <FoundRow key={it.ip} it={it} action="Подключить" onClick={() => setConnect(it)} checked={picked[it.ip]} onCheck={toAdd.length > 1 ? v => setPicked(p => ({ ...p, [it.ip]: v })) : null} />)}</div>
+          {toAdd.length ? <div className="list">{toAdd.map(it => <FoundRow key={it.ip} it={it} action={it.kind === 'recorder' ? 'Каналы' : 'Подключить'} onClick={() => it.kind === 'recorder' ? setRecorderImport(it) : setConnect(it)} checked={picked[it.ip]} onCheck={toAdd.length > 1 ? v => setPicked(p => ({ ...p, [it.ip]: v })) : null} />)}</div>
             : <div className="cam-empty">{d && d.running ? 'Ищем устройства в сети…' : d && d.finished ? 'Новых камер пока не найдено' : 'Здесь появятся найденные камеры'}</div>}
         </div>
         <div className="row by-ip">
@@ -166,6 +168,7 @@ function CamerasTab({ s, reload, onView, onEdit, onAdd }) {
       </section>
       </div>
 
+      {recorderImport && <RecorderImport item={recorderImport} onClose={() => setRecorderImport(null)} onDone={() => { setRecorderImport(null); reload(); load(); }} />}
       {connect && <Connect item={connect} onClose={() => setConnect(null)} onAdded={() => { setConnect(null); setIp(''); reload(); load(); }} />}
       {bulk && <BulkConnect items={bulk} onClose={() => { setBulk(null); setPicked({}); reload(); load(); }} onDone={() => { reload(); load(); }} />}
       {activate && <Activate item={activate} onClose={() => setActivate(null)} onDone={() => { const it = activate; setActivate(null); load(); setConnect(it); }} />}

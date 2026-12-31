@@ -1,0 +1,20 @@
+<resources>
+    <style name="VioraTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#050507</item>
+        <item name="android:navigationBarColor">#050507</item>
+        <item name="android:windowBackground">#050507</item>
+        <item name="android:colorAccent">#4b93ff</item>
+        <item name="android:buttonStyle">@style/VioraButton</item>
+    </style>
+    <style name="VioraButton" parent="android:style/Widget.Material.Button.Borderless">
+        <item name="android:background">@drawable/tv_button</item>
+        <item name="android:textColor">@color/tv_button_text</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingLeft">18dp</item>
+        <item name="android:paddingRight">18dp</item>
+    </style>
+</resources>

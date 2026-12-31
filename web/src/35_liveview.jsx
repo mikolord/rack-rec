@@ -24,9 +24,9 @@ function useHidden() {
   return hidden;
 }
 
-function LiveVideo({ video, cam, st, setSt, tick, setTick, quality, muted }) {
+function LiveVideo({ video, cam, st, setSt, tick, setTick, quality, muted, liveLimit }) {
   React.useLayoutEffect(() => { setSt({ phase: 'starting', error: '' }); }, [cam.id, tick]);
-  useHls(video, cam.id, quality || 'sub', tick, setSt);
+  useHls(video, cam.id, quality || 'sub', tick, setSt, liveLimit);
   useEffect(() => {
     if (st.phase !== 'error') return;
     const t = setTimeout(() => setTick(x => x + 1), 3000);        // a hiccup: start again quickly, the snapshot covers the gap
@@ -53,55 +53,63 @@ function LiveVideo({ video, cam, st, setSt, tick, setTick, quality, muted }) {
 function SnapImg({ cam, refresh = true }) {
   const [t, setT] = useState(Date.now());
   const [bad, setBad] = useState(false);
-  useEffect(() => { if (!refresh) return; const i = setInterval(() => { if (!document.hidden) setT(Date.now()); }, 20000); return () => clearInterval(i); }, [refresh]);
+  useEffect(() => { if (!refresh) return; const i = setInterval(() => { if (!document.hidden) { setBad(false); setT(Date.now()); } }, 20000); return () => clearInterval(i); }, [refresh]);
   if (bad || !cam.enabled) return <div className="lv-msg"><Icon n="camera" /></div>;
   return <img className="lv-snap" src={`/api/cameras/${cam.id}/snapshot.jpg?t=${t}`} alt="" onError={() => setBad(true)} onLoad={() => setBad(false)} />;
 }
 
-const NVR_PER = 9;
+const NVR_PER = 25;
 // the cameras split into windows by the owner's sizes ([3, 2, 1]); cameras beyond them — windows of up to 9
 function nvrPages(cams, single, sizes) {
   if (single) return cams.length ? cams.map(c => [c]) : [[]];
   const out = []; let i = 0;
   for (const k of sizes || []) { if (i >= cams.length) break; const n = clampV(k | 0, 1, NVR_PER); out.push(cams.slice(i, i + n)); i += n; }
-  for (; i < cams.length; i += NVR_PER) out.push(cams.slice(i, i + NVR_PER));
+  for (; i < cams.length; i += 9) out.push(cams.slice(i, i + 9));
   return out.length ? out : [[]];
 }
 // The card is always 16:9; n cameras fill it without empty windows: rows of near-equal size, fewer on top
 // (3 → 1+2, 5 → 2+3, 7 → 2+2+3). Row heights ∝ 1/k make every window the same shape; the number of rows is chosen
 // so that shape is closest to 16:9 (a tie — wider windows, the picture loses a bit of top and bottom, not the sides).
-function nvrRows(n) {
+function nvrRows(n, aspect = 16 / 9) {
   if (n <= 1) return [1];
   let best = null;
   for (let r = 1; r <= n; r++) {
     const base = Math.floor(n / r), extra = n % r;
     const rows = Array.from({ length: r }, (_, i) => base + (i >= r - extra ? 1 : 0));
-    const S = rows.reduce((a, k) => a + 1 / k, 0), score = Math.abs(Math.log(S)) - (S >= 1 ? 1e-6 : 0);
+    const S = rows.reduce((a, k) => a + 1 / k, 0), score = Math.abs(Math.log(S * aspect * 9 / 16)) - (S >= 1 ? 1e-6 : 0);
     if (!best || score < best.score) best = { rows, score };
   }
   return best.rows;
 }
 // -> {boxes: [{x, y, w, h}] in fractions of the page}
-function nvrLayout(n) {
-  const rows = nvrRows(n), hs = rows.map(k => 1 / k), H = hs.reduce((a, b) => a + b, 0);
+function nvrLayout(n, aspect) {
+  const rows = nvrRows(n, aspect), hs = rows.map(k => 1 / k), H = hs.reduce((a, b) => a + b, 0);
   const boxes = []; let y = 0;
   rows.forEach((k, i) => { const h = hs[i] / H; for (let j = 0; j < k; j++) boxes.push({ x: j / k, y, w: 1 / k, h }); y += h; });
   return { boxes };
 }
 const pct = v => (v * 100).toFixed(4) + '%';
 
-function NvrCell({ cam, box, sel, drag, live, quality, muted, tick, cellRef, onDown, onUp, onHide, single, ptzInfo, interactive }) {
+function NvrCell({ cam, box, sel, drag, live, previewOnly, onOpen, quality, muted, tick, liveLimit, cellRef, onDown, onUp, onHide, single, ptzInfo, interactive, onStreamState }) {
   const video = useRef(null);
   const [st, setSt] = useState({ phase: 'starting', error: '' });
   const [t2, setT2] = useState(0);
   const [gesturePtz, setGesturePtz] = useState(false), [gestureZoom, setGestureZoom] = useState(1), [gesturePan, setGesturePan] = useState({ x: 0, y: 0 });
   useEffect(() => { let alive = true; setGesturePtz(false); setGestureZoom(1); if (single && live && interactive && !cam.demo && canRight(cam, 'manage')) { if (ptzInfo !== undefined) setGesturePtz(ptzInfo); else api('GET', 'cameras/' + cam.id + '/ptz').then(r => { if (alive) setGesturePtz(r); }).catch(() => {}); } return () => { alive = false; }; }, [cam.id, single, live, interactive, ptzInfo]);
   const off = cam.online === false;
+  useEffect(() => {
+    if (!onStreamState || !interactive) return;
+    onStreamState(cam.id, live ? st.phase : 'preview');
+    return () => onStreamState(cam.id, null);
+  }, [cam.id, live, st.phase, interactive, onStreamState]);
   return (
     <div ref={cellRef} className={'nvr-cell' + (sel ? ' picked' : '') + (off ? ' off' : '') + (drag ? ' drag' : '')}
       style={{ left: `calc(${pct(box.x)} + 1px)`, top: `calc(${pct(box.y)} + 1px)`, width: `calc(${pct(box.w)} - 2px)`, height: `calc(${pct(box.h)} - 2px)` }}
       onPointerDown={onDown} onPointerUp={onUp} onContextMenu={e => e.preventDefault()}>
-      <div className="nvr-gesture-media" style={{ transform: `translate(${gesturePan.x}px, ${gesturePan.y}px) scale(${gestureZoom})` }}>{live ? <LiveVideo key={tick} video={video} cam={cam} st={st} setSt={setSt} tick={t2} setTick={setT2} quality={quality} muted={muted} /> : <SnapImg cam={cam} refresh={!single} />}</div>
+      <div className="nvr-gesture-media" style={{ transform: `translate(${gesturePan.x}px, ${gesturePan.y}px) scale(${gestureZoom})` }}>{live ? <LiveVideo key={tick} video={video} cam={cam} st={st} setSt={setSt} tick={t2} setTick={setT2} quality={quality} muted={muted} liveLimit={liveLimit} /> : interactive ? <SnapImg cam={cam} refresh={!single} /> : <div className="lv-msg"><Icon n="camera" /></div>}</div>
+      {previewOnly && <button className="nvr-preview-open" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onOpen(); }} aria-label={"Открыть видео: " + cam.name} title="Открыть видео">
+        <Icon n="camera" /><span>Снимок</span>
+      </button>}
       {single && live && interactive && <CameraGesture key={cam.id} cam={cam} ptz={gesturePtz} onZoom={setGestureZoom} onPan={setGesturePan} />}
       <span className="nvr-label">{cam.rec && cam.rec.state === 'recording' && <i className="nvr-rec" />}{cam.name}</span>
       {cam.motionState && cam.motionState.moving && <span className="nvr-motion">движение</span>}
@@ -114,21 +122,27 @@ function NvrCell({ cam, box, sel, drag, live, quality, muted, tick, cellRef, onD
 // The wall of one recorder: pages scroll sideways (scroll-snap), only the visible page plays live.
 // editing (after a long press): the windows jiggle, a camera follows the finger at once, «−» hides it; the bar under the card
 // sets how many cameras each window holds. Without setEditing (the «Ещё» page) a long press only swaps two cameras.
-function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, tick, wallRef, onSwap, sizes, editing, setEditing, onHide, onPage, ptzInfo }) {
+function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, tick, wallRef, onSwap, sizes, editing, setEditing, onHide, onPage, ptzInfo, liveLimit = 8, onStreamState, desktop = false }) {
   const box = useRef(null);
   const pageEls = useRef({});
   const cellEls = useRef({});
   const pages = nvrPages(cams, single, sizes);
   const sizesKey = pages.map(p => p.length).join(',');
-  const lays = pages.map(pg => single ? { boxes: [{ x: 0, y: 0, w: 1, h: 1 }] } : nvrLayout(pg.length));
+  const [aspect, setAspect] = useState(16 / 9);
+  const lays = pages.map(pg => single ? { boxes: [{ x: 0, y: 0, w: 1, h: 1 }] } : nvrLayout(pg.length, aspect));
   const at = Math.max(0, cams.findIndex(c => c.id === sel));
   const want = single ? at : Math.max(0, pages.findIndex(pg => pg.some(c => c.id === sel)));
   const [cur, setCur] = useState(want);
-  // Keep nearby pages playing when their combined size is modest; large grids stay on demand.
-  const warmPages = new Set([cur]);
-  let warmCount = (pages[cur] || []).length;
+  // The selected camera gets a slot even on grids larger than the server limit.
+  const activePage = pages[cur] || [];
+  const limit = Number.isFinite(Number(liveLimit)) && Number(liveLimit) > 0 ? clampV(Math.floor(Number(liveLimit)), 1, 25) : 8;
+  const eligible = activePage.filter(c => c.enabled !== false && c.online !== false);
+  const priority = eligible.find(c => c.id === sel);
+  const liveIds = new Set([...(priority ? [priority] : []), ...eligible.filter(c => c !== priority)].slice(0, limit).map(c => c.id));
+  // Prepare adjacent small pages only while every stream fits the configured budget.
   for (const i of [cur + 1, cur - 1]) {
-    if (i >= 0 && i < pages.length && warmCount + pages[i].length <= 4) { warmPages.add(i); warmCount += pages[i].length; }
+    const adjacent = (pages[i] || []).filter(c => c.enabled !== false && c.online !== false);
+    if (liveIds.size + adjacent.length <= Math.min(limit, 4)) adjacent.forEach(c => liveIds.add(c.id));
   }
   const curRef = useRef(want);
   const [dragId, setDragId] = useState(null);
@@ -138,11 +152,15 @@ function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, t
     i = clampV(i, 0, pages.length - 1);
     if (smooth) el.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' }); else el.scrollLeft = i * el.clientWidth;
     curRef.current = i; setCur(i); if (onPage) onPage(i);
+    if (smooth && pages[i] && pages[i][0]) setSel(pages[i][0].id);
   };
   React.useLayoutEffect(() => { if (want !== curRef.current || box.current && Math.abs(box.current.scrollLeft - want * box.current.clientWidth) > 2) go(want, false); }, [single, cams.length, sizesKey, want]);
   useEffect(() => {
     const el = box.current; if (!el || !window.ResizeObserver) return;
-    const ro = new ResizeObserver(() => { el.scrollLeft = curRef.current * el.clientWidth; });
+    const ro = new ResizeObserver(() => {
+      el.scrollLeft = curRef.current * el.clientWidth;
+      if (desktop && el.clientHeight && el.clientWidth) setAspect(el.clientWidth / el.clientHeight);
+    });
     ro.observe(el);
     const tm = e => { if (drag.current) e.preventDefault(); };          // while dragging a camera the page must not scroll
     el.addEventListener('touchmove', tm, { passive: false });
@@ -152,7 +170,7 @@ function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, t
     const el = box.current; const i = Math.round(el.scrollLeft / Math.max(1, el.clientWidth));
     if (i === curRef.current) return;
     curRef.current = i; setCur(i); if (onPage) onPage(i);
-    if (single && pages[i] && pages[i][0]) setSel(pages[i][0].id);
+    if (pages[i] && pages[i][0] && !pages[i].some(c => c.id === sel)) setSel(pages[i][0].id);
   };
 
   // where a camera sits (layout, without the finger's offset) on its page, in screen pixels
@@ -221,8 +239,8 @@ function NvrWall({ cams, sel, setSel, single, setSingle, live, quality, sound, t
       <div className="nvr-pages" ref={box} onScroll={onScroll} onPointerMove={move} onPointerCancel={cancel}>
         {pages.map((pg, i) => <div key={single ? pg[0].id : 'p' + i} className="nvr-page" ref={el => { pageEls.current[i] = el; }}>
           {pg.map((c, k) => <NvrCell key={c.id} cam={c} box={lays[i].boxes[k]} sel={!single && c.id === sel} drag={dragId === c.id}
-            live={live && warmPages.has(i)} quality={sound && c.id === sel ? 'main' : single ? quality : 'sub'} muted={!(sound && c.id === sel)} tick={tick}
-            single={single} interactive={i === cur} ptzInfo={c.id === sel ? ptzInfo : undefined} cellRef={el => { cellEls.current[c.id] = el; }} onDown={down(c.id)} onUp={up(c.id)} onHide={editing && onHide ? onHide : null} />)}
+            live={live && liveIds.has(c.id)} previewOnly={live && i === cur && !liveIds.has(c.id) && c.online !== false} onOpen={() => { setSel(c.id); setSingle(true); }} quality={sound && c.id === sel ? 'main' : single || (desktop && c.id === sel) ? quality : 'sub'} muted={!(sound && c.id === sel)} tick={tick}
+            liveLimit={limit} onStreamState={onStreamState} single={single} interactive={i === cur} ptzInfo={c.id === sel ? ptzInfo : undefined} cellRef={el => { cellEls.current[c.id] = el; }} onDown={down(c.id)} onUp={up(c.id)} onHide={editing && onHide ? onHide : null} />)}
         </div>)}
       </div>
       {pages.length > 1 && <>
@@ -267,6 +285,7 @@ function Reorder({ cams, onSave, onDone }) {
 
 function nvrStatus(cams) {
   const on = cams.filter(c => c.online).length;
+  if (cams.some(c => c.online == null)) return 'проверяю камеры…';
   return on + ' из ' + cams.length + ' ' + (cams.length % 10 === 1 && cams.length % 100 !== 11 ? 'камеры' : 'камер');
 }
 
@@ -280,7 +299,7 @@ function useLeave(ms) {
 
 // The recorder page («Ещё»): the picture, the dark toolbar and the actions stay on top, only the channel list scrolls.
 // «Архив» opens right here: the archive of the selected camera slides in, a strip of cameras switches between them.
-function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, onClose, onEdit, onRecSettings, onSwap, admin, paused, live, start, sizes }) {
+function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, onClose, onEdit, onRecSettings, onSwap, admin, paused, live, start, sizes, liveLimit }) {
   const [quality, setQuality] = useState(lsGet('rr_q', 'sub'));
   const [sound, setSound] = useState(false);
   const [panel, setPanel] = useState('');
@@ -299,14 +318,10 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
   useEffect(() => { let alive = true; setPtz(null); setLightInfo(null); setPanel(''); if (cam && canRight(cam, 'manage')) { if (!cam.demo) api('GET', 'cameras/' + cam.id + '/ptz').then(r => { if (alive) setPtz(r); }).catch(() => {}); api('GET', 'cameras/' + cam.id + '/light').then(r => { if (alive) setLightInfo(r); }).catch(() => {}); } return () => { alive = false; }; }, [cam && cam.id]);
   // the archive and the live picture don't need both: when the archive opens we stop the live streams,
   // otherwise the NAS keeps transcoding for nobody and the archive crawls
-  useEffect(() => {
-    if (!arch) return;
-    cams.forEach(c => api('POST', 'cameras/' + c.id + '/live/stop').catch(() => {}));
-  }, [arch === true]);
   const leave = () => { setLeaving(true); setTimeout(onClose, 240); };
   const back = () => { if (panel) setPanel(''); else if (arch === true) closeArch(); else leave(); };
   useEffect(() => {
-    const k = e => { if (e.key === 'Escape') back(); };
+    const k = e => { if (e.key === 'Escape' && !document.fullscreenElement) back(); };
     document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k);
   }, [panel, arch]);
   useEffect(() => { if (!shot) return; const t = setTimeout(() => setShot(null), 6000); return () => clearTimeout(t); }, [shot && shot.n]);
@@ -316,7 +331,8 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
   };
   const full = () => {
     const el = wall.current; if (!el) return;
-    if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
     else { const v = el.querySelector('.nvr-cell.picked video, .nvr-wall.one video'); if (v && v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
   };
   const toggleSound = () => {
@@ -348,7 +364,7 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
           <div className="nvr-top">
             <div className="nvr-stage">
               <NvrWall cams={cams} sel={cam && cam.id} setSel={setSel} single={single} setSingle={setSingle} live={live && !hidden && !paused && !inArch}
-                quality={quality} sound={sound} tick={0} wallRef={wall} onSwap={onSwap} sizes={sizes} ptzInfo={ptz} />
+                quality={quality} sound={sound} tick={0} wallRef={wall} onSwap={onSwap} sizes={sizes} ptzInfo={ptz} liveLimit={liveLimit} />
               {flash > 0 && <i key={flash} className="feed-flash" onAnimationEnd={() => setFlash(0)} />}
               {shot && <button key={shot.n} className="vshot" onClick={() => { setShot(null); setGallery(true); }} aria-label="Открыть снимки"><img src={shot.url} alt="" /></button>}
             </div>
@@ -393,7 +409,7 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
 
 const lsJson = (k, d) => { try { const v = JSON.parse(lsGet(k, '')); return v == null ? d : v; } catch (e) { return d; } };
 
-function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, onRecSettings, children }) {
+function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offline, onRecSettings, children, desktop, tabs, setTab, theme, toggleTheme, onSeek }) {
   const [ordered, saveOrder] = useCamOrder(all);
   const [favs, toggleFav] = useFavs();
   const [only, setOnly] = useState(lsGet('rr_only_fav', '') === '1');
@@ -408,14 +424,19 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, onRe
   const [sels, setSels] = useState(() => ({ all: lsGet('rr_sel', ''), fav: lsGet('rr_sel_fav', '') }));
   const [singles, setSingles] = useState({ all: false, fav: false });
   const [sizesMap, setSizesMap] = useState(() => ({ all: lsJson('rr_pages_all', []), fav: lsJson('rr_pages_fav', []) }));
+  const [gridMap, setGridMap] = useState(() => ({ all: lsGet('rr_grid_all', '') || (lsJson('rr_pages_all', []).length ? 'custom' : 'auto'), fav: lsGet('rr_grid_fav', '') || (lsJson('rr_pages_fav', []).length ? 'custom' : 'auto') }));
   const sel = cams.some(c => c.id === sels[key]) ? sels[key] : (cams[0] || {}).id;
   const setSel = id => { setSels(o => ({ ...o, [key]: id })); lsSet(fav ? 'rr_sel_fav' : 'rr_sel', id); };
   const single = singles[key];
   const setSingle = v => setSingles(o => ({ ...o, [key]: v }));
-  const setSizes = v => { setSizesMap(o => ({ ...o, [key]: v })); lsSet('rr_pages_' + key, JSON.stringify(v)); };
+  const setGridChoice = v => { setGridMap(o => ({ ...o, [key]: v })); lsSet('rr_grid_' + key, v); };
+  const setSizes = v => { setSizesMap(o => ({ ...o, [key]: v })); lsSet('rr_pages_' + key, JSON.stringify(v)); setGridChoice('custom'); };
   const [editing, setEditing] = useState(false);
   const [page, setPage] = useState(0);
   const [quick, setQuick] = useState(false);
+  const [fit, setFit] = useState(() => lsGet('rr_desk_fit', 'auto'));
+  const [streams, setStreams] = useState({});
+  const streamState = useCallback((id, phase) => setStreams(prev => { if ((prev[id] || null) === phase) return prev; const next = { ...prev }; if (phase) next[id] = phase; else delete next[id]; return next; }), []);
   const [more, setMore] = useState(null);           // null | 'live' | 'archive'
   const [tick, setTick] = useState(0);
   const hidden = useHidden();
@@ -433,7 +454,10 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, onRe
     if (i < 0 || j < 0) return;
     ids[i] = b; ids[j] = a; saveOrder(ids);
   };
-  const pages = nvrPages(cams, false, sizesMap[key]);
+  // A preset follows added and removed cameras. A custom arrangement retains each window's size.
+  const grid = Number(gridMap[key]);
+  const sizes = [4, 9, 16, 25].includes(grid) ? Array(Math.ceil(cams.length / grid)).fill(grid) : sizesMap[key];
+  const pages = nvrPages(cams, false, sizes);
   const sz = pages.map(p => p.length).filter(Boolean);
   const pg = clampV(page, 0, Math.max(0, sz.length - 1));
   const startOf = (arr, k) => arr.slice(0, k).reduce((a, b) => a + b, 0);
@@ -465,45 +489,64 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, onRe
     const h = hiddenIds.filter(x => x !== id); setHiddenIds(h); lsSet('rr_hidden', JSON.stringify(h));
     putOrder(ids); setSizes(n); setSel(id);
   };
-  const done = () => { setEditing(false); setSizes(sz); };
-  const menu = [
+  const done = () => { setEditing(false); if (gridMap[key] === 'custom') setSizes(sz); };
+  const menu = desktop ? [
+    { header: 'Изображение в сетке' },
+    ...[['auto', 'Автоматически'], ['contain', 'Кадр целиком'], ['cover', 'Заполнить окно']].map(([value, label]) => ({
+      label, on: fit === value, onClick: () => { setFit(value); lsSet('rr_desk_fit', value); },
+    })),
+    { sep: true },
+    { icon: 'grid', label: 'Настроить окна', sub: 'Размер сетки, порядок и скрытые камеры', onClick: () => { setSingle(false); setEditing(true); } },
+  ] : [
     { header: 'Сортировка' },
     { icon: 'nvr', label: 'По регистраторам', sub: 'каждый регистратор своей карточкой', on: true, onClick: () => {} },
     { sep: true },
     { icon: 'grid', label: 'Настроить окна', sub: 'сколько камер в каждом окне, порядок, скрытые', onClick: () => { setSingle(false); setEditing(true); } },
   ];
+  const setGrid = count => {
+    setSingle(false);
+    setSizes(count ? Array.from({ length: Math.ceil(cams.length / count) }, (_, i) => Math.min(count, cams.length - i * count)) : []);
+    setGridChoice(count ? String(count) : 'auto');
+    const index = Math.max(0, cams.findIndex(c => c.id === sel));
+    setPage(Math.floor(index / (count || 9)));
+  };
+  const fullWall = () => {
+    const el = wall.current;
+    if (!el) return;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+    else { const v = el.querySelector('.nvr-cell.picked video, .nvr-wall.one video'); if (v && v.webkitEnterFullscreen) v.webkitEnterFullscreen(); }
+  };
+  useEffect(() => {
+    const onKey = e => {
+      if (more || quick || editing || paused || e.defaultPrevented || document.querySelector('.pop, .sheet, .vpanel, [role="dialog"]') || e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+      if (e.target.closest('button') && e.key !== 'Escape' && !(desktop && (e.key === 'f' || e.key === 'F' || (e.target.closest('.vd-open-channel') && e.key.startsWith('Arrow'))))) return;
+      if (e.key === 'f' || e.key === 'F') { e.preventDefault(); fullWall(); }
+      else if (e.key === 'Enter' && sel) { e.preventDefault(); setSingle(!single); }
+      else if (e.key === 'Escape' && single && !document.fullscreenElement) setSingle(false);
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const i = cams.findIndex(c => c.id === sel), next = clampV(i + (e.key === 'ArrowRight' ? 1 : -1), 0, cams.length - 1);
+        if (cams[next]) { e.preventDefault(); setSel(cams[next].id); }
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [more, quick, paused, editing, sel, single, cams, key, desktop]);
   const selCam = cams.find(c => c.id === sel);
   const selPage = pageOf(sel);
-  return (
-    <div className="lv">
-      <div className="page-head">
+  const quickPanel = quick && <QuickSettings s={s} name={name} onClose={() => setQuick(false)} onMore={sec => { setQuick(false); onRecSettings(sec); }} reload={reload} />;
+  const pageHeader = <div className="page-head">
         <div><h2>Просмотр</h2></div>
         <div className="ph-tools">
           <GuardButton mode={arm} onChanged={reload} />
           <MenuButton className="icon-btn ph-more" title="Просмотр" items={menu} />
         </div>
-      </div>
-      {favCams.length > 0 && <div className="nvr-seg">
-        <button className={!only ? 'on' : ''} onClick={() => pickOnly(false)}>Все камеры</button>
-        <button className={only ? 'on' : ''} onClick={() => pickOnly(true)}>Избранное</button>
-      </div>}
-      {children}
-      <article className={'nvr-card' + (editing ? ' editing' : '')}>
-        <header className="nvr-head">
-          <span className="nvr-ico"><Icon n="nvr" /></span>
-          <span className="nvr-title"><b>{name}</b><small><i className="dot on" />В сети · {nvrStatus(ordered)}</small></span>
-          <span className="nvr-hacts">
-            {editing ? <button className="nvr-donebtn" onClick={done}><Icon n="check" /><span>Готово</span></button> : <>
-              <button className="nvr-hbtn" onClick={() => { reload(); setTick(t => t + 1); }}><Icon n="refresh" /><span>Обновить</span></button>
-              {admin && <button className="nvr-hbtn" onClick={() => setQuick(true)}><Icon n="gear" /><span>Настройки</span></button>}
-            </>}
-          </span>
-        </header>
-        {more ? <div className="nvr-wall nvr-wait" /> : cams.length === 0
-          ? <div className="nvr-wall nvr-wait"><div className="nvr-empty">Все камеры скрыты — верни их кнопкой «+» ниже</div></div>
-          : <NvrWall key={key} cams={cams} sel={sel} setSel={setSel} single={single && !editing} setSingle={setSingle} live={playing} quality="sub" sound={false}
-              tick={tick} wallRef={wall} onSwap={swap} sizes={sizesMap[key]} editing={editing} setEditing={setEditing} onHide={hide} onPage={setPage} />}
-        {editing ? <div className="nvr-edit">
+      </div>;
+  const editBar = editing && <div className="nvr-edit">
+          <div className="ne-presets" aria-label="Камер в окне">
+            {[[0, 'Авто'], [4, '2 × 2'], [9, '3 × 3'], [16, '4 × 4'], [25, '5 × 5']].map(([n, l]) =>
+              <button key={n} aria-pressed={gridMap[key] === (n ? String(n) : 'auto')} onClick={() => setGrid(n)}>{l}</button>)}
+          </div>
           <div className="ne-row">
             <span className="ne-lbl">Окно {pg + 1} из {Math.max(1, sz.length)}</span>
             <span className="ne-step">
@@ -523,16 +566,54 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, onRe
             {hiddenCams.map(c => <button key={c.id} onClick={() => unhide(c.id)}><CamThumb id={c.id} /><i><Icon n="plus" /></i><span>{c.name}</span></button>)}
           </div>}
           <p className="ne-tip">Тащи камеру, чтобы поменять местами, «−» на камере — скрыть. Число задаёт, сколько камер в этом окне, остальные переходят в следующее.</p>
-        </div> : <footer className="nvr-foot">
-          <button onClick={() => { setLive(!live); lsSet('rr_live_grid', live ? '0' : '1'); }}><Icon n={live ? 'stopv' : 'prev'} /><span>{live ? 'Стоп' : 'Превью'}</span></button>
-          <button disabled={!sel} onClick={() => setMore('archive')}><Icon n="film" /><span>Архив</span></button>
+        </div>;
+  const toggleLive = () => { setLive(!live); lsSet('rr_live_grid', live ? '0' : '1'); };
+  const refresh = () => { reload(); setTick(t => t + 1); };
+  const wallProps = { cams, sel, setSel, single: single && !editing, setSingle, live: playing, tick, wallRef: wall,
+    onSwap: swap, sizes, editing, setEditing, onHide: hide, onPage: setPage, liveLimit: s.liveLimit };
+  if (desktop) return <>
+    <DesktopLive fit={fit} name={name} admin={admin} all={ordered} favs={favs} toggleFav={toggleFav} fav={fav} pickOnly={pickOnly}
+      tabs={tabs} setTab={setTab} theme={theme} toggleTheme={toggleTheme} onSeek={onSeek} onRecSettings={onRecSettings}
+      header={pageHeader} editBar={editBar} done={done} streams={streams} offline={offline} live={live} toggleLive={toggleLive}
+      cam={selCam} grid={grid || sz[clampV(selPage, 0, sz.length - 1)] || 0} setGrid={setGrid} fullWall={fullWall}
+      wallProps={wallProps} wallKey={key} streamState={streamState} refresh={refresh} openQuick={() => setQuick(true)}>
+      {children}
+    </DesktopLive>
+    {quickPanel}
+  </>;
+  return (
+    <div className={'lv' + (favCams.length ? ' has-favs' : '')}>
+      {pageHeader}
+      {favCams.length > 0 && <div className="nvr-seg">
+        <button className={!only ? 'on' : ''} onClick={() => pickOnly(false)}>Все камеры</button>
+        <button className={only ? 'on' : ''} onClick={() => pickOnly(true)}>Избранное</button>
+      </div>}
+      {children}
+      <article className={'nvr-card' + (editing ? ' editing' : '')}>
+        <header className="nvr-head">
+          <span className="nvr-ico"><Icon n="nvr" /></span>
+          <span className="nvr-title"><b>{name}</b><small><i className="dot on" />В сети · {nvrStatus(ordered)}</small></span>
+          <span className="nvr-hacts">
+            {editing ? <button className="nvr-donebtn" onClick={done}><Icon n="check" /><span>Готово</span></button> : <>
+              <button className="nvr-hbtn" onClick={refresh}><Icon n="refresh" /><span>Обновить</span></button>
+              {admin && <button className="nvr-hbtn" onClick={() => setQuick(true)}><Icon n="gear" /><span>Настройки</span></button>}
+            </>}
+          </span>
+        </header>
+        {more ? <div className="nvr-wall nvr-wait" /> : cams.length === 0
+          ? <div className="nvr-wall nvr-wait"><div className="nvr-empty">Все камеры скрыты — верни их кнопкой «+» ниже</div></div>
+          : <NvrWall key={key} {...wallProps} quality="sub" sound={false} />}
+        {editing ? editBar : <footer className="nvr-foot">
+          <button onClick={toggleLive}><Icon n={live ? 'stopv' : 'prev'} /><span>{live ? 'Стоп' : 'Превью'}</span></button>
+          <button disabled={!sel || !canRight(selCam, 'archive')} onClick={() => setMore('archive')}><Icon n="film" /><span>Архив</span></button>
           <button onClick={() => setMore('live')}><Icon n="more" /><span>Ещё</span></button>
         </footer>}
       </article>
-      {!editing && <p className="nvr-tip">Нажми — выбрать камеру, дважды — открыть крупно, удерживай — настроить окна и порядок.</p>}
-      {quick && <QuickSettings s={s} name={name} onClose={() => setQuick(false)} onMore={sec => { setQuick(false); onRecSettings(sec); }} reload={reload} />}
-      {more && <NvrPage name={name} cams={cams} favs={favs} toggleFav={toggleFav} sel={sel} setSel={setSel} single={single} setSingle={setSingle} start={more} sizes={sizesMap[key]}
-        onClose={() => setMore(null)} onEdit={onEdit} onSwap={swap} onRecSettings={() => { setMore(null); setQuick(true); }} admin={admin} paused={paused} live={live} />}
+      {playing && cams.length > (Number(s.liveLimit) > 0 ? Math.min(25, Number(s.liveLimit)) : 8) && !single && <p className="nvr-limit-note">На экране одновременно до {Number(s.liveLimit) > 0 ? Math.min(25, Math.floor(Number(s.liveLimit))) : 8} живых потоков. На остальных камерах нажми значок снимка, чтобы открыть видео.</p>}
+      {!editing && <p className="nvr-tip">Нажми — выбрать камеру, дважды — открыть крупно, удерживай — настроить окна и порядок.<span className="nvr-key-tip"> На клавиатуре: стрелки, Enter, F.</span></p>}
+      {quickPanel}
+      {more && <NvrPage name={name} cams={cams} favs={favs} toggleFav={toggleFav} sel={sel} setSel={setSel} single={single} setSingle={setSingle} start={more} sizes={sizes}
+        onClose={() => setMore(null)} onEdit={onEdit} onSwap={swap} onRecSettings={() => { setMore(null); setQuick(true); }} admin={admin} paused={paused} live={live} liveLimit={s.liveLimit} />}
     </div>
   );
 }

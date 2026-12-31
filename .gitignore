@@ -12,3 +12,12 @@ web/_*_harness.html
 web/_*.html
 /jr_panel*.png
 /jr_patrol*.png
+# Local Android signing and build artifacts never belong in the repository.
+*.apk
+*.keystore
+*.jks
+*.p12
+*.pass
+*.idsig
+android-tv/build/
+android-tv/local.properties
