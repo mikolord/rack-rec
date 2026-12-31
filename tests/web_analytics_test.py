@@ -20,7 +20,8 @@ def run(browser, mobile):
         p.on('pageerror',lambda e: errors.append(str(e)))
         p.set_default_timeout(12000)
         p.goto(server.base+'/#settings')
-        p.get_by_role('button',name='Видеоаналитика').click()
+        p.locator('[data-recorder="local"]').click()
+        p.get_by_role('button',name='Видеоаналитика и Frigate').click()
         toggle=p.get_by_role('switch',name='Интеграция Frigate')
         toggle.wait_for()
         assert toggle.get_attribute('aria-checked')=='false'

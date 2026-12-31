@@ -22,7 +22,7 @@ docker() {
           *'{{.Id}} {{.State.Health.Status}}'*) echo "$id healthy host" ;;
           *'range .Mounts'*) printf '%s\n' "$root/data:/data" "$root/recordings:/recordings" '' ;;
           *'{{.Image}}'*) echo base ;;
-          *'{{.State.Health.Status}}'*) if [ "$scenario" = bad_health ]; then echo 'unhealthy 0'; else echo 'healthy 0'; fi ;;
+          *'{{.State.Health.Status}}'*) if [ "$scenario" = bad_health ] || [ "$scenario" = alias_failure ]; then echo 'unhealthy 0'; else echo 'healthy 0'; fi ;;
           *'{{.Name}}'*) echo "/$(cat "$id.name")" ;;
           *'{{.Id}} {{.State.Running}}'*) echo "$id $(cat "$id.up")" ;;
           *'{{.State.Running}}'*) cat "$id.up" ;;
@@ -37,7 +37,12 @@ docker() {
       start)
         if [ "$scenario" = bad_start ] && [ "$1" = new ]; then return 1; fi
         echo true > "$1.up" ;;
+      run)
+        [[ "$*" == *"restore_origin"* ]] || exit 94
+        [[ "$(cat new.up)" = false ]] || exit 95
+        echo restored > origin.status ;;
       exec)
+        if [[ "$*" == *"print(int(saved == alias))"* ]]; then echo 1; return 0; fi
         if [ "$scenario" = bad_version ] && [ "$1" = new ]; then return 1; fi
         if [ "$scenario" = recording_lost ] && [ "$1" = new ]; then echo 1; else echo 2; fi ;;
       tag) echo "$1" > "$2" ;;
@@ -59,6 +64,8 @@ def test(scenario):
             (job / path).write_text(content)
         subprocess.run(['tar', '-cf', 'source.tar', '-T', '/dev/null'], cwd=job, check=True)
         script = SCRIPT.replace('root=/volume1/docker/rackrec', 'root="$PWD"')
+        if scenario in ('alias', 'alias_failure'):
+            (job / 'viora.env').write_text('RR_PUBLIC_ORIGIN=https://video.example.org\nRR_PUBLIC_ALIAS=https://old.example.org\nRR_DEMO_RECORDERS=1\n')
         if scenario == 'proxy':
             (job / 'viora.env').write_text('RR_PUBLIC_ORIGIN=https://video.example.org\nRR_TRUSTED_PROXIES=127.0.0.1,192.0.2.9\nRR_HUB_ENABLED=1\n')
         if scenario == 'unexpected':
@@ -70,11 +77,12 @@ def test(scenario):
             assert not (job / 'candidate.args').exists()
             print('ok refused unexpected runtime setting')
             return
-        if scenario == 'proxy':
+        if scenario in ('proxy', 'alias', 'alias_failure'):
             args = (job / 'candidate.args').read_text().splitlines()
             for item in (job / 'viora.env').read_text().splitlines():
                 assert args[args.index(item) - 1] == '-e'
-        success = scenario in ('ok', 'proxy')
+        assert (job / 'origin.status').exists() == (scenario == 'alias_failure')
+        success = scenario in ('ok', 'proxy', 'alias')
         assert (result.returncode == 0) == success
         assert (job / 'status').read_text().strip() == ('healthy' if success else 'rolled_back')
         assert (job / 'owner').read_text().strip() == ('new' if success else old)
@@ -88,5 +96,5 @@ def test(scenario):
 
 
 if __name__ == '__main__':
-    for name in ('ok', 'proxy', 'unexpected', 'bad_rename', 'bad_start', 'bad_health', 'bad_version', 'recording_lost', 'traceback'):
+    for name in ('ok', 'proxy', 'alias', 'alias_failure', 'unexpected', 'bad_rename', 'bad_start', 'bad_health', 'bad_version', 'recording_lost', 'traceback'):
         test(name)

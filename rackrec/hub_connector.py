@@ -12,8 +12,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from . import hub_media, identity
-from .hub import ARCHIVE, CAM, JOB, OPERATIONS, PART, POLL_TIME, SITE, digest, label, pair_key, selection
+from . import hub_admin, hub_media, identity
+from .hub import ADMIN, ARCHIVE, CAM, JOB, OPERATIONS, PART, POLL_TIME, SITE, digest, label, pair_key, selection
 from .identity import Rejection, require
 
 WORKERS = 4
@@ -175,8 +175,11 @@ def scope(hub, body):
     cameras = selection(body.get('cameras', []), {c['id'] for c in hub.cfg.cameras})
     archive = body.get('archive')
     require(isinstance(archive, bool), 'Выбери доступ к архиву.')
+    manage = body.get('manage', False)
+    require(type(manage) is bool and (not manage or cameras is None),
+            'Управление доступно только при доступе ко всем камерам.')
     with hub.edit() as data:
-        data['connection'].update(cameras=cameras, archive=archive)
+        data['connection'].update(cameras=cameras, archive=archive, manage=manage)
     start(hub)
 
 
@@ -242,6 +245,8 @@ class Connector:
 
     def permitted(self, cid, op):
         allowed = self.config['cameras']
+        if isinstance(op, str) and op in ADMIN:
+            return cid is None and allowed is None and self.config.get('manage') is True
         return (isinstance(cid, str) and re.fullmatch(CAM, cid) and (allowed is None or cid in allowed)
                 and isinstance(op, str) and op in OPERATIONS and (op not in ARCHIVE or self.config['archive']))
 
@@ -259,6 +264,14 @@ class Connector:
                     key = job['id']
                     if not self.permitted(job.get('cid'), job.get('op')):
                         status, meta, body = 403, {}, b''
+                    elif job['op'] in ADMIN:
+                        try:
+                            result = hub_admin.execute(self, job['op'], job.get('args'))
+                            status, meta, body = 200, {}, packet(result)
+                        except Rejection as exc:
+                            status, meta, body = exc.status, {}, b''
+                        except Exception:
+                            status, meta, body = 502, {}, b''
                     else:
                         try:
                             status, meta, body = hub_media.execute(self.hub.app, job['op'], job['cid'], job.get('args'))
@@ -295,7 +308,8 @@ class Connector:
                     body = dict(slots=available, hello=hello, run=self.run_id)
                     if time.monotonic() >= refresh:
                         body.update(cameras=[c for c in hub_media.catalog(self.hub.app)
-                                             if self.permitted(c['id'], 'snapshot')], archive=self.config['archive'])
+                                             if self.permitted(c['id'], 'snapshot')], archive=self.config['archive'],
+                                    manage=self.permitted(None, 'admin_read'))
                         refresh = time.monotonic() + 15
                     reply = client.post('poll', packet(body))
                     if self.stopping.is_set():

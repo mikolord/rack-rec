@@ -233,7 +233,7 @@ public final class MainActivity extends Activity {
         LinearLayout body = new LinearLayout(this); body.setGravity(Gravity.CENTER_VERTICAL); root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout copy = new LinearLayout(this); copy.setOrientation(LinearLayout.VERTICAL); body.addView(copy, new LinearLayout.LayoutParams(0, -2, 6));
         TextView title = text("Вход по коду", 46, Color.WHITE); title.setTypeface(Typeface.DEFAULT, Typeface.BOLD); copy.addView(title);
-        TextView guide = text("Попроси администратора открыть в Viora «Настройки → Пользователи → Android TV». Введи здесь код для зрителя.", 18, 0xffc6c6d0); guide.setPadding(0, dp(14), dp(20), dp(25)); copy.addView(guide);
+        TextView guide = text("В настройках Viora выбери регистратор и открой «Пользователи и права → Android TV». Введи код для зрителя.", 18, 0xffc6c6d0); guide.setPadding(0, dp(14), dp(20), dp(25)); copy.addView(guide);
         LinearLayout slots = new LinearLayout(this); copy.addView(slots); List<TextView> digits = new ArrayList<>(); StringBuilder code = new StringBuilder();
         int width = Math.max(dp(25), Math.min(dp(56), (getResources().getDisplayMetrics().widthPixels - dp(200)) / 18));
         for (int i = 0; i < 8; i++) { TextView d = text("", 25, Color.WHITE); d.setGravity(Gravity.CENTER); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(width, dp(66)); p.setMargins(0,0,dp(i == 3 ? 12 : 5),0); slots.addView(d,p); digits.add(d); }

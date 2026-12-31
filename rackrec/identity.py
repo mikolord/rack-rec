@@ -83,17 +83,65 @@ def pinned_origin():
     return origin_of(os.environ.get('RR_PUBLIC_ORIGIN', ''))
 
 
+def public_alias():
+    """Only a host explicitly kept by the operator may serve an old client."""
+    return origin_of(os.environ.get('RR_PUBLIC_ALIAS', ''))
+
+
 def initialize(cfg):
-    origin = pinned_origin()
+    origin, alias = pinned_origin(), public_alias()
+    if alias and (not origin or alias == origin):
+        raise RuntimeError('RR_PUBLIC_ALIAS requires a different RR_PUBLIC_ORIGIN')
     if not origin:
         return
     with cfg.lock:
-        current_origin = cfg.data.get('identity', {}).get('origin')
-        if current_origin and current_origin != origin:
-            raise RuntimeError('RR_PUBLIC_ORIGIN differs from the saved HTTPS origin')
-        if not current_origin:
-            cfg.data.setdefault('identity', {})['origin'] = origin
+        saved = cfg.data.get('identity', {})
+        current = saved.get('origin')
+        if current == origin:
+            return
+        if current:
+            if current != alias:
+                raise RuntimeError('RR_PUBLIC_ORIGIN differs from the saved HTTPS origin')
+            # A relay that has already been paired pins its Hub URL. Never
+            # change a working federation or an OAuth callback implicitly.
+            if (cfg.data.get('hub', {}).get('sites') or saved.get('mail')
+                    or any(v.get('enabled') for v in saved.get('providers', {}).values())):
+                raise RuntimeError('Disconnect sites and disable external login and mail before migration')
+        cfg.data.setdefault('identity', {})['origin'] = origin
+        try:
             cfg.save()
+        except Exception:
+            if current:
+                saved['origin'] = current
+            else:
+                cfg.data['identity'].pop('origin', None)
+            raise
+
+
+def restore_origin(folder, old, target):
+    """Deployment rollback with both servers stopped. Only undo our own change."""
+    from pathlib import Path
+    import tempfile
+
+    old, target = origin_of(old), origin_of(target)
+    if not old or not target or old == target:
+        raise ValueError('Invalid origin migration')
+    # Do not let Store initialise a missing/damaged file on rollback.
+    path = Path(folder) / 'config.json'
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('Missing configuration')
+    data = json.loads(path.read_text(encoding='utf-8'))
+    current = data['identity']['origin']
+    if current == old:
+        return
+    if current != target:
+        raise ValueError('The public origin has changed again')
+    data['identity']['origin'] = old
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=folder, delete=False) as pending:
+        json.dump(data, pending, ensure_ascii=False, indent=1)
+        pending.flush()
+        os.fsync(pending.fileno())
+    os.replace(pending.name, path)
 
 
 def gateway_redirect(h):
@@ -107,12 +155,22 @@ def gateway_redirect(h):
         return False
     if ipaddress.ip_address(h.client_address[0]).is_loopback and 'X-Forwarded-Proto' not in h.headers:
         return False
-    if h.headers.get_all('Host', []) != [origin[8:]]:
+    hosts = h.headers.get_all('Host', [])
+    alias = public_alias()
+    legacy = bool(alias and hosts == [alias[8:]])
+    if hosts != [origin[8:]] and not legacy:
         h.close_connection = True
         h.err(421, 'Адрес не совпадает с защищённым адресом сервера.')
         return True
     proto = h.headers.get_all('X-Forwarded-Proto', [])
     if proto == ['https']:
+        # Only browser entry points move. Installed clients, the service
+        # worker, shared clips and already playing streams keep their origin.
+        path = h.path.partition('?')[0]
+        if (legacy and h.command in ('GET', 'HEAD') and path in ('/', '/index.html')
+                and h.headers.get('Sec-Fetch-Mode', 'navigate') == 'navigate'):
+            h.send(307, b'', headers={**NO_STORE, 'Location': origin + '/'})
+            return True
         return False
     h.close_connection = True
     # Never redirect a request carrying a body, a ticket, a path or a query.

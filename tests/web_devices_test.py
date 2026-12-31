@@ -21,12 +21,13 @@ def run(browser, mobile):
         p.on('pageerror',lambda e: errors.append(str(e)))
         p.set_default_timeout(10000)
         p.goto(server.base+'/#settings')
-        p.get_by_role('button',name='Пользователи',exact=True).click()
+        p.locator('[data-recorder="local"]').click()
+        p.get_by_role('button',name='Пользователи и права',exact=True).click()
         p.get_by_role('button',name='Получить код для ТВ').click()
         code=p.locator('.vi-tv-code').inner_text().replace(' ','')
         assert len(code)==8 and server.call('POST','/api/tv/pair',{'code':code},anon=True)[0]==200
         p.get_by_role('button',name='Закрыть и отменить код').click()
-        if mobile: p.locator('.nav-back').click()
+        p.locator('.vr-back').click()
         p.get_by_role('button',name='Сеть',exact=True).click()
         p.get_by_label('Общий лимит потоков').fill('16')
         p.get_by_role('checkbox', name='Экономить процессор при просмотре').uncheck()
@@ -38,7 +39,9 @@ def run(browser, mobile):
         p.get_by_text('Сохранить подключения').click()
         p.get_by_text('Подключения сохранены').wait_for()
         assert server.call('GET','/api/state')[1]['settings']['publicUrl']=='https://video.example.org'
-        if mobile: p.locator('.nav-back').click()
+        if mobile:
+            p.locator('.vr-back').click()
+            p.locator('.vr-back').click()
         p.get_by_role('button', name='Вид и оформление', exact=True).click()
         p.get_by_role('button',name='Светлая',exact=True).click()
         assert p.locator('html').get_attribute('data-theme')=='light'

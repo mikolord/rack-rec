@@ -11,6 +11,9 @@ function vfRecorderList(s, cams, fallback, demoEnabled) {
     seen.add(id);
     real.push({ id, key: id, name: String(name || (id === 'local' ? fallback : 'Регистратор')), demo: false });
   };
+  if (cams.some(c => !c.recorderId || c.recorderId === 'local')) {
+    add('local', s.recorders?.find(r => r.id === 'local')?.name || fallback);
+  }
   (Array.isArray(s.recorders) ? s.recorders : []).forEach(r => { if (r && r.id != null) add(r.id, r.name); });
   cams.forEach(c => add(c.recorderId || 'local', (c.recorderId || 'local') === 'local' ? fallback : ''));
   real.forEach(r => { r.cameras = cams.filter(c => String(c.recorderId || 'local') === r.id); });
@@ -20,7 +23,9 @@ function vfRecorderList(s, cams, fallback, demoEnabled) {
     if (!r || r.id == null || !Array.isArray(r.cameras)) return;
     const id = String(r.id), key = 'demo:' + id;
     if (real.some(x => x.key === key)) return;
-    real.push({ id, key, name: String(r.name || 'Регистратор'), demo: true, cameras: r.cameras });
+    const options = lsJson('rr_demo_settings_' + id, {});
+    const cameras = r.cameras.filter(c => !options || options['camera-' + c.id] !== false);
+    real.push({ id, key, name: String(r.name || 'Регистратор'), demo: true, cameras });
   });
   return real;
 }
@@ -70,8 +75,9 @@ function VfDemoZoom({ cam, onClose, onMove, hasPrev, hasNext }) {
   </div>, document.body);
 }
 
-function MobileCameraFeed({ s, all, favs, toggleFav, hiddenIds, only, pickOnly, live, toggleLive, paused, offline, name, admin, onEdit, onRecSettings, mode, pickRecorder, setPickRecorder, demoEnabled, demoRequest, onDisableDemo }) {
-  const [recKey, setRecKeyState] = useState(() => lsGet('rr_mobile_recorder', 'local'));
+function MobileCameraFeed({ arrange, closeArrange, onSampleChange, s, all, favs, toggleFav, hiddenIds, only, pickOnly, live, toggleLive, paused, offline, name, admin, onEdit, onRecSettings, mode, pickRecorder, setPickRecorder, demoEnabled, demoRequest, onDisableDemo, requestedDemoId }) {
+  const [recKey, setRecKeyState] = useState(() => demoRequest && requestedDemoId ? 'demo:' + requestedDemoId : lsGet('rr_mobile_recorder', 'local'));
+  const [layoutTick, updateLayouts] = useState(0);
   const [demoFavs, setDemoFavs] = useState(() => { const saved = lsJson('rr_demo_fav', []); return Array.isArray(saved) ? saved : []; });
   const [demoOnly, setDemoOnly] = useState(false);
   const [view, setView] = useState(null);
@@ -83,6 +89,7 @@ function MobileCameraFeed({ s, all, favs, toggleFav, hiddenIds, only, pickOnly, 
   const recorders = vfRecorderList(s, all, name, demoEnabled);
   const active = recorders.find(r => r.key === recKey) || recorders.find(r => !r.demo && r.id === lsGet('rr_mobile_real_recorder', 'local')) || recorders[0];
   const activeKey = active && active.key;
+  useEffect(() => { if (onSampleChange) onSampleChange(!!active?.demo); }, [activeKey, onSampleChange]);
   const setRecKey = key => { const selected = recorders.find(r => r.key === key); if (selected && !selected.demo) lsSet('rr_mobile_real_recorder', selected.id); setRecKeyState(key); lsSet('rr_mobile_recorder', key); setView(null); setDemoFocus(null); };
   useEffect(() => {
     if (!active && demoEnabled) return;
@@ -90,7 +97,7 @@ function MobileCameraFeed({ s, all, favs, toggleFav, hiddenIds, only, pickOnly, 
   }, [activeKey, recKey, demoEnabled]);
   useEffect(() => {
     if (!demoEnabled || !demoRequest) return;
-    const first = recorders.find(r => r.demo);
+    const first = recorders.find(r => r.demo && r.id === requestedDemoId) || recorders.find(r => r.demo);
     if (first) setRecKey(first.key);
   }, [demoRequest, demoEnabled]);
   const demoKey = c => 'demo:' + active.id + ':' + String(c.id);
@@ -100,22 +107,26 @@ function MobileCameraFeed({ s, all, favs, toggleFav, hiddenIds, only, pickOnly, 
     const id = demoKey(c);
     setDemoFavs(old => { const next = old.includes(id) ? old.filter(x => x !== id) : [...old, id]; lsSet('rr_demo_fav', JSON.stringify(next)); return next; });
   };
-  const available = active ? active.cameras.filter(c => c && c.id != null && (active.demo || (!hiddenIds.includes(c.id) && c.enabled !== false))) : [];
+  const layoutKey = vfLayoutKey(s, activeKey, mode);
+  const entries = (active?.cameras || []).filter(c => c && c.id != null && c.enabled !== false);
+  const layout = vfLayout(layoutKey, entries, active?.demo ? [] : hiddenIds);
+  const byId = new Map(entries.map(c => [c.id, c]));
+  const available = layout.order.filter(id => !layout.hidden.includes(id)).map(id => byId.get(id));
   const activeOnly = active && active.demo ? demoOnly : only;
   const setActiveOnly = v => { if (active && active.demo) setDemoOnly(v); else pickOnly(v); };
   const cams = activeOnly ? available.filter(isFav) : available;
-  const observerKey = (activeKey || '') + ':' + mode + ':' + activeOnly;
-  const canPlay = !!active && !active.demo && live && !paused && !offline && !hidden && !view && !demoFocus;
+  const observerKey = (activeKey || '') + ':' + mode + ':' + activeOnly + ':' + layoutTick;
+  const canPlay = !!active && !active.demo && live && !paused && !offline && !hidden && !view && !demoFocus && !arrange;
   const visible = vfUseVisible(root, observerKey, cams, !!active && !hidden && !view && !demoFocus);
   const rawLimit = Number(s.liveLimit);
   const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(25, Math.floor(rawLimit)) : 8;
   const playing = new Set(cams.filter(c => visible.includes(String(c.id)) && c.online !== false).slice(0, limit).map(c => String(c.id)));
   const index = Math.max(0, recorders.findIndex(r => r.key === activeKey));
   const move = n => { const next = index + n; if (next >= 0 && next < recorders.length) { setRecKey(recorders[next].key); window.scrollTo({ top: 0, behavior: 'auto' }); } };
-  const startSwipe = e => { if (!pickRecorder && !view && !demoFocus && e.touches.length === 1) touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }; };
+  const startSwipe = e => { if (!arrange && !pickRecorder && !view && !demoFocus && e.touches.length === 1) touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }; };
   const endSwipe = e => {
     const t = touch.current; touch.current = null;
-    if (pickRecorder || view || demoFocus || !t || !e.changedTouches.length) return;
+    if (arrange || pickRecorder || view || demoFocus || !t || !e.changedTouches.length) return;
     const dx = e.changedTouches[0].clientX - t.x, dy = e.changedTouches[0].clientY - t.y;
     if (Math.abs(dx) >= 70 && Math.abs(dx) > Math.abs(dy) * 1.5) { swiped.current = true; move(dx < 0 ? 1 : -1); setTimeout(() => { swiped.current = false; }, 350); }
   };
@@ -126,9 +137,13 @@ function MobileCameraFeed({ s, all, favs, toggleFav, hiddenIds, only, pickOnly, 
   };
   const demoIndex = demoFocus ? available.findIndex(c => c.id === demoFocus.id) : -1;
   return <div className="vf" onTouchStart={startSwipe} onTouchEnd={endSwipe} onTouchCancel={() => { touch.current = null; }}>
+    {arrange && active && <VfLayoutSheet key={layoutKey} recorder={active} mode={mode} start={layout} onClose={closeArrange}
+      onSave={next => { lsSet(layoutKey, JSON.stringify(next)); updateLayouts(n => n + 1); closeArrange(); }} />}
+    {arrange && !active && <Sheet title="Настроить окна" onClose={closeArrange}><p>Добавь камеру или выбери регистратор.</p></Sheet>}
     {pickRecorder && <Sheet title="Выбрать регистратор" onClose={() => setPickRecorder(false)}>
       <div className="vf-choices">{recorders.map(r => {
-        const count = r.cameras.filter(c => r.demo || (!hiddenIds.includes(c.id) && c.enabled !== false)).length;
+        const perView = vfLayout(vfLayoutKey(s, r.key, mode), r.cameras, r.demo ? [] : hiddenIds);
+        const count = r.cameras.filter(c => c.enabled !== false && !perView.hidden.includes(c.id)).length;
         return <button type="button" key={r.key} aria-pressed={r.key === activeKey} onClick={() => {
           setRecKey(r.key); setPickRecorder(false); window.scrollTo({ top: 0, behavior: 'auto' });
         }}>
@@ -140,12 +155,11 @@ function MobileCameraFeed({ s, all, favs, toggleFav, hiddenIds, only, pickOnly, 
       })}</div>
     </Sheet>}
     <section className="vf-recorder" aria-label="Регистраторы">
-      <div className="vf-rec-top"><span>РЕГИСТРАТОР</span><span>{recorders.length > 7 ? `${index + 1} / ${recorders.length}` : recorders.length > 1 ? 'Свайп для смены' : ''}</span></div>
+      <div className="vf-rec-top"><span>{active?.demo ? <span className="vf-demo-badge">ДЕМО</span> : 'РЕГИСТРАТОР'}</span><span>{recorders.length > 7 ? `${index + 1} / ${recorders.length}` : recorders.length > 1 ? 'Свайп для смены' : ''}</span></div>
       <div className="vf-rec-main"><button className="vf-rec-arrow" aria-label="Предыдущий регистратор" disabled={index === 0} onClick={() => move(-1)}><Icon n="back" /></button>
         <button type="button" className="vf-rec-name" disabled={recorders.length <= 1} aria-label={active ? 'Регистратор · ' + active.name : 'Нет регистраторов'}
           onClick={() => { if (!swiped.current) setPickRecorder(true); }}><b>{active ? active.name : 'Нет регистраторов'}</b><small>{active && active.demo ? available.length + ' ' + camWord(available.length) : active ? nvrStatus(available) : 'Добавь камеры или включи демо'}</small></button>
-        {active && active.demo && <span className="vf-demo-badge">ДЕМО</span>}
-        {active && !active.demo && admin && onRecSettings && <button className="vf-rec-settings" aria-label="Настройки регистратора" onClick={() => onRecSettings(active.id, 'recorder')}><Icon n="gear" /></button>}
+        {active && admin && onRecSettings && <button className="vf-rec-settings" aria-label="Настройки регистратора" onClick={() => onRecSettings(active.demo ? active.key : active.id, 'recorder')}><Icon n="gear" /></button>}
         <button className="vf-rec-arrow" aria-label="Следующий регистратор" disabled={index >= recorders.length - 1} onClick={() => move(1)}><Icon n="chev" /></button>
       </div>
       {recorders.length > 1 && recorders.length <= 7 && <div className="vf-dots" aria-label="Выбрать регистратор">{recorders.map((r, i) => <button key={r.key} className={r.key === activeKey ? 'on' : ''} aria-label={'Регистратор ' + (i + 1) + ': ' + r.name + (r.demo ? ' · демо' : '')} aria-current={r.key === activeKey ? 'true' : undefined} onClick={() => setRecKey(r.key)} />)}</div>}
@@ -156,7 +170,7 @@ function MobileCameraFeed({ s, all, favs, toggleFav, hiddenIds, only, pickOnly, 
       {active && active.demo && <button className="vf-live-toggle" onClick={onDisableDemo}>Выключить демо</button>}
     </div>
     {!cams.length ? <div className="vf-empty">{activeOnly ? 'Здесь появятся избранные камеры' : active && active.demo ? 'В этом примере пока нет камер' : 'В этом регистраторе нет видимых камер'}</div> :
-      <div className={'vf-cameras vf-' + mode} ref={root}>{cams.map((cam, i) => {
+      <div className={'vf-cameras vf-' + mode + (mode === 'tiles' && layout.columns === 3 ? ' vf-dense' : '')} ref={root}>{cams.map((cam, i) => {
         const id = String(cam.id), inView = visible.includes(id), isLive = canPlay && playing.has(id);
         const fav = isFav(cam), online = cam.online === false ? 'Нет связи' : cam.online === true ? 'В сети' : 'Проверка';
         return <article className={'vf-card' + (active.demo ? ' vf-demo-card' : '')} key={id}>
@@ -181,7 +195,7 @@ function MobileCameraFeed({ s, all, favs, toggleFav, hiddenIds, only, pickOnly, 
 extCss('mobile-camera-feed', `
 .vf { --vf-surface:var(--card); --vf-muted:var(--text2); padding-bottom:12px; }
 .vf-recorder { border:1px solid var(--line); border-radius:20px; padding:10px 10px 5px; background:var(--vf-surface); box-shadow:var(--au-card,none); }
-.vf-rec-top { display:flex; justify-content:space-between; padding:0 10px; color:var(--vf-muted); font-size:10px; font-weight:700; letter-spacing:.11em; }
+.vf-rec-top { display:flex; align-items:center; min-height:18px; justify-content:space-between; padding:0 10px; color:var(--vf-muted); font-size:10px; font-weight:700; letter-spacing:.11em; }
 .vf-rec-main { display:flex; align-items:center; gap:5px; min-height:46px; }
 .vf-rec-arrow,.vf-rec-settings { flex:none; width:44px; height:44px; display:grid; place-items:center; border:0; border-radius:12px; background:transparent; color:var(--accent); }
 .vf-rec-arrow:disabled { opacity:.25; }
@@ -196,9 +210,11 @@ extCss('mobile-camera-feed', `
 .vf-choice-info { display:grid; min-width:0; gap:4px; flex:1; overflow-wrap:anywhere; }
 .vf-choice-info b { font-size:16px; font-weight:550; }
 .vf-choice-info small { color:var(--text2); font-size:13px; }
+.vf-choice-image>span {display:block;width:100%;height:100%}
 .vf-choice-image { flex:none; position:relative; display:grid; place-items:center; width:62px; height:40px; border-radius:9px; overflow:hidden; background:var(--field); }
 .vf-rec-name b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:18px; }
 .vf-rec-name small { color:var(--vf-muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.vf-rec-top .vf-demo-badge {display:inline-flex;padding:2px 6px;border-radius:5px}
 .vf-demo-badge,.vf-media-demo { padding:4px 7px; border-radius:7px; background:#296acb; color:#fff; font-size:10px; font-weight:700; letter-spacing:.04em; }
 .vf-dots { display:flex; flex-wrap:wrap; justify-content:center; gap:0; min-height:22px; }
 .vf-dots button { display:block; width:30px; height:24px; padding:8px 11px; border:0; background:none; }

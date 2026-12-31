@@ -104,8 +104,10 @@ function demoFromLink() {
 
 function App() {
   const [demoView, setDemoView] = useState(demoFromLink);
+  const [demoId, setDemoId] = useState('');
   const [preview, setPreview] = useState(() => !!demoFromLink());
   const [, updateDemo] = useState(0);
+  useEffect(() => { const changed = () => updateDemo(n => n + 1); window.addEventListener('rr-demo-change', changed); return () => window.removeEventListener('rr-demo-change', changed); }, []);
   const [s, setS] = useState(null);
   const [offline, setOffline] = useState(false);
   const [identityResult, setIdentityResult] = useState(() => /^#identity=([a-z]+)$/.exec(location.hash)?.[1] || '');
@@ -250,7 +252,7 @@ function App() {
   const tab = tabs.some(t => t.id === requestedTab) ? requestedTab : 'live';
   const cams = s.cameras || [];
   const shown = cams.filter(c => c.enabled);
-  const showDemo = !!demoView || preview || (lsGet('rr_demo_recorders', '0') === '1' && lsGet('rr_mobile_view', 'classic') !== 'classic');
+  const showDemo = !!demoView || preview || demoRecordersEnabled(s);
   const hubSites = (s.hub && s.hub.sites) || [];
   const selectedHub = hubSites.find(site => site.id === hubSite);
   const wide = wideLive && shown.length > 0 && !preview;
@@ -258,6 +260,7 @@ function App() {
   const onArchive = (cid, t, range) => { setSeek({ cid, t, range, n: Date.now() }); setTab('archive'); };
   const onRecSettings = (sec, target) => {
     if (target === 'recorder') { lsSet('rr_set_recorder', sec); sec = 'recorders'; }
+    else if (sec !== 'privacy' && sec !== 'device') lsSet('rr_set_recorder', 'local');
     lsSet('rr_set_sec', typeof sec === 'string' ? sec : 'about'); lsSet('rr_set_open', '1');
     setSettingsVisit(v => v + 1); setTab('settings');
   };
@@ -274,12 +277,26 @@ function App() {
     } catch (e) { toast('Не удалось выйти. Проверь соединение и повтори попытку.', true); }
   };
 
+  const samples = wide && showDemo ? vioraDesktopSamples() : [];
+  const selectedSample = samples.find(item => item.id === 'demo:' + demoId);
   const useSite = id => {
-    setHubSite(id);
+    const sample = id.startsWith('demo:');
+    setHubSite(sample ? '' : id);
+    setDemoId(sample ? id.slice(5) : ''); setDemoView('');
+    if (!id) lsSet('rr_mobile_recorder', lsGet('rr_mobile_real_recorder', 'local'));
     setViewing(null); setEditing(null); setAdding(false); setSeek(null); setPreview(false);
     setTab('live');
   };
-  const nav = hubSites.length ? { sites: hubSites, selected: selectedHub?.id || '', localName: s.settings?.name || 'Viora', onSelect: useSite } : null;
+  const nav = hubSites.length || samples.length ? { sites: [...hubSites, ...samples],
+    selected: selectedHub?.id || (tab === 'live' && selectedSample?.id) || '',
+    localName: s.recorders?.find(r => r.id === 'local')?.name || s.settings?.name || 'Viora', onSelect: useSite } : null;
+  if (desktop && selectedSample && !selectedHub) {
+    return <HubNavigation.Provider value={nav}>
+      <DesktopDemoWall key={selectedSample.id} site={selectedSample} tabs={tabs} setTab={setTab} admin={admin}
+        theme={theme} toggleTheme={toggleTheme} onRecSettings={onRecSettings} />
+      <Toasts />
+    </HubNavigation.Provider>;
+  }
   if (selectedHub && ['live', 'events', 'archive'].includes(tab)) {
     return <HubNavigation.Provider value={nav}>
       <HubWorkspace key={selectedHub.id} site={selectedHub} wide={wideLive} tab={tab} setTab={setTab} admin={admin}
@@ -316,14 +333,17 @@ function App() {
               </> : <p>Обратись к администратору регистратора, чтобы получить доступ к камерам.</p>}
               <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => { setDemoView('tiles'); setPreview(true); }}>Посмотреть демо</button>
             </div>
-          : <LiveView s={s} demoView={demoView} preview={preview} onEmptyDemoClose={() => { setPreview(false); updateDemo(n => n + 1); }} cams={shown} desktop={desktop} tabs={tabs} setTab={setTab} theme={theme} toggleTheme={toggleTheme}
+          : <LiveView s={s} demoId={demoId} demoView={demoView} preview={preview} onEmptyDemoClose={() => { setPreview(false); updateDemo(n => n + 1); }} cams={shown} desktop={desktop} tabs={tabs} setTab={setTab} theme={theme} toggleTheme={toggleTheme}
               onSeek={onArchive} onEdit={admin ? setEditing : null} arm={(s.settings || {}).arm || 'off'} reload={load} admin={admin}
               name={(s.settings || {}).name || 'Viora'} offline={offline} paused={!!viewCam || offline} onRecSettings={onRecSettings}><Problems list={s.problems} cams={cams} onOpen={() => setTab('settings')} /></LiveView>)}
         {tab === 'archive' && <ArchiveTab s={s} onEdit={admin ? setEditing : null} seek={seek} admin={admin} onCameraChange={setArchiveId} />}
         {tab === 'events' && <EventsTab s={s} onArchive={onArchive} />}
         {tab === 'cameras' && admin && <CamerasTab s={s} reload={load} onView={openCam} onEdit={setEditing} onAdd={() => setAdding(true)} />}
         {admin && EXT.tabs.filter(t => t.id === tab).map(t => <ExtGuard key={t.id}><t.Comp s={s} reload={load} /></ExtGuard>)}
-        {tab === 'settings' && <SettingsTab key={settingsVisit} s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} reload={load} onCamera={setEditing} onDemo={v => { setHubSite(''); setPreview(true); setDemoView(v); setTab('live'); }} />}
+        {tab === 'settings' && <SettingsTab key={settingsVisit} s={s} mode={mode} setMode={setMode} onLogout={logout} admin={admin} reload={load} onCamera={setEditing} onAdd={() => setAdding(true)} onWatch={id => {
+          if (id.startsWith('hub:')) { useSite(id.slice(4)); return; }
+          lsSet('rr_mobile_real_recorder', id); useSite('');
+        }} onDemo={(v, id) => { setHubSite(''); setDemoId((id || '').replace(/^demo:/, '')); setDemoRecordersEnabled(s, true); setPreview(!id); setDemoView(v || 'tiles'); setTab('live'); }} />}
       </main>
       {!wide && <AuDock tabs={tabs} tab={tab} setTab={setTab} />}
       {admin && adding && <CameraForm onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}

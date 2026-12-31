@@ -427,7 +427,7 @@ function IdentityConfig() {
     </section>
     <section className="panel">
       <h3 className="sec">Сервисы для входа</h3>
-      <p className="vp-hint">Регистрация по приглашению. Новую заявку и права на камеры подтверждает администратор в разделе «Пользователи».</p>
+      <p className="vp-hint">Регистрация по приглашению. Новую заявку и права на камеры подтверждает администратор в разделе «Аккаунты Hub».</p>
       {!data.openssl && <div className="note">Для Google и Telegram обнови Docker-образ Viora с OpenSSL.</div>}
       {data.providers.map(item => <IdentityProviderConfig key={item.id} item={item} origin={origin} secure={data.secure}
         update={patch => updateProvider(item.id, patch)} openssl={data.openssl} />)}

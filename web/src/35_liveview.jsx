@@ -1,4 +1,4 @@
-// «Просмотр»: one card of this recorder (its name is set in Настройки → О программе), like Tiandy's app.
+// «Просмотр»: one card of this recorder (its name is set under system settings), like Tiandy's app.
 // The cameras fill the card without empty windows (rows of 1–3, every window 16:9; the card height follows); more than 9 —
 // pages swiped sideways. Tap selects a camera (outline in the system colour), double tap opens it alone inside the card
 // (swipe = next camera), double tap again — back to all. Press and hold a camera, then drag it onto another to swap them.
@@ -409,7 +409,7 @@ function NvrPage({ name, cams, favs, toggleFav, sel, setSel, single, setSingle, 
 
 const lsJson = (k, d) => { try { const v = JSON.parse(lsGet(k, '')); return v == null ? d : v; } catch (e) { return d; } };
 
-function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offline, onRecSettings, children, desktop, tabs, setTab, theme, toggleTheme, onSeek, demoView, onEmptyDemoClose, preview }) {
+function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offline, onRecSettings, children, desktop, tabs, setTab, theme, toggleTheme, onSeek, demoView, onEmptyDemoClose, preview, demoId }) {
   const [ordered, saveOrder] = useCamOrder(all);
   const [favs, toggleFav] = useFavs();
   const [only, setOnly] = useState(lsGet('rr_only_fav', '') === '1');
@@ -437,13 +437,16 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
   const phoneFeed = useWide('(max-width: 760px)') || !!preview;
   const validFeed = v => ['classic', 'tiles', 'feed', 'mosaic'].includes(v) ? v : 'classic';
   const [mobileView, setMobileViewState] = useState(() => validFeed(demoView || lsGet('rr_mobile_view', 'classic')));
-  const [demoEnabled, setDemoEnabledState] = useState(() => !!demoView || lsGet('rr_demo_recorders', '0') === '1');
+  const [demoEnabled, setDemoEnabledState] = useState(() => !!demoView || demoRecordersEnabled(s));
   const [pickRecorder, setPickRecorder] = useState(false);
+  const [arrangeFeed, setArrangeFeed] = useState(false);
+  const [sampleActive, setSampleActive] = useState(() => !!demoView || (demoEnabled && lsGet('rr_mobile_recorder', '').startsWith('demo:')));
+  const viewingSample = phoneFeed && mobileView !== 'classic' && demoEnabled && sampleActive;
   const [demoRequest, setDemoRequest] = useState(() => demoView ? 1 : 0);
   const seenDemoIntent = useRef(demoView || '');
   const setMobileView = v => { setMobileViewState(v); lsSet('rr_mobile_view', v); };
   const setDemoEnabled = value => {
-    setDemoEnabledState(value); lsSet('rr_demo_recorders', value ? '1' : '0');
+    setDemoEnabledState(value); setDemoRecordersEnabled(s, value);
     if (value) { if (mobileView === 'classic') setMobileView('tiles'); setDemoRequest(x => x + 1); }
     else if (onEmptyDemoClose) onEmptyDemoClose();
   };
@@ -451,9 +454,10 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
     if (!demoView) { seenDemoIntent.current = ''; return; }
     if (seenDemoIntent.current !== demoView) {
       seenDemoIntent.current = demoView;
-      setMobileView(validFeed(demoView)); setDemoEnabledState(true); lsSet('rr_demo_recorders', '1'); setDemoRequest(x => x + 1);
-    } else { lsSet('rr_mobile_view', validFeed(demoView)); lsSet('rr_demo_recorders', '1'); }
+      setMobileView(validFeed(demoView)); setDemoEnabledState(true); setDemoRecordersEnabled(s, true); setDemoRequest(x => x + 1);
+    } else { lsSet('rr_mobile_view', validFeed(demoView)); setDemoRecordersEnabled(s, true); }
   }, [demoView]);
+  useEffect(() => { const changed = () => setDemoEnabledState(demoRecordersEnabled(s)); changed(); window.addEventListener('rr-demo-change', changed); return () => window.removeEventListener('rr-demo-change', changed); }, [s]);
   const [fit, setFit] = useState(() => lsGet('rr_desk_fit', 'auto'));
   const [streams, setStreams] = useState({});
   const streamState = useCallback((id, phase) => setStreams(prev => { if ((prev[id] || null) === phase) return prev; const next = { ...prev }; if (phase) next[id] = phase; else delete next[id]; return next; }), []);
@@ -528,7 +532,9 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
       { icon: 'camera', label: 'Демо-регистраторы', sub: demoEnabled ? 'Включены · нажми, чтобы выключить' : 'Пример без подключения камер', on: demoEnabled, onClick: () => setDemoEnabled(!demoEnabled) },
       { sep: true },
     ] : [{ header: 'Сортировка' }, { icon: 'nvr', label: 'По регистраторам', sub: 'каждый регистратор своей карточкой', on: true, onClick: () => {} }, { sep: true }]),
-    { icon: 'grid', label: 'Настроить окна', sub: 'сколько камер в каждом окне, порядок, скрытые', onClick: () => { setMobileView('classic'); setSingle(false); setEditing(true); } },
+    phoneFeed && mobileView !== 'classic' ?
+      { icon: 'grid', label: 'Настроить окна', sub: 'Порядок и видимость камер в этом виде', onClick: () => setArrangeFeed(true) } :
+      { icon: 'grid', label: 'Настроить окна', sub: 'Сетка, порядок и скрытые камеры', onClick: () => { setSingle(false); setEditing(true); } },
   ];
   const setGrid = count => {
     setSingle(false);
@@ -565,7 +571,7 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
   const pageHeader = <div className="page-head">
         <div><h2>Просмотр</h2></div>
         <div className="ph-tools">
-          <GuardButton mode={arm} onChanged={reload} />
+          {!viewingSample && <GuardButton mode={arm} onChanged={reload} />}
           <MenuButton className="icon-btn ph-more" title="Просмотр" items={menu} />
         </div>
       </div>;
@@ -611,10 +617,10 @@ function LiveView({ s, cams: all, onEdit, arm, reload, name, admin, paused, offl
   if (phoneFeed && mobileView !== 'classic' && !editing) return <div className="lv vf-page">
     {pageHeader}
     <HubSwitch />
-    {children}
-    <MobileCameraFeed s={s} all={ordered} favs={favs} toggleFav={toggleFav} hiddenIds={hiddenIds} only={only} pickOnly={pickOnly}
+    {!viewingSample && children}
+    <MobileCameraFeed arrange={arrangeFeed} closeArrange={() => setArrangeFeed(false)} onSampleChange={setSampleActive} s={s} all={ordered} favs={favs} toggleFav={toggleFav} hiddenIds={hiddenIds} only={only} pickOnly={pickOnly}
       live={live} toggleLive={toggleLive} paused={paused} offline={offline} name={name} admin={admin} onEdit={onEdit} onRecSettings={onRecSettings}
-      mode={mobileView} pickRecorder={pickRecorder} setPickRecorder={setPickRecorder} demoEnabled={demoEnabled} demoRequest={demoRequest} onDisableDemo={() => setDemoEnabled(false)} />
+      mode={mobileView} pickRecorder={pickRecorder} setPickRecorder={setPickRecorder} demoEnabled={demoEnabled} demoRequest={demoRequest} requestedDemoId={demoId} onDisableDemo={() => setDemoEnabled(false)} />
   </div>;
   return (
     <div className={'lv' + (favCams.length ? ' has-favs' : '')}>

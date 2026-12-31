@@ -13,6 +13,8 @@ services:
       - RR_PORT=9996               # change if 9996 is taken
       - TZ=Europe/Moscow
       - RR_PUBLIC_ORIGIN=${RR_PUBLIC_ORIGIN:-}
+      - RR_PUBLIC_ALIAS=${RR_PUBLIC_ALIAS:-}
+      - RR_DEMO_RECORDERS=${RR_DEMO_RECORDERS:-0}
       - RR_HUB_ENABLED=${RR_HUB_ENABLED:-0}
       - RR_TRUSTED_PROXIES=${RR_TRUSTED_PROXIES:-127.0.0.1,::1}
 

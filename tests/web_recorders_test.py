@@ -68,12 +68,12 @@ def run(engine, shots):
         page.goto('/#settings')
         side = page.locator('.set-side')
         side.get_by_role('button', name='Мой аккаунт', exact=False).wait_for()
-        assert side.get_by_text('На этом устройстве', exact=True).is_visible()
-        assert side.get_by_text('Регистраторы', exact=True).is_visible()
-        assert side.get_by_text('Сервер Viora', exact=True).is_visible()
+        assert side.get_by_text('Моё устройство', exact=True).is_visible()
+        assert side.get_by_text('Мои регистраторы', exact=True).is_visible()
+        assert side.get_by_text('Сервер Viora', exact=False).count() == 0
         assert side.get_by_role('button', name='Домашний регистратор', exact=False).is_visible()
         assert side.get_by_role('button', name='Офисный регистратор', exact=False).is_visible()
-        assert side.get_by_text('Прямое подключение', exact=False).count() == 1
+        assert side.get_by_text('Этот регистратор', exact=False).count() == 1
         capture(page, shots, engine.name, 'groups')
 
         side.get_by_role('button', name='Мой аккаунт', exact=False).click()
@@ -95,18 +95,24 @@ def run(engine, shots):
         assert device_before['settings'] == device_after['settings']
         capture(page, shots, engine.name, 'device')
         page.locator('.nav-back').click()
-        side.get_by_role('button', name='Система', exact=True).click()
-        pane.get_by_role('heading', name='Система').wait_for()
-        assert pane.get_by_text('Сервер Viora', exact=False).first.is_visible()
-        assert pane.get_by_label('Имя сервера').is_visible()
+        side.locator('[data-recorder="local"]').click()
+        assert pane.get_by_role('button', name='Система и обновления', exact=True).count() == 1
+        pane.get_by_role('button', name='Система и обновления', exact=True).click()
+        pane.get_by_role('heading', name='Система и обновления').wait_for()
+        assert pane.locator('.vr-back').inner_text() == 'Viora'
+        assert pane.get_by_label('Имя регистратора').is_visible()
         assert pane.get_by_text('Логин на регистраторе').count() == 0
         capture(page, shots, engine.name, 'server')
-        page.locator('.nav-back').click()
+        page.locator('.vr-back').click()
+        page.locator('.vr-back').click()
 
         side.get_by_role('button', name='Домашний регистратор', exact=False).click()
         pane.get_by_role('heading', name='Домашний регистратор', exact=True).wait_for()
-        assert pane.get_by_text('Подключение регистратора', exact=True).is_visible()
+        pane.locator('[data-section="cameras"]').click()
         assert pane.locator('.vp-members button').count() == 2
+        page.locator('.vr-back').click()
+        pane.locator('[data-section="connection"]').click()
+        assert pane.get_by_text('Подключение регистратора', exact=True).is_visible()
         assert pane.get_by_label('Название в Viora').input_value() == 'Домашний регистратор'
         pane.get_by_label('Название в Viora').fill('Дом после переименования')
         with page.expect_response(lambda response: response.request.method == 'PUT' and '/api/recorders/' + home_id in response.url) as reply:
@@ -122,16 +128,23 @@ def run(engine, shots):
         assert before_other_cameras == after_other_cameras
         capture(page, shots, engine.name, 'renamed')
         page.locator('.nav-back').click()
-        side.get_by_role('button', name='Viora Прямое подключение', exact=False).click()
+        page.locator('.vr-back').click()
+        side.locator('[data-recorder="local"]').click()
         pane.get_by_role('heading', name='Viora', exact=True).wait_for()
+        pane.locator('[data-section="connection"]').click()
         assert pane.get_by_text('Прямое подключение', exact=True).is_visible()
+        assert pane.get_by_role('button', name='Мой пароль', exact=True).is_visible()
+        page.locator('.vr-back').click()
+        pane.locator('[data-section="cameras"]').click()
         assert pane.get_by_text('Прямая камера', exact=True).is_visible()
         assert pane.get_by_text('Логин на регистраторе').count() == 0
         capture(page, shots, engine.name, 'direct')
-        page.locator('.nav-back').click()
+        page.locator('.vr-back').click()
+        page.locator('.vr-back').click()
 
         # Import uses only a generated Dahua template; no network discovery/probing.
         side.get_by_role('button', name='Добавить регистратор').click()
+        page.get_by_role('button', name='Регистратор в локальной сети', exact=False).click()
         dialog = page.get_by_role('dialog', name='Каналы регистратора')
         dialog.get_by_label('Название регистратора').fill('Складской регистратор')
         dialog.get_by_label('IP регистратора').fill('192.0.2.43')
@@ -160,6 +173,7 @@ def run(engine, shots):
         page.get_by_role('button', name='Настройки регистратора', exact=True).click()
         page.locator('.set-pane').get_by_role('heading', name='Офисный регистратор', exact=True).wait_for()
         assert page.evaluate("localStorage.getItem('rr_set_recorder')") == office_id
+        pane.locator('[data-section="cameras"]').click()
         assert page.locator('.set-pane .vp-members button').count() == 1
         capture(page, shots, engine.name, 'feed-gear')
         assert not errors, errors
@@ -174,9 +188,11 @@ def run(engine, shots):
         wide_side.get_by_role('button', name='Дом после переименования', exact=False).click()
         wide_pane = wide.locator('.set-pane')
         wide_pane.get_by_role('heading', name='Дом после переименования').wait_for()
+        wide_pane.locator('[data-section="cameras"]').click()
         assert wide_pane.locator('.vp-members button').count() == 2
         wide_side.get_by_role('button', name='Офисный регистратор', exact=False).click()
         wide_pane.get_by_role('heading', name='Офисный регистратор').wait_for()
+        wide_pane.locator('[data-section="cameras"]').click()
         assert wide_pane.locator('.vp-members button').count() == 1
         assert wide.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
         capture(wide, shots, engine.name, 'desktop')

@@ -14,7 +14,7 @@ function DeskGrid({ grid, single, setGrid, setSingle, disabled }) {
 }
 
 function DeskSide({ tab = 'live', all, cams, sel, setSel, setSingle, toggleFav, favs, name, admin, theme, toggleTheme,
-    onRecSettings, offline, tabs, setTab, streams, children, tick, remotePrefix = '' }) {
+    onRecSettings, offline, tabs, setTab, streams, children, tick, remotePrefix = '', sample, siteId }) {
   React.useLayoutEffect(() => {
     document.body.classList.add('vd-open');
     return () => document.body.classList.remove('vd-open');
@@ -27,6 +27,7 @@ function DeskSide({ tab = 'live', all, cams, sel, setSel, setSingle, toggleFav, 
     if (row) row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [sel, expanded]);
   const status = c => {
+    if (sample) return 'Демо';
     if (!c.enabled) return 'Камера выключена';
     if (offline) return 'Нет связи с сервером';
     if (c.online === false) return 'Нет связи';
@@ -39,8 +40,8 @@ function DeskSide({ tab = 'live', all, cams, sel, setSel, setSingle, toggleFav, 
   };
   return <aside className="vd-side">
     <div className="vd-brand"><img src="/icon.svg" alt="" /><div><b>Viora</b>
-      <small><i className={'dot' + (!offline && online ? ' on' : '')} />
-        {offline ? 'Нет связи' : all.some(c => c.online == null) ? 'Проверка камер…' : online + ' из ' + all.length + ' в сети'}</small>
+      {sample ? <small>Демо · {hubCount(all.length)}</small> : <small><i className={'dot' + (!offline && online ? ' on' : '')} />
+        {offline ? 'Нет связи' : all.some(c => c.online == null) ? 'Проверка камер…' : online + ' из ' + all.length + ' в сети'}</small>}
     </div></div>
     <HubSwitch rail />
     <nav aria-label="Разделы">{tabs.map(t => <button key={t.id} aria-current={t.id === tab ? 'page' : undefined}
@@ -54,7 +55,8 @@ function DeskSide({ tab = 'live', all, cams, sel, setSel, setSingle, toggleFav, 
       return <div key={c.id} className={'vd-row' + (current ? ' vd-current' : '')}>
         <button type="button" className="vd-open-channel" aria-pressed={current} title={c.name}
           onClick={() => setSel(c.id)} onDoubleClick={setSingle ? () => setSingle(true) : undefined}>
-           {remotePrefix && offline ? <span className="cthumb"><Icon n="camera" /></span> :
+           {sample ? <span className="cthumb vd-sample-thumb"><VioraDemoPicture index={c.illustration} /></span> :
+            remotePrefix && offline ? <span className="cthumb"><Icon n="camera" /></span> :
             <CamThumb key={tick} id={c.id} prefix={remotePrefix} />}<span><b>{c.name}</b><small>{status(c)}</small></span>
         </button>
         {!remotePrefix && <button type="button" className="vd-star" aria-label={(star ? 'Убрать из избранного' : 'В избранное') + ' · ' + c.name}
@@ -64,8 +66,8 @@ function DeskSide({ tab = 'live', all, cams, sel, setSel, setSingle, toggleFav, 
     <div className="vd-bottom">
       {children}
       <div className="vd-split" />
-      <button className="vd-device" onClick={() => onRecSettings(remotePrefix ? (admin ? 'hub' : 'privacy') : 'about')}><Icon n="nvr" />
-        <span><b>{name}</b><small>{remotePrefix ? 'Viora Hub' : 'Регистратор'}</small></span><Icon n="chev" />
+      <button className="vd-device" onClick={() => admin ? onRecSettings(sample?.id || (siteId ? 'hub:' + siteId : 'local'), 'recorder') : onRecSettings('privacy')}><Icon n="nvr" />
+        <span><b>{name}</b><small>{sample ? 'Демо' : remotePrefix ? 'Viora Hub' : 'Регистратор'}</small></span><Icon n="chev" />
       </button>
       <div className="vd-account">
         <button onClick={() => onRecSettings('privacy')}><span><Icon n="user" /></span>{admin ? 'Администратор' : 'Зритель'}</button>

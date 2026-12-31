@@ -16,7 +16,7 @@ function SavedCreds() {
   return (
     <section className="panel">
       <h3 className="sec">Сохранённые логины камер <span>{list ? list.length : ''}</span></h3>
-      <div className="hint-line" style={{ paddingTop: 0 }}>Viora использует их при поиске камер. Пароли остаются на сервере. Вход для каждого регистратора меняется в разделе «Регистраторы».</div>
+      <div className="hint-line" style={{ paddingTop: 0 }}>Viora использует их при поиске камер. Пароли остаются на сервере. Для внешнего регистратора открой его раздел «Подключение и пароль».</div>
       {list && list.map(c => (
         <div key={c.id} className="kv">
           <span><b style={{ color: 'var(--text)' }}>{c.user}</b>{c.label ? ' · ' + c.label : ''}{c.used ? ` · камер: ${c.used}` : ''}</span>
@@ -410,25 +410,6 @@ function UpdatePanel({ s }) {
   </section>;
 }
 
-// [id, title, administrators only, icon, tile colour, scope]
-const SET_SECS = [
-  ['privacy', 'Мой аккаунт', false, 'user', '#5856d6', 'account'],
-  ['device', 'Вид и оформление', false, 'grid', '#5856d6', 'device'],
-  ['recorders', 'Регистраторы', true, 'nvr', '#0a84ff', 'recorder'],
-  ['ai', 'Видеоаналитика', true, 'spark', '#0b9584', 'server'],
-  ['disk', 'Диск и запись', true, 'disk', '#8e8e93', 'server'],
-  ['notify', 'Уведомления', true, 'bell', '#ff3b30', 'server'],
-  ['users', 'Пользователи', true, 'user', '#0a84ff', 'server'],
-  ['hub', 'Viora Hub', true, 'net', '#0da893', 'server'],
-  ['identity', 'Вход и регистрация', true, 'key', '#5856d6', 'server'],
-  ['security', 'Безопасность', true, 'lock', '#5856d6', 'server'],
-  ['net', 'Сеть', true, 'net', '#0a84ff', 'server'],
-  ['rules', 'Правила', true, 'joy', '#ff9f0a', 'server'],
-  ['share', 'Общий доступ', true, 'share', '#34c759', 'server'],
-  ['journal', 'Журнал', true, 'list', '#30b759', 'server'],
-  ['about', 'Система', false, 'info', '#636366', 'server'],
-];
-
 function useWide(q) {
   const [w, setW] = useState(() => matchMedia(q).matches);
   useEffect(() => { const m = matchMedia(q); const f = () => setW(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, [q]);
@@ -437,44 +418,31 @@ function useWide(q) {
 
 // the name of this recorder: shown on the card in «Просмотр» and in the header
 function RecName({ s, reload }) {
-  const saved = (s.settings || {}).name || '';
+  const saved = s.recorders?.find(r => r.id === 'local')?.name || s.settings?.name || '';
   const [v, setV] = useState(saved);
   const [busy, setBusy] = useState(false);
   useEffect(() => { setV(saved); }, [saved]);
   const save = async () => {
     setBusy(true);
-    try { await api('PUT', 'settings', { name: v }); await reload(); toast('Название сохранено'); }
+    try { await api('PUT', 'settings', { name: v, syncLocalName: true }); await reload(); toast('Название сохранено'); }
     catch (e) { toast(e.message, true); }
     setBusy(false);
   };
   return <section className="panel">
-    <h3 className="sec">Название сервера Viora</h3>
-    <Field label="Имя сервера" hint="Видно всем пользователям этого сервера. По умолчанию — Viora."><input value={v} maxLength={40} placeholder="Например, Дом" onChange={e => setV(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && v !== saved) save(); }} /></Field>
+    <h3 className="sec">Название регистратора</h3>
+    <Field label="Имя регистратора" hint="Видно всем пользователям регистратора. По умолчанию — Viora."><input value={v} maxLength={40} placeholder="Например, Дом" onChange={e => setV(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && v !== saved) save(); }} /></Field>
     <div className="actions"><button className="btn primary" disabled={busy || v.trim() === saved} onClick={save}>Сохранить</button></div>
   </section>;
 }
 
 function SetTile({ icon, color }) { return <i className="set-tile" style={{ background: color }}><Icon n={icon} /></i>; }
 
-function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onDemo }) {
-  const serverName = s.settings?.name || 'Viora';
-  const devices = Array.isArray(s.recorders) ? s.recorders : (s.cameras || []).length ? [{ id: 'local', name: serverName }] : [];
-  const [recId, setRecId] = useState(() => lsGet('rr_set_recorder', 'local'));
-  const current = devices.find(r => r.id === recId) || devices[0];
-  const [importing, setImporting] = useState(false);
+function VioraOwnAccount({ s, admin, onLogout }) {
   const [old, setOld] = useState('');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const [pwFactor, setPwFactor] = useState(false), [pwCode, setPwCode] = useState('');
   const [busy, setBusy] = useState(false);
-  const secs = SET_SECS.filter(x => admin || !x[2]);
-  const [sec0, setSec] = useState(() => { const saved = lsGet('rr_set_sec', 'device'); return saved === 'update' ? 'about' : saved; });
-  const sec = secs.some(x => x[0] === sec0) ? sec0 : secs[0][0];
-  const wide = useWide('(min-width: 900px)');
-  const [opened, setOpened] = useState(() => { const o = lsGet('rr_set_open', '') === '1'; lsSet('rr_set_open', ''); return o; });   // phone: list → section → «‹ Настройки»; quick settings open a section directly
-  const pick = k => { setSec(k); lsSet('rr_set_sec', k); setOpened(true); window.scrollTo(0, 0); };
-  const meta = secs.find(x => x[0] === sec);
-  const showList = wide || !opened, showPane = wide || opened;
   const change = async () => {
     if (pw !== pw2) { toast('Пароли не совпадают', true); return; }
     setBusy(true);
@@ -485,57 +453,7 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onDe
     } catch (e) { toast(e.message, true); }
     finally { setPwCode(''); setBusy(false); }
   };
-  const up = s.uptime || 0;
-  return (
-    <div className={'settings set-split' + (wide ? ' wide' : '')}>
-      {showList && <aside className="set-side">
-        <div className="page-head"><h2>Настройки</h2></div>
-        <button className={'set-me vp-account' + (wide && sec === 'privacy' ? ' selected' : '')} onClick={() => pick('privacy')}>
-          <i className="vp-avatar">{(s.user?.name || 'V').slice(0, 1).toUpperCase()}</i>
-          <span><b>Мой аккаунт</b><small>{s.user?.name || 'Viora'} · {admin ? 'Администратор' : 'Зритель'}</small></span>
-          <Icon n="chev" />
-        </button>
-        <div className="set-section"><div className="set-group-label">На этом устройстве</div><div className="set-group">
-          <button className={'set-cell' + (wide && sec === 'device' ? ' on' : '')} onClick={() => pick('device')}>
-            <SetTile icon="grid" color="#5e5ce6" /><span>Вид и оформление</span><Icon n="chev" />
-          </button>
-        </div></div>
-        {admin && <div className="set-section"><div className="set-group-label">Регистраторы</div><div className="set-group">
-          {devices.map(rec => {
-            const members = (s.cameras || []).filter(c => (c.recorderId || 'local') === rec.id);
-            return <button key={rec.id} className={'set-cell vp-rec-row' + (wide && sec === 'recorders' && current?.id === rec.id ? ' on' : '')}
-              onClick={() => { setRecId(rec.id); lsSet('rr_set_recorder', rec.id); pick('recorders'); }}>
-              <SetTile icon="nvr" color={rec.id === 'local' ? '#3587eb' : '#0da893'} />
-              <span><b>{rec.name}</b><small>{rec.id === 'local' ? 'Прямое подключение' : 'Видеорегистратор'} · {members.length} {camWord(members.length)}</small></span><Icon n="chev" />
-            </button>;
-          })}
-          <button className="set-cell vp-add" onClick={() => setImporting(true)}><SetTile icon="plus" color="#0a84ff" /><span>Добавить регистратор</span><Icon n="chev" /></button>
-        </div></div>}
-        <div className="set-section"><div className="set-group-label">Сервер Viora{serverName !== 'Viora' ? ' · ' + serverName : ''}</div><div className="set-group">
-          {secs.filter(x => x[5] === 'server').map(([k, l, , ic, col]) => <button key={k} className={'set-cell' + (wide && sec === k ? ' on' : '')} onClick={() => pick(k)}>
-            <SetTile icon={ic} color={col} /><span>{l}</span><Icon n="chev" />
-          </button>)}
-        </div></div>
-      </aside>}
-      {admin && importing && <RecorderImport item={{}} onClose={() => setImporting(false)} onDone={() => { setImporting(false); reload(); }} />}
-      {showPane && <div className="set-pane" key={sec === 'recorders' ? sec + ':' + current?.id : sec}>
-      {!wide && <button className="nav-back" onClick={() => setOpened(false)}><Icon n="back" />Настройки</button>}
-      <div className="page-head"><h2>{sec === 'recorders' ? current?.name || 'Регистраторы' : meta?.[1]}</h2></div>
-      {meta?.[5] === 'server' && <p className="vp-scope"><Icon n="nvr" /> Сервер Viora{serverName !== 'Viora' ? ' · ' + serverName : ''}</p>}
-      {sec === 'device' && <ClientSettings mode={mode} setMode={setMode} onDemo={onDemo} />}
-      {sec === 'recorders' && current && admin && <RecorderSettings recorder={current} s={s} onCamera={onCamera} reload={reload} />}
-      {sec === 'recorders' && !current && admin && <section className="panel"><p>Здесь появятся подключённые регистраторы.</p><button className="btn primary" onClick={() => setImporting(true)}>Добавить регистратор</button></section>}
-      {sec === 'security' && admin && <><DualAuthPanel s={s} /><SavedCreds /><ExtList list={EXT.settings} section="privacy" s={s} /></>}
-      {sec === 'ai' && admin && <><AiSettings s={s} /><ExtList list={EXT.settings} section="ai" s={s} /></>}
-      {sec === 'net' && <><NetworkSettings s={s} /><VioraConnections s={s} /><VioraRemote /><ExtList list={EXT.settings} section="net" s={s} /></>}
-      {sec === 'disk' && <><ArchiveSettings s={s} /><SystemPanel s={s} /><ExtList list={EXT.settings} section="disk" s={s} /></>}
-      {sec === 'notify' && <><TelegramSettings s={s} /><ExtList list={EXT.settings} section="notify" s={s} /></>}
-      {sec === 'rules' && <ExtList list={EXT.settings} section="rules" s={s} />}
-      {sec === 'journal' && <ExtList list={EXT.settings} section="journal" s={s} />}
-      {sec === 'hub' && admin && <HubSettings s={s} reload={reload} />}
-      {sec === 'identity' && admin && <IdentityConfig />}
-      {sec === 'users' && admin && <><InvitationSettings s={s} /><UsersPanel s={s} /></>}
-      {sec === 'privacy' && <>
+  return <>
         <p className="vp-scope"><Icon n="user" /> {s.user?.name} · {admin ? 'Администратор' : 'Зритель'}</p>
         <IdentityAccount />
         <section className="panel" data-private="">
@@ -551,12 +469,15 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onDe
         </section>
         <MfaPanel />
         <button className="btn danger wide-btn" onClick={onLogout}><Icon n="logout" /> Выйти из аккаунта</button>
-      </>}
-      {sec === 'share' && <><SharePanel s={s} /><ExtList list={EXT.settings} section="share" s={s} /></>}
-      {sec === 'about' && <>
+  </>;
+}
+
+function VioraSystemInfo({ s, admin, reload }) {
+  const up = s.uptime || 0;
+  return <>
         {admin && <RecName s={s} reload={reload} />}
         <section className="panel">
-          <h3 className="sec">О сервере</h3>
+          <h3 className="sec">О регистраторе</h3>
           <div className="kv"><span>Версия</span><b>{s.version}</b></div>
           <div className="kv"><span>ffmpeg</span><b>{s.ffmpeg && s.ffmpeg.ok ? s.ffmpeg.version : 'не найден'}</b></div>
           {s.disk && <div className="kv"><span>Диск для записей</span><b>свободно {fmtBytes(s.disk.free)} из {fmtBytes(s.disk.total)}</b></div>}
@@ -564,8 +485,137 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onDe
           <div className="kv"><span>Камер</span><b>{(s.cameras || []).length}</b></div>
         </section>
         {admin && <><UpdatePanel s={s} /><ExtList list={EXT.settings} section="update" s={s} /><ExtList list={EXT.settings} section="about" s={s} /></>}
+  </>;
+}
+
+function VioraLocalSettings({ s, recorder, sec, reload, onCamera, onAdd, pick }) {
+  return <>
+      {sec === 'connection' && <VioraLocalAccess s={s} recorder={recorder} pick={pick} />}
+      {sec === 'cameras' && <RecorderSettings recorder={recorder} s={s} section={sec} onCamera={onCamera} onAdd={onAdd} reload={reload} />}
+      {sec === 'security' && <><DualAuthPanel s={s} /><ExtList list={EXT.settings} section="privacy" s={s} /></>}
+      {sec === 'ai' && <><AiSettings s={s} /><ExtList list={EXT.settings} section="ai" s={s} /></>}
+      {sec === 'net' && <><NetworkSettings s={s} /><VioraConnections s={s} /><VioraRemote /><ExtList list={EXT.settings} section="net" s={s} /></>}
+      {sec === 'disk' && <><ArchiveSettings s={s} /><SystemPanel s={s} /><ExtList list={EXT.settings} section="disk" s={s} /></>}
+      {sec === 'notify' && <><TelegramSettings s={s} /><ExtList list={EXT.settings} section="notify" s={s} /></>}
+      {sec === 'rules' && <ExtList list={EXT.settings} section="rules" s={s} />}
+      {sec === 'journal' && <ExtList list={EXT.settings} section="journal" s={s} />}
+      {sec === 'users' && <><InvitationSettings s={s} /><UsersPanel s={s} /></>}
+      {sec === 'share' && <><SharePanel s={s} /><ExtList list={EXT.settings} section="share" s={s} /></>}
+      {sec === 'about' && <VioraSystemInfo s={s} admin reload={reload} />}
+  </>;
+}
+
+function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onAdd, onDemo, onWatch }) {
+  const wide = useWide('(min-width: 900px)');
+  const [direct] = useState(() => lsGet('rr_set_open', '') === '1');
+  const [opened, setOpened] = useState(direct);
+  const [recId, setRecId] = useState(() => direct ? lsGet('rr_set_recorder', 'local') : 'local');
+  const [page, setPage] = useState(() => {
+    const saved = direct ? lsGet('rr_set_sec', 'device') : admin && wide ? 'recorders' : 'device';
+    return saved === 'update' ? 'about' : saved;
+  });
+  const [adding, setAdding] = useState(''), [query, setQuery] = useState('');
+  const [, updateList] = useState(0);
+  useEffect(() => {
+    lsSet('rr_set_open', '');
+    const refresh = () => updateList(value => value + 1);
+    window.addEventListener('rr-demo-change', refresh);
+    window.addEventListener('storage', refresh);
+    return () => { window.removeEventListener('rr-demo-change', refresh); window.removeEventListener('storage', refresh); };
+  }, []);
+  const devices = admin ? vioraSettingsRecorders(s, demoRecordersEnabled(s)) : [];
+  const current = devices.find(r => r.key === recId);
+  const global = { privacy: 'Мой аккаунт', device: 'Вид и оформление', hub: 'Viora Hub',
+    identity: 'Вход и регистрация', hubUsers: 'Аккаунты Hub', info: 'О Viora' };
+  const sec = admin || ['privacy', 'device', 'info'].includes(page) ? page : 'privacy';
+  const hubPage = ['hub', 'identity', 'hubUsers'].includes(sec);
+  const objectPage = !Object.prototype.hasOwnProperty.call(global, sec);
+  const valid = !!current && (sec === 'recorders' || vioraObjectGroups(current).some(group => group.includes(sec)) ||
+    (sec === 'access' && current.kind === 'hub'));
+  const child = objectPage && sec !== 'recorders' && valid;
+  const title = objectPage ? !valid ? 'Регистратор недоступен' : sec === 'recorders' ? current.name :
+    sec === 'access' ? 'Доступ к объекту' : vioraSectionTitle(current, sec) : global[sec];
+  const pick = (next, key) => {
+    if (key) { setRecId(key); lsSet('rr_set_recorder', key); }
+    setPage(next); lsSet('rr_set_sec', next); setOpened(true); window.scrollTo(0, 0);
+  };
+  const backLabel = child ? current.name : hubPage && sec !== 'hub' ? 'Viora Hub' : 'Настройки';
+  const back = () => {
+    if (child) pick('recorders');
+    else if (hubPage && sec !== 'hub') pick('hub');
+    else { setOpened(false); window.scrollTo(0, 0); }
+  };
+  const watch = () => {
+    if (current.kind === 'demo') {
+      const view = lsGet('rr_mobile_view', 'tiles');
+      onDemo(view === 'classic' ? 'tiles' : view, current.key);
+    } else onWatch(current.key);
+  };
+  const search = devices.length > 7;
+  const visible = search && query.trim() ? devices.filter(r => r.name.toLowerCase().includes(query.trim().toLowerCase())) : devices;
+  const sectionLink = (k, label, icon, color) => <button key={k} type="button" className={'set-cell' + (wide && sec === k ? ' on' : '')}
+    data-section={k} onClick={() => pick(k)}><SetTile icon={icon} color={color} /><span>{label}</span><Icon n="chev" /></button>;
+  return <div className={'settings set-split' + (wide ? ' wide' : '')}>
+    {(wide || !opened) && <aside className="set-side">
+      <div className="page-head"><h2>Настройки</h2></div>
+      <button className={'set-me vp-account' + (wide && sec === 'privacy' ? ' selected' : '')} onClick={() => pick('privacy')}>
+        <i className="vp-avatar">{(s.user?.name || 'V').slice(0, 1).toUpperCase()}</i>
+        <span><b>Мой аккаунт</b><small>{s.user?.name || 'Viora'} · {admin ? 'Администратор' : 'Зритель'}</small></span>
+        <Icon n="chev" />
+      </button>
+      <div className="set-section"><div className="set-group-label">Моё устройство</div><div className="set-group">
+        {sectionLink('device', 'Вид и оформление', 'grid', '#5e5ce6')}
+        {!admin && sectionLink('info', 'О Viora', 'info', '#697580')}
+      </div></div>
+      {admin && <>
+        <div className="set-section"><div className="set-group-label">Мои регистраторы</div>
+          {search && <input className="plain vr-objects-search" type="search" aria-label="Найти регистратор" placeholder="Найти регистратор" value={query} onChange={e => setQuery(e.target.value)} />}
+          <div className="set-group">
+            {visible.map(rec => <button key={rec.key} className={'set-cell vp-rec-row' + (wide && objectPage && rec.key === recId ? ' on' : '')}
+              data-recorder={rec.key} onClick={() => pick('recorders', rec.key)}>
+              <SetTile icon="nvr" color={{ local: '#3587eb', nvr: '#0da893', hub: '#0b9584', demo: '#737990' }[rec.kind]} />
+              <span><b>{rec.name}</b><small>{rec.label} · {rec.total} {camWord(rec.total)}</small></span><Icon n="chev" />
+            </button>)}
+            {!visible.length && <div className="note">Регистратор не найден</div>}
+            <button type="button" className="set-cell vp-add" onClick={() => setAdding('choose')}><SetTile icon="plus" color="#0a84ff" /><span>Добавить регистратор</span><Icon n="chev" /></button>
+          </div>
+        </div>
+        <div className="set-section"><div className="set-group-label">Объекты и вход</div><div className="set-group">
+          <button type="button" aria-label="Viora Hub" className={'set-cell vp-rec-row' + (wide && hubPage ? ' on' : '')} onClick={() => pick('hub')}>
+            <SetTile icon="net" color="#0da893" /><span><b>Viora Hub</b><small>Подключения и аккаунты</small></span><Icon n="chev" />
+          </button>
+        </div></div>
       </>}
-      </div>}
-    </div>
-  );
+    </aside>}
+    {admin && adding === 'choose' && <VioraAddRecorder onClose={() => setAdding('')} hardware={() => setAdding('nvr')} hub={() => { setAdding(''); pick('hub'); }} />}
+    {admin && adding === 'nvr' && <RecorderImport item={{}} onClose={() => setAdding('')} onDone={() => { setAdding(''); reload(); }} />}
+    {(wide || opened) && <div className="set-pane" key={objectPage ? recId + ':' + sec : sec}>
+      {(!wide || child || (hubPage && sec !== 'hub')) && <button className="nav-back vr-back" onClick={back}><Icon n="back" /><span>{backLabel}</span></button>}
+      <div className="page-head"><h2>{title}</h2></div>
+      {sec === 'device' && <ClientSettings s={s} mode={mode} setMode={setMode} onDemo={onDemo} />}
+      {sec === 'privacy' && <VioraOwnAccount s={s} admin={admin} onLogout={onLogout} />}
+      {sec === 'info' && <VioraSystemInfo s={s} admin={false} />}
+      {admin && sec === 'hub' && <>
+        <div className="set-group vr-site-link">
+          {sectionLink('hubUsers', 'Аккаунты Hub', 'user', '#0a84ff')}
+          {sectionLink('identity', 'Вход и регистрация', 'key', '#5856d6')}
+        </div>
+        <HubSettings s={s} reload={reload} />
+      </>}
+      {admin && sec === 'identity' && <IdentityConfig />}
+      {admin && sec === 'hubUsers' && <>
+        <p className="vr-caption">Это аккаунты на данном Hub. Права на камеры каждого подключённого объекта задаются в его разделе «Пользователи и права».</p>
+        <InvitationSettings s={s} /><UsersPanel s={s} />
+      </>}
+      {admin && objectPage && !valid && <section className="panel"><p>Выбери доступный регистратор в настройках.</p></section>}
+      {admin && valid && sec === 'recorders' && <RecorderMenu recorder={current} pick={pick}
+        watch={current.kind === 'nvr' && wide || !current.total ? null : watch} />}
+      {admin && child && current.kind === 'demo' && <DemoSettings recorder={current} section={sec} onWatch={watch} />}
+      {admin && child && current.kind === 'hub' && (sec === 'access' || sec === 'users' ?
+        <HubSettings s={s} reload={reload} siteId={current.id} onReturn={back} /> :
+        <RemoteRecorderSettings site={current} section={sec} onAccess={() => pick('access')} onWatch={watch} />)}
+      {admin && child && current.kind === 'nvr' && <RecorderSettings recorder={current} s={s} section={sec} onCamera={onCamera} reload={reload} />}
+      {admin && child && current.kind === 'local' && <VioraLocalSettings s={s} recorder={current} sec={sec} reload={reload} onCamera={onCamera} onAdd={onAdd} pick={pick} />}
+    </div>}
+  </div>;
 }

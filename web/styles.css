@@ -573,7 +573,7 @@ html[data-look="aurora"] .problems b { color: #ff3b30; font-weight: 600; }
 
 /* анимации */
 @keyframes au-in { from { opacity: 0; transform: translateY(10px) scale(.99); } to { opacity: 1; transform: none; } }
-@keyframes au-push { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes au-push { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 html[data-look="aurora"] .sheet { animation: au-sheet .42s cubic-bezier(.2,.9,.25,1) both; }
 @keyframes au-sheet { from { transform: translateY(40px) scale(.98); opacity: 0; } to { transform: none; opacity: 1; } }
 

@@ -1,13 +1,11 @@
 // Client preferences live in this browser. No shared configuration write.
-function ClientSettings({ mode, setMode, onDemo }) {
+function ClientSettings({ s, mode, setMode, onDemo }) {
   const layouts = [['classic','Обычный'], ['tiles','Плитки'], ['feed','Лента'], ['mosaic','Мозаика']];
   const [view, setView] = useState(() => lsGet('rr_mobile_view', 'classic'));
-  const [demo, setDemo] = useState(() => lsGet('rr_demo_recorders', '0') === '1');
+  const demo = demoRecordersEnabled(s);
   const pick = v => { setView(v); lsSet('rr_mobile_view', v); };
   const useDemo = on => {
-    setDemo(on); lsSet('rr_demo_recorders', on ? '1' : '0');
-    if (!on && lsGet('rr_mobile_recorder', '').startsWith('demo:'))
-      lsSet('rr_mobile_recorder', lsGet('rr_mobile_real_recorder', 'local'));
+    setDemoRecordersEnabled(s, on);
     if (on && view === 'classic') pick('tiles');
   };
   return <>
@@ -35,7 +33,7 @@ function ClientSettings({ mode, setMode, onDemo }) {
   </>;
 }
 
-function RecorderSettings({ s, recorder, onCamera, reload }) {
+function RecorderSettings({ s, recorder, section, onCamera, onAdd, reload }) {
   const id = recorder.id, local = id === 'local';
   const cameras = (s.cameras || []).filter(c => (c.recorderId || 'local') === id);
   const usernames = Array.from(new Set(cameras.map(c => c.user || '')));
@@ -58,11 +56,10 @@ function RecorderSettings({ s, recorder, onCamera, reload }) {
     finally { setBusy(false); }
   };
   return <>
-    <section className="panel">
-      <h3 className="sec">{local ? 'Прямое подключение' : 'Подключение регистратора'}</h3>
-      {!local && <div className="kv"><span>Адрес</span><b>{host}</b></div>}
+    {section === 'connection' && <section className="panel">
+      <h3 className="sec">Подключение регистратора</h3>
+      <div className="kv"><span>Адрес</span><b>{host}</b></div>
       <Field label="Название в Viora" hint="Видно всем, у кого есть доступ к этим камерам."><input value={title} maxLength={48} disabled={busy} onChange={e => setTitle(e.target.value)} /></Field>
-      {local ? <p className="vp-hint">Viora подключается к этим камерам напрямую. У каждой свой логин и пароль. Выбери камеру ниже, чтобы их изменить.</p> : <>
         <div className="kv"><span>Логин на регистраторе</span><b>{shared || (usernames.length > 1 ? 'Разный у каналов' : 'Не указан')}</b></div>
         <label className="check"><input type="checkbox" checked={change} disabled={busy} onChange={e => { setChange(e.target.checked); setError(''); setLogin(shared); setSecret(''); }} /> Изменить данные подключения</label>
         {change && <div className="vp-creds">
@@ -71,18 +68,20 @@ function RecorderSettings({ s, recorder, onCamera, reload }) {
           <p className="vp-hint">Viora проверит первый включённый канал и сохранит этот вход для всех каналов «{recorder.name}» ({cameras.length}). При переподключении возможна пауза записи.</p>
           <p className="vp-hint">Пароли на самом регистраторе, у других регистраторов и в твоём аккаунте Viora останутся прежними.</p>
         </div>}
-      </>}
       {error && <div className="note bad" role="alert">{error}</div>}
       <div className="actions"><button type="button" className="btn primary" disabled={busy || !title.trim() || (change ? !login.trim() || !secret : title.trim() === recorder.name)} onClick={save}>
         {busy ? change ? 'Проверяем подключение…' : 'Сохраняем…' : change ? 'Проверить и сохранить' : 'Сохранить название'}</button></div>
-    </section>
-    <section className="panel">
-      <h3 className="sec">Камеры <span>{cameras.length}</span></h3>
+    </section>}
+    {section !== 'connection' && <section className="panel">
+      <h3 className="sec">{section === 'disk' ? 'Каналы' : 'Камеры'} <span>{cameras.length}</span></h3>
+      {section === 'disk' && <p className="vp-hint">Выбери канал, чтобы настроить режим записи и расписание в Viora.</p>}
+      {!cameras.length && <p className="vp-hint">Здесь появятся камеры, подключённые напрямую к этому регистратору.</p>}
       <div className="vp-members">{cameras.map(c => <button key={c.id} type="button" onClick={() => onCamera(c.id)}>
         <Icon n="camera" /><span><b>{c.name}</b><small>{!c.enabled ? 'Выключена' : c.online === false ? 'Нет связи' : c.online ? 'В сети' : 'Проверка связи'} · {c.schedule ? 'По расписанию' : c.record === 'continuous' ? 'Постоянная запись' : c.record === 'motion' ? 'Запись по движению' : 'Без записи'}</small></span><Icon n="chev" />
       </button>)}</div>
-      {!local && host && <div className="actions"><button type="button" className="btn sm" onClick={() => setAdding(true)}><Icon n="plus" /> Добавить каналы</button></div>}
-    </section>
+      {local && onAdd && <div className="actions"><button type="button" className="btn sm" onClick={onAdd}><Icon n="plus" /> Добавить камеру</button></div>}
+      {!local && section !== 'disk' && host && <div className="actions"><button type="button" className="btn sm" onClick={() => setAdding(true)}><Icon n="plus" /> Добавить каналы</button></div>}
+    </section>}
     {adding && <RecorderImport item={{ ip: host, recorderName: recorder.name, camera: cameras[0] }} onClose={() => setAdding(false)} onDone={() => { setAdding(false); reload(); }} />}
   </>;
 }

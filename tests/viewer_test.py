@@ -53,7 +53,8 @@ def legacy_editor(browser, server, first):
     login(context.request, 'admin', server.password)
     page = context.new_page()
     page.goto('/#settings')
-    page.get_by_role('button', name='Пользователи', exact=True).tap()
+    page.locator('[data-recorder="local"]').click()
+    page.get_by_role('button', name='Пользователи и права', exact=True).tap()
     row = page.locator('.user-row').filter(has_text='legacy')
     row.get_by_role('button', name='Изменить').tap()
     assert row.locator('.perm-row').nth(0).locator('[aria-pressed=true]').count() == 0

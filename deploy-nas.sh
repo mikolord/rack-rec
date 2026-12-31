@@ -7,6 +7,9 @@ suffix=${PWD##*.}
 old=$(cat original)
 image=$(cat image)
 new=
+origin=
+alias_origin=
+migrating=0
 previous=rackrec-previous-$suffix
 candidate=rackrec-candidate-$suffix
 
@@ -46,6 +49,17 @@ rollback() {
         docker stop -t 20 "$new" >/dev/null
         if [ "$(docker inspect -f '{{.Name}}' "$new")" = /rackrec ]; then
             docker rename "$new" "$candidate"
+        fi
+    fi
+    # The old image rejects a changed pin. Only undo this switch, never
+    # restore an earlier copy of the complete configuration.
+    if [ "$migrating" = 1 ]; then
+        if [ "$(docker inspect -f '{{.State.Running}}' "$new")" != false ] ||
+           ! docker run --rm --network none -v "$root/data:/data" --entrypoint python "$image" \
+                -c 'from rackrec.identity import restore_origin; import sys; restore_origin("/data", *sys.argv[1:])' \
+                "$alias_origin" "$origin"; then
+            status rollback_failed
+            exit 1
         fi
     fi
     if [ "$(docker inspect -f '{{.Name}}' "$old")" = "/$previous" ]; then
@@ -92,12 +106,34 @@ if [ -e "$envfile" ]; then
     while IFS= read -r setting || [ -n "$setting" ]; do
         case "$setting" in
             ""|"#"*) continue ;;
-            RR_PUBLIC_ORIGIN=https://*|RR_TRUSTED_PROXIES=?*|RR_HUB_ENABLED=[01]) ;;
+            RR_PUBLIC_ORIGIN=https://*) test -z "$origin" || exit 1; origin=${setting#*=} ;;
+            RR_PUBLIC_ALIAS=https://*) test -z "$alias_origin" || exit 1; alias_origin=${setting#*=} ;;
+            RR_TRUSTED_PROXIES=?*|RR_HUB_ENABLED=[01]|RR_DEMO_RECORDERS=[01]) ;;
             *) echo "Unsupported setting in viora.env" >&2; exit 1 ;;
         esac
         [[ "$setting" =~ ^[A-Za-z0-9.:_,/=-]+$ ]] || exit 1
         runtime+=(-e "$setting")
     done < "$envfile"
+fi
+if [ -n "$alias_origin" ]; then
+    # Refuse a conflicting migration before stopping the working recorder.
+    migrating=$(docker exec "$old" python -c '
+import json, sys
+from rackrec.identity import origin_of
+alias, target = map(origin_of, sys.argv[1:])
+assert target and alias and target != alias
+with open("/data/config.json", encoding="utf-8") as source:
+    data = json.load(source)
+identity = data.get("identity", {})
+saved = identity.get("origin")
+assert saved in (alias, target)
+if saved == alias:
+    assert not data.get("hub", {}).get("sites")
+    assert not identity.get("mail")
+    assert not any(v.get("enabled") for v in identity.get("providers", {}).values())
+print(int(saved == alias))
+' "$alias_origin" "$origin")
+    [[ "$migrating" = 0 || "$migrating" = 1 ]]
 fi
 before=$(recent_recorders "$old")
 docker tag "$base" rackrec:1-prev

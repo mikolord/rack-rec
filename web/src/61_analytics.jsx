@@ -97,7 +97,7 @@ function AiSettings({ s }) {
       {busy === 'test' && <div className="hint-line" role="status">Измеряю скорость обработки видео и доступных детекторов…</div>}
       {l && <div className="vi-ai-result" role="status">
         {report.verdict && <div className="vi-ai-verdict"><b>Оценка · {l.count} {camWord(l.count)}</b><p>{report.verdict}</p></div>}
-        <b>Сервер Viora</b>
+        <b>Оборудование регистратора</b>
         <div className="kv"><span>Процессор</span><b>{l.cpus} ядер · {l.cpu == null ? 'нет замера' : l.cpu + '%'}</b></div>
         <div className="kv"><span>Доступно памяти</span><b>{l.freeMb == null ? 'нет данных' : l.freeMb + ' МБ'}</b></div>
         <div className="kv"><span>Видеоустройство DRI</span><b>{l.gpu ? 'видно' : 'не видно'}</b></div>
@@ -152,6 +152,7 @@ function AiSettings({ s }) {
 }
 
 function VioraConnections({ s }) {
+  const address = s.publicOrigin || location.origin;
   const [copy, setCopy] = useState((s.settings || {}).preferCopy !== false);
   const [n, setN] = useState(String(s.liveLimit || 8)), [busy, setBusy] = useState(false);
   const save = async () => {
@@ -167,9 +168,9 @@ function VioraConnections({ s }) {
     <div className="hint-line">Если дополнительный поток в H.265, а основной в H.264, Viora сможет передать основной поток без перекодирования. Это может увеличить расход трафика.</div>
     <button className="btn sm primary" disabled={busy} onClick={save}>Сохранить лимит</button>
     <h3 className="sec" style={{marginTop: 22}}>Подключить устройство</h3>
-    <div className="hint-line">Откройте этот адрес на устройстве в той же сети или через VPN. Для внешнего доступа нужен доступный адрес сервера. Приглашение создаётся в разделе «Пользователи».</div>
-    <div className="kv"><span>Сервер</span><b style={{overflowWrap:'anywhere'}}>{location.origin}</b></div>
-    <button className="btn sm" onClick={async () => { try { await navigator.clipboard.writeText(location.origin); toast('Адрес скопирован'); } catch { askText('Адрес сервера', location.origin, {readOnly: true}); } }}>Скопировать адрес</button>
+    <div className="hint-line">Открой Viora по этому адресу. Приглашение для другого пользователя можно создать в разделе «Пользователи и права».</div>
+    <div className="kv"><span>Сервер</span><b style={{overflowWrap:'anywhere'}}>{address}</b></div>
+    <button className="btn sm" onClick={async () => { try { await navigator.clipboard.writeText(address); toast('Адрес скопирован'); } catch { askText('Адрес регистратора', address, {readOnly: true}); } }}>Скопировать адрес</button>
   </section>;
 }
 extCss('vi-analytics', '.vi-ai-verdict{background:var(--field,#8881);border:1px solid #80808045;border-radius:14px;padding:12px 14px;margin-bottom:16px}.vi-ai-verdict p{margin:5px 0 0}.vi-ai-mode{margin:14px 0}.vi-ai-mode button{white-space:normal;min-height:40px}.vi-ai-camera{display:flex;align-items:center;gap:12px;min-height:46px;overflow-wrap:anywhere}.vi-ai-camera input[type=checkbox]{width:22px;height:22px;flex-shrink:0}.vi-ai-head,.vi-ai-labels{display:flex;align-items:center;gap:8px}.vi-ai-head{justify-content:space-between}.vi-ai-head h3.sec{margin-bottom:0}.vi-ai-labels{flex-wrap:wrap;margin:15px 0}.vi-ai-labels button[aria-pressed=false]{color:var(--text2)}.vi-ai-labels button[aria-pressed=true]{background:var(--accent,#3277ea);color:#fff;box-shadow:none}.vi-ai-result{padding:14px 0 0;font-size:14px;line-height:1.45}.vi-ai-result p{font-weight:550;margin:10px 0}.vi-ai-switch{display:flex;align-items:center;flex:0 0 50px;height:30px;border-radius:20px;padding:3px;background:#8887;border:0;cursor:pointer}.vi-ai-switch span{width:24px;height:24px;background:white;border-radius:50%;box-shadow:0 1px 5px #0003}.vi-ai-switch[aria-checked=true]{background:#148c6e;justify-content:flex-end}.vi-ai input[type=range]{accent-color:#148c6e;padding:0}');

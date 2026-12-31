@@ -191,6 +191,7 @@ def test(engine, mobile):
         button('Войти').click()
         page.locator('.dock').wait_for(state='attached')
         page.goto(site + '/#settings')
+        button('Viora Hub').click()
         button('Вход и регистрация').click()
         field('HTTPS-адрес Viora').fill(site)
         for i, label in enumerate(['Google', 'Яндекс ID', 'Telegram']):
@@ -208,7 +209,8 @@ def test(engine, mobile):
         page.get_by_text('Настройки входа сохранены').wait_for(state='hidden')
         snap('configuration')
         if mobile:
-            page.locator('.nav-back').click()
+            page.locator('.vr-back').click()
+            page.locator('.vr-back').click()
         page.locator('.vp-account').click()
         button('Привязать Google').wait_for()
         snap('account')

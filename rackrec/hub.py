@@ -31,6 +31,7 @@ MAX_BUFFER = 64 * 1024 * 1024
 NVR = {'nvr_cap', 'nvr_start', 'nvr_status', 'nvr_stop', 'nvr_video'}
 ARCHIVE = {'days', 'archive', 'recording'} | NVR
 LIVE = {'live', 'stop', 'playlist', 'segment'}
+ADMIN = {'admin_read', 'admin_write'}
 OPERATIONS = ARCHIVE | LIVE | {'events', 'snapshot'}
 UNAVAILABLE = 'Объект не на связи. Проверь подключение на объекте.'
 DENIED = 'Нет доступа к этому объекту или камере.'
@@ -106,6 +107,7 @@ class Hub:
         self.waiting = {}
         self.pending = {}
         self.catalogs = {}
+        self.managed = set()
         self.seen = {}
         self.queue = collections.defaultdict(collections.deque)
         self.polling = collections.Counter()
@@ -192,6 +194,8 @@ class Hub:
         cams = [c for c in catalog.values() if ids is None or c['id'] in ids]
         result = dict(id=sid, name=row['name'], online=online, lastSeen=self.seen.get(sid, (0, 0))[1],
                       total=len(cams), recording=sum(int(c['recording']) for c in cams) if online else 0)
+        if rec['role'] == 'admin':
+            result['manage'] = sid in self.managed
         if detail:
             result.update(cameras=[dict(c, rights=rights, online=online and c['online'],
                                         recording=online and c['recording']) for c in cams],
@@ -228,6 +232,7 @@ class Hub:
             public = None
             if conn:
                 public = {k: copy.deepcopy(conn[k]) for k in ('id', 'name', 'origin', 'archive', 'cameras')}
+                public['manage'] = conn.get('manage') is True and conn['cameras'] is None
                 public.update(self.status or dict(online=False, lastSeen=0, status='connecting'))
             current_origin = identity.request_origin(h)
             return dict(enabled=self.enabled, origin=self.origin or (current_origin if current_origin.startswith('https:') else ''),
@@ -305,6 +310,11 @@ class Hub:
             return False
 
     def check_grant(self, rec, sid, op, cid):
+        if op in ADMIN:
+            require(self.enabled and sid in self.sites and rec['role'] == 'admin'
+                    and sid in self.managed and cid is None, DENIED, 403)
+            require(self.is_fresh(sid), UNAVAILABLE, 503)
+            return
         grant = self.grant(rec, sid)
         require(self.enabled and sid in self.sites and grant and op in OPERATIONS, DENIED, 403)
         require(grant['cameras'] is None or cid in grant['cameras'], DENIED, 403)
@@ -366,6 +376,7 @@ class Hub:
         if condition:
             condition.notify_all()
         self.queue.pop(sid, None)
+        self.managed.discard(sid)
         self.runs.pop(sid, None)
         for job in self.jobs.values():
             if job.site == sid:
@@ -408,10 +419,11 @@ class Hub:
             except Rejection:
                 return False
 
-    def request(self, h, site, op, cid, args):
+    def request(self, h, site, op, cid, args, *, confirmed=None):
         """One typed operation. Recheck the live user and camera after waiting."""
         with self.cfg.lock:
             owner = self.access(h, site, op, cid)
+            require(op != 'admin_write' or owner == confirmed, DENIED, 403)
             require(not self.stopped and len(self.jobs) < MAX_JOBS
                     and sum(j.site == site for j in self.jobs.values()) < 36, BUSY, 429)
             if op in LIVE or op in NVR:
@@ -424,7 +436,7 @@ class Hub:
         try:
             completed = job.done.wait(JOB_TTL)
             with self.cfg.lock:
-                self.access(h, site, op, cid)
+                require(self.access(h, site, op, cid) == owner, DENIED, 403)
                 require(completed and job.status, 'Объект не успел ответить.', 504)
                 return job.status, job.meta, bytes(job.body)
         finally:
@@ -459,6 +471,10 @@ class Hub:
                         data.setdefault('sites', {})[sid] = dict(name=inv['name'], digest=inv['handshake'])
                     del self.pending[sid]
                 self.catalogs[sid] = catalog, body.get('archive') is True
+                if body.get('manage') is True:
+                    self.managed.add(sid)
+                else:
+                    self.managed.discard(sid)
             if sid not in self.catalogs:
                 return dict(refresh=True, jobs=[])
             self.seen[sid] = (time.monotonic(), int(time.time()))

@@ -1,11 +1,12 @@
 // Public configuration is never used as enrollment proof. Confirmation lives
 // in the sheet and unmounts immediately after success or cancellation.
-function HubConfirm({ request, revision, onClose, onDone, onStale }) {
+function HubConfirm({ request, revision = request.revision, onClose, onDone, onStale, path = 'hub/config', hint }) {
   const [password, setPassword] = useState(''), [factor, setFactor] = useState(false), [code, setCode] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const hints = {
     connect: 'Подключить выбранные камеры к ' + (request.origin || '') + '?',
-    scope: 'Изменить разрешения для этого Hub? Новый набор камер заменит прежний.',
+    scope: request.manage ? 'Разрешить администраторам Hub менять сроки хранения, уведомления и чувствительность аналитики на этом объекте?' :
+      'Сохранить доступ к выбранным камерам? Управление настройками объекта через Hub будет выключено.',
     disconnect: 'Доступ из Hub к этому объекту прекратится. Камеры и записи останутся на месте.',
     remove: 'Код или подключение перестанет действовать. Архив объекта сохранится.',
     invite: 'Создать одноразовый код для объекта «' + (request.name || '') + '»?',
@@ -17,7 +18,8 @@ function HubConfirm({ request, revision, onClose, onDone, onStale }) {
     if (busy) return;
     setBusy(true); setError('');
     try {
-      const result = await api('POST', 'hub/config', { ...request, revision, password, code });
+      const fields = request.action === 'admin' ? { settings: request.settings } : request;
+      const result = await api('POST', path, { ...fields, revision, password, code });
       if (result.needCode) { setCode(''); setFactor(true); return; }
       setPassword(''); setCode('');
       onDone(result);
@@ -28,7 +30,7 @@ function HubConfirm({ request, revision, onClose, onDone, onStale }) {
   };
   return <Sheet title="Подтверждение" onClose={() => { if (!busy) onClose(); }}>
     <form className="vh-confirm" onSubmit={submit} data-private="">
-      <p>{hints[request.action]}</p>
+      <p>{hint || hints[request.action]}</p>
       {!factor ? <Field label="Пароль" hint="Пароль администратора этого сервера Viora">
         <input required type="password" autoComplete="current-password" value={password}
           onChange={e => setPassword(e.target.value)} />
@@ -63,18 +65,18 @@ function HubShareChoices({ cameras, chosen, onChange, archive, changeArchive, ca
   </div>;
 }
 
-function HubSiteEditor({ site, viewers, confirm, close }) {
+function HubSiteEditor({ site, viewers, confirm, close, direct }) {
   const [name, setName] = useState(site.name), [grants, setGrants] = useState(site.grants || []);
   const [query, setQuery] = useState('');
   const change = (login, changes) => setGrants(old => old.map(g => g.name === login ? { ...g, ...changes } : g));
   const toggle = (login, yes) => setGrants(old => yes ?
     [...old, { name: login, cameras: [], archive: false }] : old.filter(g => g.name !== login));
   return <section className="panel vh-site-editor">
-    <button className="nav-back" onClick={close}><Icon n="back" />Все объекты</button>
+    {!direct && <button className="nav-back" onClick={close}><Icon n="back" />Все объекты</button>}
     <h3 className="sec">Доступ к объекту</h3>
     <Field label="Название объекта"><input maxLength={60} value={name} onChange={e => setName(e.target.value)} /></Field>
     <p className="vh-muted">Администраторы Hub видят все разрешённые объектом камеры. Зрителям доступ нужно выдать отдельно.</p>
-    {!viewers.length ? <div className="note">Добавь зрителя в разделе «Пользователи» на этом сервере.</div> : <>
+    {!viewers.length ? <div className="note">Добавь зрителя в разделе «Аккаунты Hub».</div> : <>
       {viewers.length > 7 && <input className="plain" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Найти зрителя" />}
       {viewers.filter(login => login.toLowerCase().includes(query.trim().toLowerCase())).map(login => {
         const grant = grants.find(g => g.name === login);
@@ -168,6 +170,7 @@ function HubObject({ connection, cameras, confirm }) {
   const [origin, setOrigin] = useState(''), [pairCode, setPairCode] = useState('');
   const [archive, setArchive] = useState(() => connection?.archive || false);
   const [chosen, setChosen] = useState(() => connection ? connection.cameras : []);
+  const [manage, setManage] = useState(() => !!connection?.manage);
   if (connection) {
     const status = { online: 'В сети', connecting: 'Подключение…', offline: 'Нет связи', revoked: 'Доступ отозван' };
     return <section className="panel">
@@ -177,10 +180,13 @@ function HubObject({ connection, cameras, confirm }) {
       <div className="kv"><span>Камеры</span><b>{connection.cameras === null ? 'Все' : connection.cameras.length}</b></div>
       <div className="kv"><span>Архив</span><b>{connection.archive ? 'Разрешён' : 'Закрыт'}</b></div>
       {connection.status !== 'revoked' && <>
-        <HubShareChoices cameras={cameras} chosen={chosen} onChange={setChosen} archive={archive} changeArchive={setArchive} />
-        <p className="vh-muted">Здесь можно ограничить доступ даже для администратора Hub. Настройки самих камер сохранятся.</p>
-        <button className="btn primary" disabled={chosen?.length === 0 || (JSON.stringify(chosen) === JSON.stringify(connection.cameras) && archive === connection.archive)}
-          onClick={() => confirm('scope', { cameras: chosen, archive })}>Сохранить доступ</button>
+        <HubShareChoices cameras={cameras} chosen={chosen} onChange={ids => { setChosen(ids); if (ids !== null) setManage(false); }} archive={archive} changeArchive={setArchive} />
+        <label className="vh-checkbox"><span>Управление через Hub
+          <small>{chosen === null ? 'Администраторы Hub смогут увеличить сроки хранения, настроить уведомления и чувствительность аналитики.' : 'Для управления нужен доступ ко всем камерам.'}</small></span>
+          <input type="checkbox" checked={chosen === null && manage} disabled={chosen !== null} onChange={e => setManage(e.target.checked)} />
+        </label>
+        <button className="btn primary" disabled={chosen?.length === 0 || (JSON.stringify(chosen) === JSON.stringify(connection.cameras) && archive === connection.archive && manage === !!connection.manage)}
+          onClick={() => confirm('scope', { cameras: chosen, archive, manage: chosen === null && manage })}>Сохранить доступ</button>
       </>}
       <div className="actions"><button className="btn danger" onClick={() => confirm('disconnect')}>Отключить от Hub</button></div>
     </section>;
@@ -199,17 +205,23 @@ function HubObject({ connection, cameras, confirm }) {
   </section>;
 }
 
-function HubSettings({ s, reload }) {
+function HubSettings({ s, reload, siteId, onReturn }) {
   const [config, setConfig] = useState(null), [error, setError] = useState('');
   const [page, setPage] = useState(''), [edit, setEdit] = useState(null);
   const [issued, setIssued] = useState(null), [pending, setPending] = useState(null);
-  const serial = useRef(0);
+  const serial = useRef(0), target = useRef(siteId);
   const refresh = useCallback(async () => {
     const seq = ++serial.current;
     try {
       const next = await api('GET', 'hub/config');
       if (seq !== serial.current) return;
       setConfig(next); setError('');
+      if (target.current && next.secure) {
+        const match = next.sites?.find(item => !item.pending && item.id === target.current);
+        target.current = '';
+        if (match) setEdit(match);
+        else setError('Объект больше не подключён к Hub.');
+      }
       setIssued(old => old && next.sites?.some(site => site.id === old.id && site.pending) ? old : null);
       setPage(old => old || (next.connection ? 'connect' : 'mine'));
     } catch (e) { if (seq === serial.current) setError(e.message); }
@@ -226,6 +238,7 @@ function HubSettings({ s, reload }) {
     if (result.pairCode) setIssued(result);
     if (pending?.action === 'remove' || pending?.action === 'configure') setIssued(null);
     await refresh(); await reload();
+    if (siteId && onReturn && pending?.action === 'update') onReturn();
     toast(result.pairCode ? 'Код создан' : 'Настройки Hub сохранены');
   };
   if (!config) return error ? <div className="note bad">{error}</div> : <Spinner />;
@@ -241,7 +254,7 @@ function HubSettings({ s, reload }) {
       <button aria-pressed={page === 'connect'} onClick={() => setPage('connect')}>Подключить этот объект</button>
     </div>}
     {error && <div className="note bad" role="alert">{error}</div>}
-    {edit ? <HubSiteEditor site={edit} viewers={config.viewers} confirm={confirm} close={() => setEdit(null)} /> :
+    {edit ? <HubSiteEditor direct={!!siteId} site={edit} viewers={config.viewers} confirm={confirm} close={() => { setEdit(null); if (siteId && onReturn) onReturn(); }} /> :
       page === 'connect' ? <HubObject key={config.revision} connection={config.connection} cameras={s.cameras.filter(c => c.enabled)} confirm={confirm} /> :
       <HubCenter config={config} confirm={confirm} issued={issued} open={setEdit} />}
     {pending && <HubConfirm request={pending} revision={pending.revision} onClose={() => setPending(null)} onDone={done} onStale={() => { setEdit(null); refresh(); }} />}

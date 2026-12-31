@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import alarms, archive, auth, brands, creds, discover, ext, fastarchive, ff, health, identity, identity_mail, live, locks, mfa, notify, problems, ptz, quota, recorder, recorders, retention, share, snapgrab, storage, store, users
 
-VERSION = '0.60.0'
+VERSION = '0.61.0'
 DATA = os.environ.get('RR_DATA', '/data')
 WEB = os.environ.get('RR_WEB', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web'))
 PORT = int(os.environ.get('RR_PORT', '9996'))
@@ -701,6 +701,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
                                          'telegram': telegram_public(cfg.data['settings'].get('telegram') or {}),
                                          'notify': dict(alarms.DEFAULT_NOTIFY, **(cfg.data['settings'].get('notify') or {}))}})
                 if self.admin():
+                    out['demoRecorders'] = os.environ.get('RR_DEMO_RECORDERS') == '1'
+                    out['publicOrigin'] = identity.pinned_origin() or cfg.data.get('identity', {}).get('origin', '')
                     for row, cam in zip(out['cameras'], mine):
                         endpoint = recorders.endpoint(cam)
                         if endpoint:
@@ -935,6 +937,8 @@ main{{max-width:960px;margin:0 auto;padding:16px}}video{{width:100%;background:#
             d = self.body()
             if 'name' in d:
                 cfg.data['settings']['name'] = re.sub(r'\s+', ' ', str(d.get('name') or '')).strip()[:40]
+                if d.get('syncLocalName') is True:
+                    cfg.data['settings'].pop('localRecorderName', None)
             if 'dualAuth' in d:
                 cfg.data['settings']['dualAuth'] = bool(d.get('dualAuth'))
             if 'searchNets' in d:

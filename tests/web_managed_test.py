@@ -44,7 +44,8 @@ def check_browser(engine, width):
             p.wait_for_timeout(350)
 
         p.goto(server.base + '/#settings')
-        btn('Видеоаналитика').click()
+        p.locator('[data-recorder="local"]').click()
+        btn('Видеоаналитика и Frigate').click()
         switch = p.get_by_role('switch', name='Интеграция Frigate')
         switch.wait_for()
         assert switch.get_attribute('aria-checked') == 'false'

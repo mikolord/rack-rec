@@ -26,11 +26,13 @@ function HubLocations({ onClose, index = false }) {
         {!selected && <Icon n="check" />}
       </button>}
       {matches.map(s => <button key={s.id} aria-current={s.id === selected} onClick={() => choose(s.id)}>
-        <span className="vh-glyph"><Icon n="nvr" /></span>
+        {s.sample && s.cameras.length ? <span className="vf-choice-image"><VioraDemoPicture index={s.cameras[0].illustration} /></span> :
+          <span className="vh-glyph"><Icon n="nvr" /></span>}
         <span className="vf-choice-info"><b>{s.name}</b>
-          <small><i className={'hub-dot' + (s.online ? ' on' : '')} />
-            {s.online ? 'В сети' : 'Нет связи'} · {hubCount(s.total)}{s.recording ? ' · Запись ' + s.recording : ''}
-          </small>
+          {s.sample ? <small>Демо · {hubCount(s.total)}</small> :
+            <small><i className={'hub-dot' + (s.online ? ' on' : '')} />
+              {s.online ? 'В сети' : 'Нет связи'} · {hubCount(s.total)}{s.recording ? ' · Запись ' + s.recording : ''}
+            </small>}
         </span>
         {s.id === selected && <Icon n="check" />}
       </button>)}
@@ -63,7 +65,7 @@ function HubSwitch({ rail = false }) {
       onClick={() => { if (Date.now() - swipedAt.current > 350) setOpen(true); }}>
       <Icon n={site ? 'nvr' : 'home'} />
       <span><b>{site ? site.name : nav.localName}</b>
-        <small>{site ? (site.online ? hubCount(site.total) : 'Нет связи') : 'Этот сервер'} · Объекты</small>
+        <small>{site?.sample ? 'Демо' : site ? (site.online ? hubCount(site.total) : 'Нет связи') : 'Этот сервер'} · Объекты</small>
       </span>
       <Icon n="down2" />
     </button>
@@ -104,7 +106,7 @@ function HubWorkspace({ site, wide, tab, setTab, admin, user, offline, theme, to
   const select = id => { setSelected(id); setFocus(null); setEditing(false); window.scrollTo(0, 0); };
   const navigate = (id, dir) => {
     setEditing(false); setFocus(null);
-    if (id === 'settings') { onRecSettings(admin ? 'hub' : 'privacy'); return; }
+    if (id === 'settings') { if (admin) onRecSettings('hub:' + site.id, 'recorder'); else onRecSettings('privacy'); return; }
     if (id === 'live' && tab === 'live') select('');
     else if (cam) setSelected(cam.id);
     setTab(id, dir);
@@ -148,7 +150,7 @@ function HubWorkspace({ site, wide, tab, setTab, admin, user, offline, theme, to
     {wide && <div className="vd-layout vd-navigation">
       <DeskSide all={all} cams={cams} sel={cam?.id} setSel={select} favs={[]} name={site.name} admin={admin}
         theme={theme} toggleTheme={toggleTheme} onRecSettings={onRecSettings} offline={!online} tab={tab}
-        tabs={tabs} setTab={navigate} streams={{}} remotePrefix={prefix} tick={refresh} />
+        tabs={tabs} setTab={navigate} streams={{}} remotePrefix={prefix} siteId={site.id} tick={refresh} />
     </div>}
     <main className={'vh-main' + (wide ? ' vd-other' : '')}>
       <div className="page-head">

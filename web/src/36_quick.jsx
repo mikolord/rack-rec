@@ -24,7 +24,7 @@ function QuickSettings({ s, name, onClose, onMore, reload }) {
   return (
     <Sheet title={view === 'share' ? 'Поделиться' : name} onClose={onClose}>
       {view === 'main' ? <div className="qs" key="m">
-        <div className="qs-cap">Уведомления сервера</div>
+        <div className="qs-cap">Уведомления регистратора</div>
         <div className="set-group qs-group">
           {ready ? <>
             <label className="check"><input type="checkbox" checked={on} onChange={e => flip(e.target.checked)} /> Присылать в Telegram</label>
@@ -33,7 +33,7 @@ function QuickSettings({ s, name, onClose, onMore, reload }) {
             <SetTile icon="bell" color="#ff3b30" /><span>Подключить Telegram<small>бот ещё не настроен</small></span><Icon n="chev" />
           </button>}
         </div>
-        <div className="qs-cap">Сервер Viora</div>
+        <div className="qs-cap">Регистратор</div>
         <div className="set-group qs-group">
           <button className="set-cell" onClick={() => onMore('update')}>
             <SetTile icon="up" color="#ff9500" /><span>Обновление<small>установлена версия {s.version}</small></span><Icon n="chev" />
@@ -42,7 +42,7 @@ function QuickSettings({ s, name, onClose, onMore, reload }) {
             <SetTile icon="share" color="#34c759" /><span>Поделиться<small>доступ только для просмотра и архива</small></span><Icon n="chev" />
           </button>
         </div>
-        <button className="btn wide-btn qs-more" onClick={() => onMore('about')}><Icon n="gear" /> Подробнее</button>
+        <button className="btn wide-btn qs-more" onClick={() => onMore('recorders')}><Icon n="gear" /> Все настройки регистратора</button>
       </div> : <ShareAccess s={s} name={name} onBack={() => setView('main')} />}
     </Sheet>
   );
