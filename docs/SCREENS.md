@@ -6,6 +6,26 @@
 
 ## Компьютер
 
+Слева — светлая тема, справа — тёмная. Чтобы сменить тему, нажмите на солнце или луну внизу боковой панели.
+
+**Mac** · Четыре камеры дома
+
+<p align="center">
+  <a href="screenshots/mac-light.jpg"><img width="49%" src="screenshots/mac-light.jpg" alt="Mac, светлая тема — четыре камеры дома"></a>
+  <a href="screenshots/mac-dark.jpg"><img width="49%" src="screenshots/mac-dark.jpg" alt="Mac, тёмная тема — четыре камеры дома"></a>
+</p>
+
+**Windows** · Веранда кофейни и шкала записей
+
+<p align="center">
+  <a href="screenshots/windows-light.jpg"><img width="49%" src="screenshots/windows-light.jpg" alt="Windows, светлая тема — веранда кофейни и шкала записей"></a>
+  <a href="screenshots/windows-dark.jpg"><img width="49%" src="screenshots/windows-dark.jpg" alt="Windows, тёмная тема — веранда кофейни и шкала записей"></a>
+</p>
+
+Веб-интерфейс снят на Mac в WebKit и Chromium. Рамки окон macOS и Windows добавлены для наглядности.
+
+### Демо без камер
+
 Слева — список каналов, справа — шесть камер дома. Нажмите на любую плитку в деморежиме, чтобы развернуть кадр.
 
 [![Шесть камер загородного дома и список каналов в браузере](screenshots/desktop.jpg)](screenshots/desktop.jpg)

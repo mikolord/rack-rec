@@ -9,6 +9,20 @@
 
 [Галерея](docs/SCREENS.md) · [Руководство](GUIDE.md) · [ТВ (APK)](https://github.com/mikolord/rack-rec/releases/latest/download/viora-tv.apk) · [Релизы](https://github.com/mikolord/rack-rec/releases)
 
+**Mac** · Четыре камеры дома
+
+<p align="center">
+  <a href="docs/screenshots/mac-light.jpg"><img width="49%" src="docs/screenshots/mac-light.jpg" alt="Mac, светлая тема — четыре камеры дома"></a>
+  <a href="docs/screenshots/mac-dark.jpg"><img width="49%" src="docs/screenshots/mac-dark.jpg" alt="Mac, тёмная тема — четыре камеры дома"></a>
+</p>
+
+**Windows** · Веранда кофейни и шкала записей
+
+<p align="center">
+  <a href="docs/screenshots/windows-light.jpg"><img width="49%" src="docs/screenshots/windows-light.jpg" alt="Windows, светлая тема — веранда кофейни и шкала записей"></a>
+  <a href="docs/screenshots/windows-dark.jpg"><img width="49%" src="docs/screenshots/windows-dark.jpg" alt="Windows, тёмная тема — веранда кофейни и шкала записей"></a>
+</p>
+
 ## Быстрый запуск
 
 Понадобится Linux с Docker Compose. Ограничьте доступ к порту `9996` доверенной сетью. Распакуйте [архив проекта](https://github.com/mikolord/rack-rec/archive/refs/heads/main.zip) и выполните команду в его папке.
