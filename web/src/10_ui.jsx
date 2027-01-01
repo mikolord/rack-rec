@@ -51,13 +51,14 @@ function useSwipeDismiss(ref, onClose, handleSelector) {
       if (!drag.active) return;
       if (e.cancelable) e.preventDefault();
       drag.distance = Math.max(0, dy);
-      el.style.transform = `translate3d(0, ${drag.distance}px, 0)`;
+      if (!vioraReduceMotion()) el.style.transform = `translate3d(0, ${drag.distance}px, 0)`;
     };
     const end = e => {
       const d = drag; drag = null;
       if (!d || !d.active) return;
       const dismiss = e.type !== 'touchcancel' && d.distance > 80;
-      const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200;
+      if (vioraReduceMotion()) { restore(d); if (dismiss) close.current(); return; }
+      const duration = 200;
       settling = true; el.style.transition = `transform ${duration}ms cubic-bezier(.2,.8,.2,1)`;
       el.style.transform = dismiss ? `translate3d(0, ${innerHeight}px, 0)` : 'translate3d(0, 0, 0)';
       timer = setTimeout(() => { restore(d); settling = false; timer = null; if (dismiss) close.current(); }, duration);
@@ -72,20 +73,25 @@ function useSwipeDismiss(ref, onClose, handleSelector) {
 
 function Sheet({ title, onClose, children }) {
   const sheet = useRef(null);
+  const dismiss = useVioraDismiss(sheet, onClose);
   usePageLock();
   useSwipeDismiss(sheet, onClose, '.sheet-drag, .sheet h3');
   useEffect(() => {
-    const k = e => { if (e.key === 'Escape') onClose(); };
+    const k = e => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const layers = document.querySelectorAll('.overlay .sheet');
+      if (layers[layers.length - 1] === sheet.current) dismiss();
+    };
     document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k);
   }, []);
   // The backdrop closes the sheet on pointerdown with preventDefault: otherwise iOS sends the
   // compatibility click after the sheet is already gone, and that click presses the button under the
   // finger (the bottom dock) — «жму верхний ряд — срабатывает нижний».
   return ReactDOM.createPortal(
-    <div className="overlay" onPointerDown={e => { if (e.target === e.currentTarget) { e.preventDefault(); onClose(); } }}>
+    <div className="overlay" onPointerDown={e => { if (e.target === e.currentTarget) { e.preventDefault(); dismiss(); } }}>
       <div className="sheet" role="dialog" aria-label={title} ref={sheet}>
         <div className="sheet-drag" aria-hidden="true"><i /></div>
-        <h3><span>{title}</span><button className="icon-btn" onClick={onClose} aria-label="Закрыть"><Icon n="close" /></button></h3>
+        <h3><span>{title}</span><button className="icon-btn" onClick={dismiss} aria-label="Закрыть"><Icon n="close" /></button></h3>
         {children}
       </div>
     </div>, document.body);

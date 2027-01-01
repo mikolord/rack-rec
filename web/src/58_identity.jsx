@@ -391,7 +391,7 @@ function IdentityProviderConfig({ item, origin, update, secure, openssl }) {
   </details>;
 }
 
-function IdentityConfig() {
+function IdentityConfig({ hubEnabled }) {
   const [data, setData] = useState(null), [password, setPassword] = useState(''), [code, setCode] = useState('');
   const [factor, setFactor] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => { api('GET', 'identity/config').then(setData).catch(e => setError(e.message)); }, []);
@@ -427,7 +427,7 @@ function IdentityConfig() {
     </section>
     <section className="panel">
       <h3 className="sec">Сервисы для входа</h3>
-      <p className="vp-hint">Регистрация по приглашению. Новую заявку и права на камеры подтверждает администратор в разделе «Аккаунты Hub».</p>
+      <p className="vp-hint">Регистрация по приглашению. Новую заявку и права на камеры подтверждает администратор в разделе «{hubEnabled ? 'Аккаунты Hub' : 'Аккаунты этого сервера'}».</p>
       {!data.openssl && <div className="note">Для Google и Telegram обнови Docker-образ Viora с OpenSSL.</div>}
       {data.providers.map(item => <IdentityProviderConfig key={item.id} item={item} origin={origin} secure={data.secure}
         update={patch => updateProvider(item.id, patch)} openssl={data.openssl} />)}

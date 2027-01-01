@@ -17,6 +17,7 @@ function Pop({ anchor, onClose, children, title, minWidth, foot }) {
   const ref = useRef(null), stack = useRef(null);
   useSwipeDismiss(stack, onClose, ".pop-drag, .pop-title");
   const [phone] = useState(phoneNow);
+  const dismiss = useVioraDismiss(phone ? stack : ref, onClose);
   usePageLock(phone);
   const [pos, setPos] = useState(null);
   const close = useRef(onClose); close.current = onClose;
@@ -38,7 +39,7 @@ function Pop({ anchor, onClose, children, title, minWidth, foot }) {
     return () => { removeEventListener('resize', place); removeEventListener('scroll', onScroll, true); };
   }, []);
   useEffect(() => {
-    const key = e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close.current(); } };
+    const key = e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); dismiss(); } };
     const down = e => { if (ref.current && !ref.current.contains(e.target) && !(anchor.current && anchor.current.contains(e.target))) close.current(); };
     addEventListener('keydown', key, true);
     if (!phone) document.addEventListener('pointerdown', down, true);
@@ -46,7 +47,7 @@ function Pop({ anchor, onClose, children, title, minWidth, foot }) {
   }, []);
   const stop = e => e.stopPropagation();
   if (phone) return ReactDOM.createPortal(
-    <div className="pop-dim" onPointerDown={e => { if (e.target === e.currentTarget) { e.preventDefault(); onClose(); } }} onClick={stop} onMouseDown={stop}>
+    <div className="pop-dim" onPointerDown={e => { if (e.target === e.currentTarget) { e.preventDefault(); dismiss(); } }} onClick={stop} onMouseDown={stop}>
       <div className="pop-stack" ref={stack}>
       <div className="pop phone" ref={ref} role="dialog">
         <div className="pop-drag" aria-hidden="true"><i /></div>
@@ -54,7 +55,7 @@ function Pop({ anchor, onClose, children, title, minWidth, foot }) {
         <div className="pop-body">{children}</div>
         {foot}
       </div>
-      <button type="button" className="pop-cancel" onClick={onClose}>{foot ? 'Закрыть' : 'Отмена'}</button>
+      <button type="button" className="pop-cancel" onClick={dismiss}>{foot ? 'Закрыть' : 'Отмена'}</button>
       </div>
     </div>, document.body);
   return ReactDOM.createPortal(

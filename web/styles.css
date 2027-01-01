@@ -1565,11 +1565,6 @@ html:not([data-look="aurora"]) .settings .set-me small { color: var(--text2); }
 
 /* Swipe along the dock to change tabs. */
 .dock { touch-action: pan-y; }
-@keyframes dock-enter-left { from { opacity: .65; transform: translateX(22px); } to { opacity: 1; transform: translateX(0); } }
-@keyframes dock-enter-right { from { opacity: .65; transform: translateX(-22px); } to { opacity: 1; transform: translateX(0); } }
-main.dock-slide-left { animation: dock-enter-left .22s ease-out; }
-main.dock-slide-right { animation: dock-enter-right .22s ease-out; }
-@media (prefers-reduced-motion: reduce) { main.dock-slide-left, main.dock-slide-right { animation: none; } }
 
 /* Stream budget, loss of connection and optional installation from Settings. */
 .nvr-preview-open { position: absolute; z-index: 4; right: 4px; top: 4px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; border-radius: 20px; color: white; background: #08090c99; padding: 5px; font-size: 12px; white-space: nowrap; -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
@@ -1799,4 +1794,58 @@ html[data-look="aurora"] .vd-other > :is(.archive, .events, .cameras) > .page-he
   .vd-other .tl-event-strip { height: 40px; }
   .vd-other .ap-ctl { margin: 6px 0; }
   .vd-other .ap-play { width: 42px; height: 42px; }
+}
+
+/* Navigation keeps the dock, recorder controls and video surfaces independent. */
+#root { overflow-x: clip; }
+.vp-login-scope .kv > span { flex: none; }
+.vp-login-scope .kv > b { text-align: right; }
+.vp-login-scope .kv:last-of-type { border-bottom: 0; }
+.vp-login-scope .vp-hint { margin-top: 6px; }
+.hub-switch-button { overflow: hidden; }
+.hub-site:has(.hub-grid) { touch-action: pan-y pinch-zoom; }
+@keyframes vi-forward { from { opacity: .35; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+@keyframes vi-back { from { opacity: .42; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
+@keyframes vi-rise { from { opacity: .36; transform: translateY(9px); } to { opacity: 1; transform: none; } }
+@keyframes vi-focus { from { opacity: .36; transform: scale(.984); } to { opacity: 1; transform: none; } }
+@keyframes vi-gear { from { transform: rotate(-32deg); } to { transform: none; } }
+@keyframes vi-favorite { 0% { transform: scale(.82); } 52% { transform: scale(1.15); } 100% { transform: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  :root { --vi-ease: cubic-bezier(.2,.72,.24,1); }
+  main.dock-slide-left, main.dock-slide-right { animation-duration: .27s; animation-timing-function: var(--vi-ease); }
+  main.dock-slide-left { animation-name: vi-forward; }
+  main.dock-slide-right { animation-name: vi-back; }
+  main.vd-main:is(.dock-slide-left,.dock-slide-right), main.vd-other:is(.dock-slide-left,.dock-slide-right) { animation: none; }
+  main.vd-other:is(.dock-slide-left,.dock-slide-right) > :not(.settings), .vd-main:is(.dock-slide-left,.dock-slide-right) .vd-content { animation: vi-rise .25s var(--vi-ease); }
+  .vd-samples .vd-content[data-arrival="left"] { animation: vi-forward .28s var(--vi-ease); }
+  .vd-samples .vd-content[data-arrival="right"] { animation: vi-back .28s var(--vi-ease); }
+  .dock button.on svg, .vd-nav button.on svg { animation: vi-focus .22s var(--vi-ease); }
+  .dock button.on:last-child svg { animation: vi-gear .34s var(--vi-ease); }
+  .settings:not(.wide) .set-pane { animation: vi-forward .29s var(--vi-ease); }
+  html[data-look="aurora"] .settings:not(.wide) .set-pane { animation: au-push .29s var(--vi-ease); }
+  html .settings:not(.wide)[data-navigation="back"] :is(.set-pane,.set-side) { animation: vi-back .27s var(--vi-ease); }
+  html[data-look="aurora"] .settings.wide .set-pane { animation: vi-rise .24s var(--vi-ease); }
+  .settings[data-navigation="forward"]:not(.wide) .set-side > .set-section,
+  .settings[data-navigation="forward"] .vr-menu > .set-group { animation: vi-rise .28s var(--vi-ease) backwards; }
+  .settings[data-navigation="forward"]:not(.wide) .set-side > .set-section:nth-of-type(3),
+  .settings[data-navigation="forward"] .vr-menu > .set-group:nth-of-type(3) { animation-delay: 30ms; }
+  .settings[data-navigation="forward"]:not(.wide) .set-side > .set-section:nth-of-type(4),
+  .settings[data-navigation="forward"] .vr-menu > .set-group:nth-of-type(4) { animation-delay: 55ms; }
+  html[data-look="aurora"] .settings .set-pane > .panel { animation: none; }
+  .vf-segment button, .seg button, .set-cell, .vp-account, .vf-rec-arrow, .vf-rec-settings, .vf-card-action, .user-row .btn {
+    transition: color .16s ease, background-color .18s ease, box-shadow .18s ease;
+  }
+  .vf-star.on svg { animation: vi-favorite .3s var(--vi-ease); }
+  .vf-zoom { animation: fade .2s ease-out; }
+  .vf-zoom-picture, .nvr-full, .user-edit { animation: vi-focus .24s var(--vi-ease); }
+  html[data-look="aurora"] .sheet { animation-duration: .32s; animation-timing-function: var(--vi-ease); }
+  .pop.phone, .pop-cancel { animation-duration: .28s; animation-timing-function: var(--vi-ease); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html body *:not(.spinner), html body *::before, html body *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  html body :is(.btn,.icon-btn,.dock button,.chip,.set-cell,.nvr-hbtn,.vf-card-action):active { transform: none !important; }
 }

@@ -9,7 +9,7 @@ import tempfile
 import threading
 from urllib.parse import urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -93,7 +93,7 @@ def run(engine, base, shots):
     page.wait_for_function("document.querySelectorAll('.vf-media video').length > 0")
     page.evaluate('window.scrollTo(0,0)')
     page.get_by_role('button', name='Следующий регистратор').click()
-    assert page.locator('.vf-rec-name b').inner_text() == 'Офис'
+    expect(page.locator('.vf-rec-name b')).to_have_text('Офис')
     page.get_by_role('button', name='Настройки регистратора', exact=True).click()
     assert page.evaluate('window.__settings.at(-1)') == ['rec-b', 'recorder']
     page.get_by_role('button', name='В избранное: Офис 1').click()
@@ -125,20 +125,20 @@ def run(engine, base, shots):
     menu.click()
     page.get_by_role('menuitem', name='Демо-регистраторы', exact=False).click()
     page.locator('.vf-demo-badge').wait_for()
-    assert page.locator('.vf-rec-name b').inner_text() == 'Загородный дом'
+    expect(page.locator('.vf-rec-name b')).to_have_text('Загородный дом')
     page.locator('.vf-rec-name').click()
     chooser = page.get_by_role('dialog', name='Выбрать регистратор')
     assert chooser.locator('.vf-choices button').count() == 5
     assert 'Загородный дом' in chooser.locator('[aria-pressed=true]').inner_text()
     chooser.get_by_role('button', name='Кофейня').click()
     chooser.wait_for(state='detached')
-    assert page.locator('.vf-rec-name b').inner_text() == 'Кофейня'
+    expect(page.locator('.vf-rec-name b')).to_have_text('Кофейня')
     assert page.locator('.vf-card').count() == 3
     menu.click()
     page.get_by_role('menuitem', name='Выбрать регистратор').click()
     chooser.get_by_role('button', name='Загородный дом').click()
     chooser.wait_for(state='detached')
-    assert page.locator('.vf-card').count() == 6
+    expect(page.locator('.vf-card')).to_have_count(6)
     assert page.get_by_text('ДЕМО', exact=True).count() == 1
     assert page.get_by_text('Пример камеры', exact=True).count() == 0
     assert page.evaluate("JSON.parse(localStorage.getItem('rr_fav')).includes('00000009')")
@@ -159,12 +159,12 @@ def run(engine, base, shots):
       const fire=(type,x,y)=>{const t={identifier:1,target:el,clientX:x,clientY:y};const e=new Event(type,{bubbles:true,cancelable:true});Object.defineProperty(e,'touches',{value:type==='touchend'?[]:[t]});Object.defineProperty(e,'changedTouches',{value:[t]});el.dispatchEvent(e);};
       fire('touchstart',300,300);fire('touchend',190,302);
     }""")
-    assert page.locator('.vf-rec-name b').inner_text() == 'Офис'
+    expect(page.locator('.vf-rec-name b')).to_have_text('Офис')
     assert page.evaluate("localStorage.getItem('rr_mobile_recorder')") == 'demo:office'
     page.get_by_role('button', name='Выключить демо', exact=True).click()
     assert page.evaluate("localStorage.getItem('rr_demo_recorders')") == '0'
     assert page.evaluate('window.__emptyClosed') == 1
-    assert page.locator('.vf-rec-name b').inner_text() == 'Офис'
+    expect(page.locator('.vf-rec-name b')).to_have_text('Офис')
     assert page.evaluate("localStorage.getItem('rr_mobile_real_recorder')") == 'rec-b'
     assert page.locator('.vf-card').count() == 1
     assert peak[0] <= 3, peak
@@ -197,7 +197,7 @@ def direct_link(engine, base, shots, width=390, height=844):
     page.locator('.vf-tiles .vf-card').first.wait_for()
     assert page.locator('.vf-card').count() == 6
     assert page.locator('.vf-demo-badge').inner_text() == 'ДЕМО'
-    assert page.locator('.vf-rec-name b').inner_text() == 'Загородный дом'
+    expect(page.locator('.vf-rec-name b')).to_have_text('Загородный дом')
     assert page.evaluate('location.hash') == '#live'
     assert page.evaluate("localStorage.getItem('rr_demo_recorders')") == '1'
     page.screenshot(path=str(shots / f'full-{engine.name}-{width}-tiles.png'), full_page=True, animations='disabled')
@@ -220,7 +220,7 @@ def direct_link(engine, base, shots, width=390, height=844):
     page.wait_for_function("location.hash === '#settings'")
     page.evaluate("location.hash = '#live?demo=feed'")
     page.locator('.vf-feed .vf-card').first.wait_for()
-    assert page.locator('.vf-rec-name b').inner_text() == 'Загородный дом'
+    expect(page.locator('.vf-rec-name b')).to_have_text('Загородный дом')
     page.evaluate("location.hash = '#live?demo=1'")
     page.locator('.vf-feed .vf-card').first.wait_for()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')

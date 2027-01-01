@@ -41,30 +41,53 @@ function HubLocations({ onClose, index = false }) {
   </div>;
 }
 
+// Remote objects are separate workspaces. Move the current surface only,
+// then let the selected object start its own authenticated request.
+function useHubSwipe(nav, ref, enabled) {
+  const animation = useRef(null);
+  React.useLayoutEffect(() => {
+    const target = ref.current;
+    return () => {
+      animation.current?.cancel();
+      if (target) target.style.transform = '';
+    };
+  }, [enabled, nav?.selected]);
+  return useVioraFlick({
+    enabled: !!(enabled && nav?.sites.length), distance: 52,
+    before: () => animation.current?.cancel(),
+    drag: dx => {
+      if (ref.current) ref.current.style.transform = 'translateX(' + 48 * Math.tanh(dx / 110) + 'px)';
+    },
+    settle: dir => {
+      const el = ref.current;
+      if (el) {
+        const last = el.style.transform;
+        el.style.transform = '';
+        if (!dir && last && el.animate && !vioraReduceMotion()) {
+          animation.current = el.animate([{ transform: last }, { transform: 'none' }], {
+            duration: 205, easing: 'cubic-bezier(.22,.82,.22,1)',
+          });
+        }
+      }
+      if (!dir || !nav) return;
+      const ids = ['', ...nav.sites.map(s => s.id)];
+      nav.onSelect(ids[(ids.indexOf(nav.selected) + dir + ids.length) % ids.length], dir);
+    },
+  });
+}
+
 function HubSwitch({ rail = false }) {
   const nav = React.useContext(HubNavigation);
   const [open, setOpen] = useState(false);
-  const swipe = useRef(null), swipedAt = useRef(0);
+  const caption = useRef(null);
+  const gesture = useHubSwipe(nav, caption, !open);
   if (!nav) return null;
-  const start = e => {
-    swipe.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
-  };
-  const end = e => {
-    const from = swipe.current, to = e.changedTouches[0]; swipe.current = null;
-    if (!from || !to || e.touches.length) return;
-    const dx = to.clientX - from.x;
-    if (Math.abs(dx) < 52 || Math.abs(dx) < 1.8 * Math.abs(to.clientY - from.y)) return;
-    const ids = ['', ...nav.sites.map(s => s.id)];
-    swipedAt.current = Date.now();
-    nav.onSelect(ids[(ids.indexOf(nav.selected) + (dx < 0 ? 1 : -1) + ids.length) % ids.length]);
-  };
   const site = nav.sites.find(s => s.id === nav.selected);
   return <div className={'hub-switch' + (rail ? ' vh-rail' : '')}>
     <button className="hub-switch-button" aria-expanded={open} aria-haspopup="dialog"
-      onTouchStart={start} onTouchEnd={end} onTouchCancel={() => { swipe.current = null; }}
-      onClick={() => { if (Date.now() - swipedAt.current > 350) setOpen(true); }}>
+      {...gesture} onClick={() => setOpen(true)}>
       <Icon n={site ? 'nvr' : 'home'} />
-      <span><b>{site ? site.name : nav.localName}</b>
+      <span ref={caption}><b>{site ? site.name : nav.localName}</b>
         <small>{site?.sample ? 'Демо' : site ? (site.online ? hubCount(site.total) : 'Нет связи') : 'Этот сервер'} · Объекты</small>
       </span>
       <Icon n="down2" />
@@ -103,6 +126,16 @@ function HubWorkspace({ site, wide, tab, setTab, admin, user, offline, theme, to
   const cams = tab === 'archive' ? all.filter(c => c.rights.includes('archive')) : all;
   const cam = cams.find(c => c.id === selected) || (tab !== 'live' ? cams[0] : null);
   const online = !offline && site.online && data?.online;
+  const surface = useRef(null);
+  const gesture = useHubSwipe(nav, surface, !wide && tab === 'live' && !cam && !editing);
+  React.useLayoutEffect(() => {
+    const el = surface.current;
+    if (!el?.animate || !nav?.direction || vioraReduceMotion()) return;
+    const dx = nav.direction === 'left' ? 42 : -42;
+    const anim = el.animate([{ opacity: .48, transform: 'translateX(' + dx + 'px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 285, easing: 'cubic-bezier(.2,.72,.24,1)' });
+    return () => anim.cancel();
+  }, [site.id, tab]);
   const select = id => { setSelected(id); setFocus(null); setEditing(false); window.scrollTo(0, 0); };
   const navigate = (id, dir) => {
     setEditing(false); setFocus(null);
@@ -166,7 +199,7 @@ function HubWorkspace({ site, wide, tab, setTab, admin, user, offline, theme, to
         </div>
       </div>
       {!wide && <HubSwitch />}
-      <section className="hub-site">
+      <section className="hub-site" ref={surface} {...gesture}>
         {error && <div className="note bad" role="alert">{error}</div>}
         {!data && !error && <Spinner />}
         {data && !online && <div className="vh-empty" role="status"><Icon n="off" /><h3>Нет связи с объектом</h3>

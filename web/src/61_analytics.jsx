@@ -168,7 +168,8 @@ function VioraConnections({ s }) {
     <div className="hint-line">Если дополнительный поток в H.265, а основной в H.264, Viora сможет передать основной поток без перекодирования. Это может увеличить расход трафика.</div>
     <button className="btn sm primary" disabled={busy} onClick={save}>Сохранить лимит</button>
     <h3 className="sec" style={{marginTop: 22}}>Подключить устройство</h3>
-    <div className="hint-line">Открой Viora по этому адресу. Приглашение для другого пользователя можно создать в разделе «Пользователи и права».</div>
+    <div className="hint-line">Открой Viora по этому адресу. Чтобы пригласить пользователя, перейди в {s.hub?.enabled ?
+      '«Настройки → Viora Hub → Аккаунты Hub»' : '«Пользователи и права» в настройках этого регистратора'}.</div>
     <div className="kv"><span>Сервер</span><b style={{overflowWrap:'anywhere'}}>{address}</b></div>
     <button className="btn sm" onClick={async () => { try { await navigator.clipboard.writeText(address); toast('Адрес скопирован'); } catch { askText('Адрес регистратора', address, {readOnly: true}); } }}>Скопировать адрес</button>
   </section>;

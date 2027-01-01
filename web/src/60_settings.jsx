@@ -142,7 +142,7 @@ function PermsEditor({ cams, value, onChange }) {
   </div>;
 }
 
-function UsersPanel({ s }) {
+function UsersPanel({ s, accessOnly = false, manageAccounts }) {
   const [list, setList] = useState(null);
   const [f, setF] = useState({ name: '', password: '', role: 'viewer', perms: { '*': ['view', 'archive'] } });
   const [edit, setEdit] = useState(null);
@@ -176,18 +176,24 @@ function UsersPanel({ s }) {
   };
   return (
     <section className="panel">
-      <h3 className="sec">Пользователи <span>{list ? list.length : ''}</span></h3>
-      <div className="hint-line" style={{ paddingTop: 0 }}>Администратор управляет всем. Зритель смотрит те камеры, к которым даны права, — и не может ничего менять в регистраторе.</div>
+      <h3 className="sec">{accessOnly ? 'Доступ к камерам' : s.hub?.enabled ? 'Пользователи Hub' : 'Пользователи этого сервера'} <span>{list ? list.length : ''}</span></h3>
+      <div className="hint-line" style={{ paddingTop: 0 }}>
+        {accessOnly ? 'Выбери, какие камеры этого сервера видит каждый зритель. Администраторам доступны все камеры.' :
+          s.hub?.enabled ? 'Здесь создаются аккаунты Hub. Доступ к камерам подключённых объектов настраивается отдельно на каждом объекте.' :
+          'Администратор управляет этим сервером. Зритель видит только разрешённые камеры.'}
+      </div>
+      {accessOnly && <div className="actions"><button type="button" className="btn sm" onClick={manageAccounts}>Управлять аккаунтами Hub</button></div>}
       {list && list.map(u => <div key={u.name} className="user-row">
         <div className="cam-info"><b>{u.name}{s.user && s.user.name === u.name ? ' (это ты)' : ''}</b>
           <div className="mono">{u.role === 'admin' ? 'администратор' : 'зритель · ' + rightsText(u)}</div></div>
-        <div className="row" style={{ flex: 'none', gap: 6 }}>
+        {(!accessOnly || u.role === 'viewer') && <div className="row" style={{ flex: 'none', gap: 6 }}>
           <button className="btn sm" onClick={() => setEdit(edit === u.name ? null : u.name)}>Изменить</button>
-          {!(s.user && s.user.name === u.name) && <button className={'btn sm' + (edit === 'del:' + u.name ? ' danger' : '')} onClick={() => del(u.name)}>{edit === 'del:' + u.name ? 'Точно удалить' : 'Удалить'}</button>}
-        </div>
-        {edit === u.name && <UserEdit u={u} cams={cams} onSave={b => { put(u.name, b); setEdit(null); }} />}
+          {!accessOnly && !(s.user && s.user.name === u.name) && <button className={'btn sm' + (edit === 'del:' + u.name ? ' danger' : '')} onClick={() => del(u.name)}>{edit === 'del:' + u.name ? 'Точно удалить' : 'Удалить'}</button>}
+        </div>}
+        {edit === u.name && (!accessOnly || u.role === 'viewer') && <UserEdit u={u} cams={cams} accessOnly={accessOnly} self={u.name === s.user?.name} onSave={b => { put(u.name, b); setEdit(null); }} />}
       </div>)}
       {list && <TvPairing list={list} />}
+      {!accessOnly && <>
       <div className="mono" style={{ margin: '14px 0 8px' }}>Новый пользователь</div>
       <div className="row">
         <Field label="Имя"><input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} autoCapitalize="off" autoComplete="off" placeholder="mama" /></Field>
@@ -196,11 +202,12 @@ function UsersPanel({ s }) {
       <div className="seg" style={{ marginBottom: 10 }}>{[['viewer', 'Зритель'], ['admin', 'Администратор']].map(([k, l]) => <button key={k} type="button" className={f.role === k ? 'on' : ''} onClick={() => setF({ ...f, role: k })}>{l}</button>)}</div>
       {f.role === 'viewer' && <Field group label="Права по камерам"><PermsEditor cams={cams} value={f.perms} onChange={p => setF({ ...f, perms: p })} /></Field>}
       <div className="actions"><button className="btn sm primary" disabled={!f.name || !f.password} onClick={add}>Добавить</button></div>
+      </>}
     </section>
   );
 }
 
-function UserEdit({ u, cams, onSave }) {
+function UserEdit({ u, cams, accessOnly, self, onSave }) {
   const [role, setRole] = useState(u.role);
   const [perms, setPerms] = useState(() => {
     if (u.perms) return u.perms;
@@ -210,10 +217,10 @@ function UserEdit({ u, cams, onSave }) {
   const [pw, setPw] = useState('');
   return (
     <div className="user-edit">
-      <div className="seg" style={{ marginBottom: 10 }}>{[['viewer', 'Зритель'], ['admin', 'Администратор']].map(([k, l]) => <button key={k} type="button" className={role === k ? 'on' : ''} onClick={() => setRole(k)}>{l}</button>)}</div>
+      {!accessOnly && <div className="seg" style={{ marginBottom: 10 }}>{[['viewer', 'Зритель'], ['admin', 'Администратор']].map(([k, l]) => <button key={k} type="button" className={role === k ? 'on' : ''} onClick={() => setRole(k)}>{l}</button>)}</div>}
       {role === 'viewer' && <Field group label="Права по камерам"><PermsEditor cams={cams} value={perms} onChange={setPerms} /></Field>}
-      <Field label="Новый пароль" hint="Пусто — не менять. После смены пользователь выйдет на всех устройствах."><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" /></Field>
-      <div className="actions"><button className="btn sm primary" onClick={() => onSave({ role, perms: role === 'viewer' ? perms : undefined, ...(pw ? { password: pw } : {}) })}>Сохранить</button></div>
+      {!accessOnly && !self && <Field label="Новый пароль" hint="Пусто — не менять. После смены пользователь выйдет на всех устройствах."><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" /></Field>}
+      <div className="actions"><button className="btn sm primary" onClick={() => onSave(accessOnly ? { perms } : { role, perms: role === 'viewer' ? perms : undefined, ...(!self && pw ? { password: pw } : {}) })}>Сохранить</button></div>
     </div>
   );
 }
@@ -438,6 +445,8 @@ function RecName({ s, reload }) {
 function SetTile({ icon, color }) { return <i className="set-tile" style={{ background: color }}><Icon n={icon} /></i>; }
 
 function VioraOwnAccount({ s, admin, onLogout }) {
+  const hub = !!s.hub?.enabled;
+  const host = (s.publicOrigin || location.origin).replace(/^https?:\/\//, '');
   const [old, setOld] = useState('');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
@@ -454,11 +463,17 @@ function VioraOwnAccount({ s, admin, onLogout }) {
     finally { setPwCode(''); setBusy(false); }
   };
   return <>
-        <p className="vp-scope"><Icon n="user" /> {s.user?.name} · {admin ? 'Администратор' : 'Зритель'}</p>
-        <IdentityAccount />
+        <section className="panel vp-login-scope">
+          <h3 className="sec">{hub ? 'Вход в Viora Hub' : 'Вход на этот сервер Viora'}</h3>
+          <div className="kv"><span>Логин</span><b>{s.user?.name}</b></div>
+          <div className="kv"><span>{hub ? 'Адрес Hub' : 'Адрес сервера'}</span><b>{host}</b></div>
+          <div className="kv"><span>Роль</span><b>{admin ? 'Администратор' : 'Зритель'}</b></div>
+          <p className="vp-hint">{hub ? 'Это твой вход в Viora на этом сервере. Через Hub ты видишь все доступные тебе объекты.' :
+            'Этот аккаунт действует только на сервере «' + (s.settings?.name || 'Viora') + '». Для входа в отдельный Hub нужен его аккаунт.'}</p>
+        </section>
         <section className="panel" data-private="">
-          <h3 className="sec">Мой пароль Viora</h3>
-          <p className="vp-hint">После смены пароля на других устройствах понадобится войти заново. Данные подключения к камерам и регистраторам сохранятся.</p>
+          <h3 className="sec">{hub ? 'Пароль Viora Hub' : 'Пароль этого сервера'}</h3>
+          <p className="vp-hint">Пароли камер, отдельных регистраторов и других серверов не меняются. На других устройствах понадобится войти заново.</p>
           <Field label="Текущий пароль"><input type="password" value={old} onChange={e => setOld(e.target.value)} autoComplete="current-password" /></Field>
           <div className="row">
             <Field label="Новый пароль" hint="Не короче 8 знаков"><input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" /></Field>
@@ -467,6 +482,7 @@ function VioraOwnAccount({ s, admin, onLogout }) {
           {pwFactor && <IdentityFactor code={pwCode} setCode={setPwCode} />}
           <div className="actions"><button className="btn primary" disabled={busy || !old || !pw || !pw2 || (pwFactor && !pwCode)} onClick={change}>Сменить пароль</button></div>
         </section>
+        <IdentityAccount />
         <MfaPanel />
         <button className="btn danger wide-btn" onClick={onLogout}><Icon n="logout" /> Выйти из аккаунта</button>
   </>;
@@ -490,7 +506,7 @@ function VioraSystemInfo({ s, admin, reload }) {
 
 function VioraLocalSettings({ s, recorder, sec, reload, onCamera, onAdd, pick }) {
   return <>
-      {sec === 'connection' && <VioraLocalAccess s={s} recorder={recorder} pick={pick} />}
+      {sec === 'connection' && <VioraLocalAccess pick={pick} />}
       {sec === 'cameras' && <RecorderSettings recorder={recorder} s={s} section={sec} onCamera={onCamera} onAdd={onAdd} reload={reload} />}
       {sec === 'security' && <><DualAuthPanel s={s} /><ExtList list={EXT.settings} section="privacy" s={s} /></>}
       {sec === 'ai' && <><AiSettings s={s} /><ExtList list={EXT.settings} section="ai" s={s} /></>}
@@ -499,7 +515,9 @@ function VioraLocalSettings({ s, recorder, sec, reload, onCamera, onAdd, pick })
       {sec === 'notify' && <><TelegramSettings s={s} /><ExtList list={EXT.settings} section="notify" s={s} /></>}
       {sec === 'rules' && <ExtList list={EXT.settings} section="rules" s={s} />}
       {sec === 'journal' && <ExtList list={EXT.settings} section="journal" s={s} />}
-      {sec === 'users' && <><InvitationSettings s={s} /><UsersPanel s={s} /></>}
+      {sec === 'users' && (s.hub?.enabled ?
+        <UsersPanel s={s} accessOnly manageAccounts={() => pick('hubUsers')} /> :
+        <><InvitationSettings s={s} /><UsersPanel s={s} /></>)}
       {sec === 'share' && <><SharePanel s={s} /><ExtList list={EXT.settings} section="share" s={s} /></>}
       {sec === 'about' && <VioraSystemInfo s={s} admin reload={reload} />}
   </>;
@@ -509,6 +527,8 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onAd
   const wide = useWide('(min-width: 900px)');
   const [direct] = useState(() => lsGet('rr_set_open', '') === '1');
   const [opened, setOpened] = useState(direct);
+  const [returning, setReturning] = useState(false);
+  const [fromAccess, setFromAccess] = useState(false);
   const [recId, setRecId] = useState(() => direct ? lsGet('rr_set_recorder', 'local') : 'local');
   const [page, setPage] = useState(() => {
     const saved = direct ? lsGet('rr_set_sec', 'device') : admin && wide ? 'recorders' : 'device';
@@ -525,8 +545,8 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onAd
   }, []);
   const devices = admin ? vioraSettingsRecorders(s, demoRecordersEnabled(s)) : [];
   const current = devices.find(r => r.key === recId);
-  const global = { privacy: 'Мой аккаунт', device: 'Вид и оформление', hub: 'Viora Hub',
-    identity: 'Вход и регистрация', hubUsers: 'Аккаунты Hub', info: 'О Viora' };
+  const global = { privacy: s.hub?.enabled ? 'Мой аккаунт Viora Hub' : 'Мой аккаунт Viora', device: 'Вид и оформление', hub: 'Viora Hub',
+    identity: 'Вход и регистрация', hubUsers: s.hub?.enabled ? 'Аккаунты Hub' : 'Аккаунты этого сервера', info: 'О Viora' };
   const sec = admin || ['privacy', 'device', 'info'].includes(page) ? page : 'privacy';
   const hubPage = ['hub', 'identity', 'hubUsers'].includes(sec);
   const objectPage = !Object.prototype.hasOwnProperty.call(global, sec);
@@ -535,15 +555,20 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onAd
   const child = objectPage && sec !== 'recorders' && valid;
   const title = objectPage ? !valid ? 'Регистратор недоступен' : sec === 'recorders' ? current.name :
     sec === 'access' ? 'Доступ к объекту' : vioraSectionTitle(current, sec) : global[sec];
-  const pick = (next, key) => {
+  const pick = (next, key, reverse = false) => {
+    setReturning(reverse);
+    setFromAccess(next === 'hubUsers' && sec === 'users' && current?.kind === 'local');
     if (key) { setRecId(key); lsSet('rr_set_recorder', key); }
     setPage(next); lsSet('rr_set_sec', next); setOpened(true); window.scrollTo(0, 0);
   };
-  const backLabel = child ? current.name : hubPage && sec !== 'hub' ? 'Viora Hub' : 'Настройки';
+  const backToAccess = fromAccess && sec === 'hubUsers' && current?.kind === 'local';
+  const backLabel = backToAccess ? vioraSectionTitle(current, 'users') :
+    child ? current.name : hubPage && sec !== 'hub' ? 'Viora Hub' : 'Настройки';
   const back = () => {
-    if (child) pick('recorders');
-    else if (hubPage && sec !== 'hub') pick('hub');
-    else { setOpened(false); window.scrollTo(0, 0); }
+    if (backToAccess) pick('users', null, true);
+    else if (child) pick('recorders', null, true);
+    else if (hubPage && sec !== 'hub') pick('hub', null, true);
+    else { setReturning(true); setOpened(false); window.scrollTo(0, 0); }
   };
   const watch = () => {
     if (current.kind === 'demo') {
@@ -555,12 +580,12 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onAd
   const visible = search && query.trim() ? devices.filter(r => r.name.toLowerCase().includes(query.trim().toLowerCase())) : devices;
   const sectionLink = (k, label, icon, color) => <button key={k} type="button" className={'set-cell' + (wide && sec === k ? ' on' : '')}
     data-section={k} onClick={() => pick(k)}><SetTile icon={icon} color={color} /><span>{label}</span><Icon n="chev" /></button>;
-  return <div className={'settings set-split' + (wide ? ' wide' : '')}>
+  return <div className={'settings set-split' + (wide ? ' wide' : '')} data-navigation={returning ? 'back' : 'forward'}>
     {(wide || !opened) && <aside className="set-side">
       <div className="page-head"><h2>Настройки</h2></div>
       <button className={'set-me vp-account' + (wide && sec === 'privacy' ? ' selected' : '')} onClick={() => pick('privacy')}>
         <i className="vp-avatar">{(s.user?.name || 'V').slice(0, 1).toUpperCase()}</i>
-        <span><b>Мой аккаунт</b><small>{s.user?.name || 'Viora'} · {admin ? 'Администратор' : 'Зритель'}</small></span>
+        <span><b>{global.privacy}</b><small>{s.user?.name || 'Viora'} · {s.hub?.enabled ? (admin ? 'Администратор' : 'Зритель') : 'Локальный вход'}</small></span>
         <Icon n="chev" />
       </button>
       <div className="set-section"><div className="set-group-label">Моё устройство</div><div className="set-group">
@@ -597,14 +622,13 @@ function SettingsTab({ s, mode, setMode, onLogout, admin, reload, onCamera, onAd
       {sec === 'info' && <VioraSystemInfo s={s} admin={false} />}
       {admin && sec === 'hub' && <>
         <div className="set-group vr-site-link">
-          {sectionLink('hubUsers', 'Аккаунты Hub', 'user', '#0a84ff')}
+          {sectionLink('hubUsers', global.hubUsers, 'user', '#0a84ff')}
           {sectionLink('identity', 'Вход и регистрация', 'key', '#5856d6')}
         </div>
         <HubSettings s={s} reload={reload} />
       </>}
-      {admin && sec === 'identity' && <IdentityConfig />}
+      {admin && sec === 'identity' && <IdentityConfig hubEnabled={!!s.hub?.enabled} />}
       {admin && sec === 'hubUsers' && <>
-        <p className="vr-caption">Это аккаунты на данном Hub. Права на камеры каждого подключённого объекта задаются в его разделе «Пользователи и права».</p>
         <InvitationSettings s={s} /><UsersPanel s={s} />
       </>}
       {admin && objectPage && !valid && <section className="panel"><p>Выбери доступный регистратор в настройках.</p></section>}

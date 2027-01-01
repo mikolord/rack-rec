@@ -70,7 +70,7 @@ function VfDemoZoom({ cam, onClose, onMove, hasPrev, hasNext }) {
   }, [cam, hasPrev, hasNext]);
   return ReactDOM.createPortal(<div className="vf-zoom" role="dialog" aria-label={'Демо: ' + cam.name}>
     <header><button onClick={onClose} aria-label="Закрыть"><Icon n="back" /></button><div><b>{cam.name}</b><small>Демо · пример изображения</small></div></header>
-    <div className="vf-zoom-picture">{typeof VioraDemoPicture === 'function' && <VioraDemoPicture index={cam.illustration} />}</div>
+    <div className="vf-zoom-picture" key={cam.id}>{typeof VioraDemoPicture === 'function' && <VioraDemoPicture index={cam.illustration} />}</div>
     <nav><button disabled={!hasPrev} onClick={() => onMove(-1)}>‹ Предыдущая</button><button disabled={!hasNext} onClick={() => onMove(1)}>Следующая ›</button></nav>
   </div>, document.body);
 }
@@ -84,7 +84,7 @@ function MobileCameraFeed({ arrange, closeArrange, onSampleChange, s, all, favs,
   const [viewSel, setViewSel] = useState('');
   const [single, setSingle] = useState(true);
   const [demoFocus, setDemoFocus] = useState(null);
-  const root = useRef(null), touch = useRef(null), swiped = useRef(false);
+  const root = useRef(null);
   const hidden = useHidden();
   const recorders = vfRecorderList(s, all, name, demoEnabled);
   const active = recorders.find(r => r.key === recKey) || recorders.find(r => !r.demo && r.id === lsGet('rr_mobile_real_recorder', 'local')) || recorders[0];
@@ -100,43 +100,53 @@ function MobileCameraFeed({ arrange, closeArrange, onSampleChange, s, all, favs,
     const first = recorders.find(r => r.demo && r.id === requestedDemoId) || recorders.find(r => r.demo);
     if (first) setRecKey(first.key);
   }, [demoRequest, demoEnabled]);
-  const demoKey = c => 'demo:' + active.id + ':' + String(c.id);
-  const isFav = c => active && active.demo ? demoFavs.includes(demoKey(c)) : favs.includes(c.id);
+  const demoKey = (c, rec = active) => 'demo:' + rec.id + ':' + String(c.id);
+  const isFav = (c, rec = active) => rec?.demo ? demoFavs.includes(demoKey(c, rec)) : favs.includes(c.id);
   const toggle = c => {
     if (!active.demo) { toggleFav(c.id); return; }
     const id = demoKey(c);
     setDemoFavs(old => { const next = old.includes(id) ? old.filter(x => x !== id) : [...old, id]; lsSet('rr_demo_fav', JSON.stringify(next)); return next; });
   };
-  const layoutKey = vfLayoutKey(s, activeKey, mode);
-  const entries = (active?.cameras || []).filter(c => c && c.id != null && c.enabled !== false);
-  const layout = vfLayout(layoutKey, entries, active?.demo ? [] : hiddenIds);
-  const byId = new Map(entries.map(c => [c.id, c]));
-  const available = layout.order.filter(id => !layout.hidden.includes(id)).map(id => byId.get(id));
-  const activeOnly = active && active.demo ? demoOnly : only;
-  const setActiveOnly = v => { if (active && active.demo) setDemoOnly(v); else pickOnly(v); };
-  const cams = activeOnly ? available.filter(isFav) : available;
+  const pager = useRecorderPager(recorders, activeKey, !!(arrange || pickRecorder || view || demoFocus || hidden), setRecKey);
+  const { index, next } = pager;
+  const plan = rec => {
+    const layoutKey = vfLayoutKey(s, rec?.key, mode);
+    const entries = (rec?.cameras || []).filter(c => c && c.id != null && c.enabled !== false);
+    const layout = vfLayout(layoutKey, entries, rec?.demo ? [] : hiddenIds);
+    const byId = new Map(entries.map(c => [c.id, c]));
+    const available = layout.order.filter(id => !layout.hidden.includes(id)).map(id => byId.get(id));
+    const activeOnly = rec?.demo ? demoOnly : only;
+    const cams = activeOnly ? available.filter(c => isFav(c, rec)) : available;
+    const grid = 'vf-cameras vf-' + mode + (mode === 'tiles' && layout.columns === 3 ? ' vf-dense' : '');
+    const subtitle = rec?.demo ? available.length + ' ' + camWord(available.length) : rec ? nvrStatus(available) : 'Добавь камеры или включи демо';
+    const empty = activeOnly ? 'Здесь появятся избранные камеры' : rec?.demo ? 'В этом примере пока нет камер' : 'В этом регистраторе нет видимых камер';
+    return { layoutKey, layout, available, activeOnly, cams, grid, subtitle, empty };
+  };
+  const { layoutKey, layout, available, activeOnly, cams, grid, subtitle, empty } = plan(active);
+  const adjacent = next && plan(next);
+  const setActiveOnly = v => { if (active?.demo) setDemoOnly(v); else pickOnly(v); };
   const observerKey = (activeKey || '') + ':' + mode + ':' + activeOnly + ':' + layoutTick;
+  const previousLayout = useRef({ mode, activeOnly, layoutTick });
+  React.useLayoutEffect(() => {
+    const prev = previousLayout.current;
+    previousLayout.current = { mode, activeOnly, layoutTick };
+    if (prev.mode === mode && prev.activeOnly === activeOnly && prev.layoutTick === layoutTick) return;
+    if (!root.current?.animate || vioraReduceMotion()) return;
+    const animation = root.current.animate([{ opacity: .45, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 230, easing: 'cubic-bezier(.2,.72,.24,1)' });
+    return () => animation.cancel();
+  }, [mode, activeOnly, layoutTick]);
   const canPlay = !!active && !active.demo && live && !paused && !offline && !hidden && !view && !demoFocus && !arrange;
   const visible = vfUseVisible(root, observerKey, cams, !!active && !hidden && !view && !demoFocus);
   const rawLimit = Number(s.liveLimit);
   const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(25, Math.floor(rawLimit)) : 8;
   const playing = new Set(cams.filter(c => visible.includes(String(c.id)) && c.online !== false).slice(0, limit).map(c => String(c.id)));
-  const index = Math.max(0, recorders.findIndex(r => r.key === activeKey));
-  const move = n => { const next = index + n; if (next >= 0 && next < recorders.length) { setRecKey(recorders[next].key); window.scrollTo({ top: 0, behavior: 'auto' }); } };
-  const startSwipe = e => { if (!arrange && !pickRecorder && !view && !demoFocus && e.touches.length === 1) touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }; };
-  const endSwipe = e => {
-    const t = touch.current; touch.current = null;
-    if (arrange || pickRecorder || view || demoFocus || !t || !e.changedTouches.length) return;
-    const dx = e.changedTouches[0].clientX - t.x, dy = e.changedTouches[0].clientY - t.y;
-    if (Math.abs(dx) >= 70 && Math.abs(dx) > Math.abs(dy) * 1.5) { swiped.current = true; move(dx < 0 ? 1 : -1); setTimeout(() => { swiped.current = false; }, 350); }
-  };
   const open = (cam, mode0) => {
-    if (swiped.current) return;
     if (active.demo) { setDemoFocus(cam); return; }
     setViewSel(cam.id); setSingle(true); setView(mode0 || 'live');
   };
   const demoIndex = demoFocus ? available.findIndex(c => c.id === demoFocus.id) : -1;
-  return <div className="vf" onTouchStart={startSwipe} onTouchEnd={endSwipe} onTouchCancel={() => { touch.current = null; }}>
+  return <div className="vf" data-turn={next ? "moving" : undefined} {...pager.handlers} style={{ '--vf-side': pager.direction }}>
     {arrange && active && <VfLayoutSheet key={layoutKey} recorder={active} mode={mode} start={layout} onClose={closeArrange}
       onSave={next => { lsSet(layoutKey, JSON.stringify(next)); updateLayouts(n => n + 1); closeArrange(); }} />}
     {arrange && !active && <Sheet title="Настроить окна" onClose={closeArrange}><p>Добавь камеру или выбери регистратор.</p></Sheet>}
@@ -145,7 +155,7 @@ function MobileCameraFeed({ arrange, closeArrange, onSampleChange, s, all, favs,
         const perView = vfLayout(vfLayoutKey(s, r.key, mode), r.cameras, r.demo ? [] : hiddenIds);
         const count = r.cameras.filter(c => c.enabled !== false && !perView.hidden.includes(c.id)).length;
         return <button type="button" key={r.key} aria-pressed={r.key === activeKey} onClick={() => {
-          setRecKey(r.key); setPickRecorder(false); window.scrollTo({ top: 0, behavior: 'auto' });
+          setPickRecorder(false); pager.go(recorders.indexOf(r));
         }}>
           <span className="vf-choice-image">{r.demo && r.cameras.length
             ? <VioraDemoPicture index={r.cameras[0].illustration} /> : <Icon n="nvr" />}</span>
@@ -156,21 +166,31 @@ function MobileCameraFeed({ arrange, closeArrange, onSampleChange, s, all, favs,
     </Sheet>}
     <section className="vf-recorder" aria-label="Регистраторы">
       <div className="vf-rec-top"><span>{active?.demo ? <span className="vf-demo-badge">ДЕМО</span> : 'РЕГИСТРАТОР'}</span><span>{recorders.length > 7 ? `${index + 1} / ${recorders.length}` : recorders.length > 1 ? 'Свайп для смены' : ''}</span></div>
-      <div className="vf-rec-main"><button className="vf-rec-arrow" aria-label="Предыдущий регистратор" disabled={index === 0} onClick={() => move(-1)}><Icon n="back" /></button>
+      <div className="vf-rec-main"><button className="vf-rec-arrow" aria-label="Предыдущий регистратор" disabled={index === 0} onClick={() => pager.go(index - 1)}><Icon n="back" /></button>
         <button type="button" className="vf-rec-name" disabled={recorders.length <= 1} aria-label={active ? 'Регистратор · ' + active.name : 'Нет регистраторов'}
-          onClick={() => { if (!swiped.current) setPickRecorder(true); }}><b>{active ? active.name : 'Нет регистраторов'}</b><small>{active && active.demo ? available.length + ' ' + camWord(available.length) : active ? nvrStatus(available) : 'Добавь камеры или включи демо'}</small></button>
+          onClick={() => setPickRecorder(true)}>
+          <span className="vf-caption" ref={pager.caption}>
+            <b aria-live="polite">{active ? active.name : 'Нет регистраторов'}</b><small>{subtitle}</small>
+            {next && <span className="vf-caption-next" aria-hidden="true"><strong>{next.name}</strong><small>{adjacent.subtitle}</small></span>}
+          </span>
+        </button>
         {active && admin && onRecSettings && <button className="vf-rec-settings" aria-label="Настройки регистратора" onClick={() => onRecSettings(active.demo ? active.key : active.id, 'recorder')}><Icon n="gear" /></button>}
-        <button className="vf-rec-arrow" aria-label="Следующий регистратор" disabled={index >= recorders.length - 1} onClick={() => move(1)}><Icon n="chev" /></button>
+        <button className="vf-rec-arrow" aria-label="Следующий регистратор" disabled={index >= recorders.length - 1} onClick={() => pager.go(index + 1)}><Icon n="chev" /></button>
       </div>
-      {recorders.length > 1 && recorders.length <= 7 && <div className="vf-dots" aria-label="Выбрать регистратор">{recorders.map((r, i) => <button key={r.key} className={r.key === activeKey ? 'on' : ''} aria-label={'Регистратор ' + (i + 1) + ': ' + r.name + (r.demo ? ' · демо' : '')} aria-current={r.key === activeKey ? 'true' : undefined} onClick={() => setRecKey(r.key)} />)}</div>}
+      {recorders.length > 1 && recorders.length <= 7 && <div className="vf-dots" aria-label="Выбрать регистратор">
+        {recorders.map((r, i) => <button key={r.key} className={r.key === activeKey ? 'on' : ''} aria-label={'Регистратор ' + (i + 1) + ': ' + r.name + (r.demo ? ' · демо' : '')}
+          aria-current={r.key === activeKey ? 'true' : undefined} onClick={() => pager.go(i)} />)}
+        <i aria-hidden="true" ref={pager.bead} style={{ marginLeft: (index - (recorders.length - 1) / 2) * 30 - 4 }} />
+      </div>}
     </section>
     {demoEnabled && !recorders.some(r => r.demo) && <div className="vf-notice">Демо-регистраторы пока недоступны. <button onClick={onDisableDemo}>Выключить демо</button></div>}
     <div className="vf-toolbar"><div className="vf-segment" aria-label="Камеры"><button aria-pressed={!activeOnly} className={!activeOnly ? 'on' : ''} onClick={() => setActiveOnly(false)}>Все</button><button aria-pressed={!!activeOnly} className={activeOnly ? 'on' : ''} onClick={() => setActiveOnly(true)}>Избранное</button></div>
       {active && !active.demo && <button className="vf-live-toggle" onClick={toggleLive}><Icon n={live ? 'stopv' : 'prev'} />{live ? 'Стоп' : 'Превью'}</button>}
       {active && active.demo && <button className="vf-live-toggle" onClick={onDisableDemo}>Выключить демо</button>}
     </div>
-    {!cams.length ? <div className="vf-empty">{activeOnly ? 'Здесь появятся избранные камеры' : active && active.demo ? 'В этом примере пока нет камер' : 'В этом регистраторе нет видимых камер'}</div> :
-      <div className={'vf-cameras vf-' + mode + (mode === 'tiles' && layout.columns === 3 ? ' vf-dense' : '')} ref={root}>{cams.map((cam, i) => {
+    <div className="vf-window"><div className="vf-track" ref={pager.board}>
+      {!cams.length ? <div className="vf-empty">{empty}</div> :
+      <div className={grid} ref={root}>{cams.map((cam, i) => {
         const id = String(cam.id), inView = visible.includes(id), isLive = canPlay && playing.has(id);
         const fav = isFav(cam), online = cam.online === false ? 'Нет связи' : cam.online === true ? 'В сети' : 'Проверка';
         return <article className={'vf-card' + (active.demo ? ' vf-demo-card' : '')} key={id}>
@@ -185,6 +205,18 @@ function MobileCameraFeed({ arrange, closeArrange, onSampleChange, s, all, favs,
           </div>
         </article>;
       })}</div>}
+      {next && <div aria-hidden="true" className="vf-adjacent">
+        {!adjacent.cams.length ? <div className="vf-empty">{adjacent.empty}</div> :
+          <div className={adjacent.grid}>{adjacent.cams.slice(0, 24).map(cam =>
+            <div className={'vf-glance' + (next.demo ? ' vf-demo-card' : '')} key={cam.id}>
+              <span className="vf-media">{next.demo ? <VioraDemoPicture index={cam.illustration} /> : <span className="vf-placeholder"><Icon n="camera" /></span>}</span>
+              <div className="vf-card-foot">
+                <div className="vf-card-title"><b>{cam.name}</b></div>
+                <span className={'vf-card-action vf-star' + (isFav(cam, next) ? ' on' : '')}><Icon n="star" /></span>
+              </div>
+            </div>)}</div>}
+      </div>}
+    </div></div>
     {view && active && !active.demo && <NvrPage name={active.name} cams={available} favs={favs} toggleFav={toggleFav} sel={viewSel} setSel={setViewSel} single={single} setSingle={setSingle}
       start={view} sizes={[]} onClose={() => setView(null)} onEdit={onEdit} onRecSettings={() => { setView(null); if (onRecSettings) onRecSettings(active.id, 'recorder'); }}
       admin={admin} paused={paused || offline} live={live} liveLimit={limit} />}
@@ -216,10 +248,21 @@ extCss('mobile-camera-feed', `
 .vf-rec-name small { color:var(--vf-muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .vf-rec-top .vf-demo-badge {display:inline-flex;padding:2px 6px;border-radius:5px}
 .vf-demo-badge,.vf-media-demo { padding:4px 7px; border-radius:7px; background:#296acb; color:#fff; font-size:10px; font-weight:700; letter-spacing:.04em; }
-.vf-dots { display:flex; flex-wrap:wrap; justify-content:center; gap:0; min-height:22px; }
+.vf-dots { position:relative; display:flex; flex-wrap:wrap; justify-content:center; gap:0; min-height:22px; }
 .vf-dots button { display:block; width:30px; height:24px; padding:8px 11px; border:0; background:none; }
 .vf-dots button::after { content:''; display:block; width:7px; height:7px; border-radius:50%; background:var(--text3); opacity:.5; }
-.vf-dots button.on::after { background:var(--accent); opacity:1; }
+.vf-dots i { position:absolute; left:50%; top:8px; width:8px; height:8px; border-radius:50%; background:var(--accent); pointer-events:none; }
+.vf-window { margin-inline:-16px; padding-inline:16px; overflow-x:hidden; overflow-x:clip; }
+.vf-recorder,.vf-window,.vf-toolbar { touch-action:pan-y pinch-zoom; }
+.vf-track { position:relative; }
+.vf-adjacent { position:absolute; top:0; left:0; width:100%; pointer-events:none; transform:translateX(calc(var(--vf-side) * (100% + 24px))); }
+.vf .vf-rec-name { display:block; overflow:hidden; }
+.vf[data-turn] .vf-rec-name { -webkit-mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent); mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent); }
+.vf-caption,.vf-caption-next { display:grid; gap:3px; min-width:0; position:relative; }
+.vf-caption-next { position:absolute; left:0; top:0; width:100%; transform:translateX(calc(var(--vf-side) * 100%)); }
+.vf-caption-next strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:clamp(16px,4.6vw,18px); }
+.vf-track .vf-glance { pointer-events:none; }
+.vf-adjacent .vf-placeholder { background:linear-gradient(115deg,#16191f,#252b33); }
 .vf-toolbar { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:14px 0 11px; }
 .vf-segment { display:inline-flex; gap:2px; padding:3px; border-radius:13px; background:var(--fill); }
 .vf-segment button { min-height:40px; padding:0 13px; border:0; border-radius:10px; background:transparent; color:var(--text2); font:inherit; font-size:13px; font-weight:600; }
@@ -228,9 +271,9 @@ extCss('mobile-camera-feed', `
 .vf-live-toggle svg { width:17px; height:17px; }
 .vf-cameras { display:grid; gap:10px; }
 .vf-tiles,.vf-mosaic { grid-template-columns:repeat(2,minmax(0,1fr)); }
-.vf-mosaic .vf-card:first-child,.vf-mosaic .vf-card:last-child:nth-child(even) { grid-column:1 / -1; }
+.vf-mosaic :is(.vf-card,.vf-glance):first-child,.vf-mosaic :is(.vf-card,.vf-glance):last-child:nth-child(even) { grid-column:1 / -1; }
 .vf-feed { grid-template-columns:minmax(0,1fr); gap:14px; }
-.vf-card { min-width:0; overflow:hidden; border:1px solid var(--line); border-radius:16px; background:var(--vf-surface); box-shadow:var(--au-card,none); }
+.vf-card,.vf-glance { min-width:0; overflow:hidden; border:1px solid var(--line); border-radius:16px; background:var(--vf-surface); box-shadow:var(--au-card,none); }
 .vf-media { position:relative; display:block; width:100%; aspect-ratio:16/9; overflow:hidden; padding:0; border:0; background:#0a0b0d; color:#fff; }
 .vf-media video,.vf-media .lv-snap,.vf-media .lv-msg,.vf-media .vf-placeholder { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
 .vf-media .lv-msg,.vf-placeholder { display:grid; place-items:center; color:#9199a3; }
@@ -246,7 +289,7 @@ extCss('mobile-camera-feed', `
 .vf-card-action { flex:none; width:44px; height:44px; display:grid; place-items:center; padding:0; border:0; border-radius:10px; background:transparent; color:var(--text2); }
 .vf-card-action svg { width:18px; height:18px; }
 .vf-star.on { color:var(--accent); } .vf-star.on svg { fill:currentColor; }
-.vf-feed .vf-card-title b,.vf-mosaic .vf-card:first-child .vf-card-title b { font-size:15px; }
+.vf-feed .vf-card-title b,.vf-mosaic :is(.vf-card,.vf-glance):first-child .vf-card-title b { font-size:15px; }
 .vf-empty,.vf-notice { padding:20px 14px; border:1px solid var(--line); border-radius:16px; background:var(--vf-surface); color:var(--vf-muted); text-align:center; font-size:13px; }
 .vf-notice { margin-top:10px; } .vf-notice button { border:0; background:none; color:var(--accent); font:inherit; }
 .vf-zoom { position:fixed; inset:0; z-index:60; display:flex; flex-direction:column; background:#090a0d; color:#fff; padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px); }

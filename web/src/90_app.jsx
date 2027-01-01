@@ -103,6 +103,7 @@ function demoFromLink() {
 }
 
 function App() {
+  useVioraPress();
   const [demoView, setDemoView] = useState(demoFromLink);
   const [demoId, setDemoId] = useState('');
   const [preview, setPreview] = useState(() => !!demoFromLink());
@@ -125,7 +126,16 @@ function App() {
   const [settingsVisit, setSettingsVisit] = useState(0);
   const [hubSite, setHubSite] = useState('');
 
-  const setTab = (t, direction = '') => { if (t !== 'live') setPreview(false); if (t !== 'archive') setSeek(null); setDockDirection(direction); setTabState(t); try { history.replaceState(null, '', '#' + t); } catch (e) {} window.scrollTo(0, 0); };
+  const setTab = (t, direction = '') => {
+    if (t !== 'live') setPreview(false);
+    if (t !== 'archive') setSeek(null);
+    const order = [...TABS.slice(0, -1), ...EXT.tabs, TABS[TABS.length - 1]];
+    const delta = order.findIndex(x => x.id === t) - order.findIndex(x => x.id === requestedTab);
+    setDockDirection(direction || (delta > 0 ? 'left' : delta < 0 ? 'right' : ''));
+    setTabState(t);
+    try { history.replaceState(null, '', '#' + t); } catch (e) {}
+    window.scrollTo(0, 0);
+  };
   const load = useCallback(async () => {
     try {
       const state = await api('GET', 'state');
@@ -177,7 +187,7 @@ function App() {
       if (start.horizontal) {
         const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
         if (e.cancelable && !ios) e.preventDefault();
-        if (start.panel) {
+        if (start.panel && !vioraReduceMotion()) {
           start.panel.style.animation = 'none'; start.panel.style.transition = 'none'; start.panel.style.willChange = 'transform';
           start.panel.style.transform = `translate3d(${Math.max(0, Math.min(dx, innerWidth))}px, 0, 0)`;
         }
@@ -187,8 +197,8 @@ function App() {
       const d = start; start = null;
       if (!d || !d.horizontal || !e.changedTouches.length) { restore(d); return; }
       const t = e.changedTouches[0], go = t.clientX - d.x > 75 && Math.abs(t.clientY - d.y) < 85 && d.button.isConnected;
-      if (!d.panel) { if (go) d.button.click(); return; }
-      const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200;
+      if (!d.panel || vioraReduceMotion()) { restore(d); if (go) d.button.click(); return; }
+      const duration = vioraReduceMotion() ? 0 : 200;
       finishing = true;
       d.panel.style.transition = `transform ${duration}ms cubic-bezier(.2,.8,.2,1)`;
       d.panel.style.transform = go ? `translate3d(${innerWidth}px, 0, 0)` : 'translate3d(0, 0, 0)';
@@ -279,15 +289,18 @@ function App() {
 
   const samples = wide && showDemo ? vioraDesktopSamples() : [];
   const selectedSample = samples.find(item => item.id === 'demo:' + demoId);
-  const useSite = id => {
+  const useSite = (id, dir) => {
+    const ids = ['', ...hubSites.map(r => r.id), ...samples.map(r => r.id)];
+    const previous = selectedHub?.id || selectedSample?.id || '';
+    const delta = dir || ids.indexOf(id) - ids.indexOf(previous);
     const sample = id.startsWith('demo:');
     setHubSite(sample ? '' : id);
     setDemoId(sample ? id.slice(5) : ''); setDemoView('');
     if (!id) lsSet('rr_mobile_recorder', lsGet('rr_mobile_real_recorder', 'local'));
     setViewing(null); setEditing(null); setAdding(false); setSeek(null); setPreview(false);
-    setTab('live');
+    setTab('live', delta > 0 ? 'left' : delta < 0 ? 'right' : '');
   };
-  const nav = hubSites.length || samples.length ? { sites: [...hubSites, ...samples],
+  const nav = hubSites.length || samples.length ? { sites: [...hubSites, ...samples], direction: dockDirection,
     selected: selectedHub?.id || (tab === 'live' && selectedSample?.id) || '',
     localName: s.recorders?.find(r => r.id === 'local')?.name || s.settings?.name || 'Viora', onSelect: useSite } : null;
   if (desktop && selectedSample && !selectedHub) {
@@ -320,7 +333,7 @@ function App() {
         <button className="icon-btn" onClick={toggleTheme} aria-label="Тема"><Icon n={theme === 'dark' ? 'sun' : 'moon'} /></button>
       </header>}
       {offline && <div className="rr-offline" role="status"><span>Нет связи с регистратором</span><button type="button" onClick={load}>Повторить</button></div>}
-      <main key={tab} style={preview ? { maxWidth: 492, margin: '0 auto' } : undefined} className={desktop ? 'vd-main' : wide ? 'vd-other' : dockDirection ? 'dock-slide-' + dockDirection : ''}>
+      <main key={tab} style={preview ? { maxWidth: 492, margin: '0 auto' } : undefined} className={(desktop ? 'vd-main' : wide ? 'vd-other' : '') + (dockDirection ? ' dock-slide-' + dockDirection : '')}>
         {tab === 'live' && wideLive && preview && <button className="btn sm" style={{ marginBottom: 16 }} onClick={() => { setPreview(false); if (!shown.length) lsSet('rr_demo_recorders','0'); }}>К обычному просмотру</button>}
         {tab === 'live' && shown.length === 0 && !showDemo && nav && <HubIndex />}
         {tab === 'live' && !(shown.length === 0 && !showDemo && nav) && (shown.length === 0 && !showDemo

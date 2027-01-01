@@ -65,7 +65,7 @@ function DesktopDemoWall({ site, tabs, setTab, admin, theme, toggleTheme, onRecS
   const sel = cams.findIndex(cam => cam.id === focus);
   const ids = ['', ...nav.sites.map(item => item.id)];
   const pos = ids.indexOf(site.id);
-  const next = n => nav.onSelect(ids[(pos + n + ids.length) % ids.length]);
+  const next = n => nav.onSelect(ids[(pos + n + ids.length) % ids.length], n);
   const key = id => site.id + ':' + id;
   const favIds = cams.filter(cam => favs.includes(key(cam.id))).map(cam => cam.id);
   const toggle = id => {
@@ -78,7 +78,7 @@ function DesktopDemoWall({ site, tabs, setTab, admin, theme, toggleTheme, onRecS
       name={site.name} admin={admin} theme={theme} toggleTheme={toggleTheme} onRecSettings={onRecSettings}
       tabs={tabs.filter(t => t.id === 'live' || t.id === 'settings')}
       setTab={id => id === 'settings' && admin ? onRecSettings(site.id, 'recorder') : setTab(id)} streams={{}} />
-    <div className="vd-content vd-no-archive">
+    <div className="vd-content vd-no-archive" data-arrival={nav.direction}>
       <div className="page-head"><h2>Просмотр</h2>
         <button className="btn sm" onClick={() => nav.onSelect('')}><Icon n="back" /> К своим камерам</button>
       </div>

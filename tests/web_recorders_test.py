@@ -78,9 +78,9 @@ def run(engine, shots):
 
         side.get_by_role('button', name='Мой аккаунт', exact=False).click()
         pane = page.locator('.set-pane')
-        pane.get_by_role('heading', name='Мой аккаунт').wait_for()
-        assert pane.get_by_role('heading', name='Мой пароль Viora').is_visible()
-        assert pane.get_by_text('Данные подключения к камерам и регистраторам сохранятся.', exact=False).is_visible()
+        pane.get_by_role('heading', name='Мой аккаунт Viora').wait_for()
+        assert pane.get_by_role('heading', name='Пароль этого сервера').is_visible()
+        assert pane.get_by_text('Пароли камер, отдельных регистраторов и других серверов не меняются.', exact=False).is_visible()
         assert pane.get_by_text('Логин на регистраторе').count() == 0
         capture(page, shots, engine.name, 'account')
         page.locator('.nav-back').click()
@@ -133,7 +133,7 @@ def run(engine, shots):
         pane.get_by_role('heading', name='Viora', exact=True).wait_for()
         pane.locator('[data-section="connection"]').click()
         assert pane.get_by_text('Прямое подключение', exact=True).is_visible()
-        assert pane.get_by_role('button', name='Мой пароль', exact=True).is_visible()
+        assert pane.get_by_role('button', name='Мой пароль', exact=True).count() == 0
         page.locator('.vr-back').click()
         pane.locator('[data-section="cameras"]').click()
         assert pane.get_by_text('Прямая камера', exact=True).is_visible()

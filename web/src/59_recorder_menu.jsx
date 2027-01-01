@@ -45,6 +45,7 @@ function vioraObjectGroups(rec) {
 }
 
 function vioraSectionTitle(rec, section) {
+  if (rec?.kind === 'local' && section === 'connection') return 'Подключение и пароли камер';
   if (rec?.kind === 'hub') {
     const names = { connection: 'Подключение к Hub', users: 'Пользователи и права', ai: 'Видеоаналитика', about: 'Система' };
     if (names[section]) return names[section];
@@ -85,21 +86,11 @@ function VioraAddRecorder({ onClose, hardware, hub }) {
   </Sheet>;
 }
 
-function VioraLocalAccess({ s, recorder, pick }) {
+function VioraLocalAccess({ pick }) {
   return <>
     <section className="panel">
-      <h3 className="sec">Вход в «{recorder.name}»</h3>
-      <div className="kv"><span>Адрес</span><b>{s.publicOrigin || location.origin}</b></div>
-      <div className="kv"><span>Твой логин</span><b>{s.user?.name}</b></div>
-      <p className="vp-hint">У каждого пользователя Viora свой пароль. Здесь можно сменить свой или настроить доступ для других.</p>
-      <div className="actions">
-        <button type="button" className="btn sm" onClick={() => pick('privacy')}>Мой пароль</button>
-        <button type="button" className="btn sm" onClick={() => pick('users')}>Пользователи и права</button>
-      </div>
-    </section>
-    <section className="panel">
       <h3 className="sec">Прямое подключение</h3>
-      <p className="vp-hint">У каждой камеры свой логин и пароль. Выбери камеру, чтобы изменить их. У внешнего регистратора есть отдельная карточка подключения.</p>
+      <p className="vp-hint">Здесь хранятся данные для подключения к камерам. Пароль для входа в Viora меняется в разделе «Мой аккаунт».</p>
       <div className="actions"><button type="button" className="btn sm" onClick={() => pick('cameras')}>Открыть камеры</button></div>
     </section>
     <SavedCreds />

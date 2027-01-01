@@ -1,5 +1,6 @@
 package org.viora.tv;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
@@ -160,7 +161,27 @@ public final class MainActivity extends Activity {
             handler.postDelayed(tourStep, 30000);
         }
     }
+    private static final String MOTION_CONTROL = "viora-motion-control";
+    private boolean motionControl(View view) {
+        return view != null && (view instanceof Button || MOTION_CONTROL.equals(view.getTag()));
+    }
+    private void controlScale(View view, float scale) {
+        if (!motionControl(view)) return;
+        view.animate().cancel();
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            view.setScaleX(1f);
+            view.setScaleY(1f);
+            return;
+        }
+        view.animate().scaleX(scale).scaleY(scale).setDuration(140).start();
+    }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            View focused = getCurrentFocus();
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) controlScale(focused, 0.97f);
+            else if (event.getAction() == KeyEvent.ACTION_UP) controlScale(focused, focused != null && focused.hasFocus() ? 1.02f : 1f);
+        }
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             scheduleTour();
             if (wallHeader != null && wallHeader.getVisibility() == View.GONE && event.getKeyCode() != KeyEvent.KEYCODE_BACK) { showChrome(); return true; }
@@ -184,7 +205,21 @@ public final class MainActivity extends Activity {
         Button yes=new Button(this);yes.setText(accept);row.addView(yes);yes.setOnClickListener(v -> { d.dismiss(); if(action!=null)action.run(); });
         d.setContentView(panel); if(d.getWindow()!=null){d.getWindow().setBackgroundDrawableResource(android.R.color.transparent);d.getWindow().setLayout(Math.min(dp(560),getResources().getDisplayMetrics().widthPixels-dp(60)),-2);} d.show(); yes.requestFocus();
     }
-    @Override public void onCreate(Bundle b) { super.onCreate(b); File[] stale=getCacheDir().listFiles((dir,name) -> name.startsWith("archive-temp-") && name.endsWith(".mp4")); if(stale!=null)for(File file:stale)file.delete(); base = getPreferences(0).getString("server", ""); cookie = getPreferences(0).getString("session", ""); if (base.isEmpty()) connect(); else load(); }
+    @Override public void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus, newFocus) -> {
+            controlScale(oldFocus, 1f);
+            controlScale(newFocus, 1.02f);
+        });
+        File[] stale = getCacheDir().listFiles((dir, name) -> name.startsWith("archive-temp-") && name.endsWith(".mp4"));
+        if (stale != null) {
+            for (File file : stale) file.delete();
+        }
+        base = getPreferences(0).getString("server", "");
+        cookie = getPreferences(0).getString("session", "");
+        if (base.isEmpty()) connect();
+        else load();
+    }
     private void page(String title) {
         stopTourTimer(); clearChrome(); awake(false);
         generation++;
@@ -199,7 +234,23 @@ public final class MainActivity extends Activity {
         TextView heading = new TextView(this); heading.setText(title); heading.setTextColor(Color.WHITE); heading.setTextSize(25); root.addView(heading); setContentView(root);
     }
     private Button button(LinearLayout box, String text, Runnable click) { Button b = new Button(this); b.setText(text); b.setTextSize(17); b.setAllCaps(false); b.setOnClickListener(v -> click.run()); if (box.getOrientation()==LinearLayout.VERTICAL) { LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(52));p.setMargins(0,dp(4),0,dp(4));box.addView(b,p); } else box.addView(b); if (!root.hasFocus()) b.requestFocus(); return b; }
-    private LinearLayout optionsPanel() { ScrollView scroll=new ScrollView(this); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); LinearLayout outer=new LinearLayout(this);outer.setGravity(Gravity.CENTER_HORIZONTAL);scroll.addView(outer);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);outer.addView(panel,new LinearLayout.LayoutParams(Math.min(dp(700),getResources().getDisplayMetrics().widthPixels-dp(96)),-2));return panel; }
+    private LinearLayout optionsPanel() {
+        ScrollView scroll = new ScrollView(this);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout outer = new LinearLayout(this);
+        outer.setGravity(Gravity.CENTER_HORIZONTAL);
+        scroll.addView(outer);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        int width = Math.min(dp(700), getResources().getDisplayMetrics().widthPixels - dp(96));
+        outer.addView(panel, new LinearLayout.LayoutParams(width, -2));
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            panel.setAlpha(.45f);
+            panel.setTranslationY(dp(8));
+            panel.animate().translationY(0f).alpha(1f).setDuration(210).start();
+        }
+        return panel;
+    }
     private EditText field(LinearLayout box, String hint, boolean secret) { EditText e = new EditText(this); e.setSingleLine(); e.setHint(hint); e.setTextColor(Color.WHITE); e.setHintTextColor(Color.LTGRAY); if (secret) e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD); box.addView(e); return e; }
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private GradientDrawable surface(int color, int radius, int stroke) {
@@ -221,7 +272,7 @@ public final class MainActivity extends Activity {
         b.setMinWidth(0); b.setMinHeight(0); return b;
     }
     private void textLink(LinearLayout parent, String icon, String title, Runnable action) {
-        LinearLayout link=new LinearLayout(this);link.setGravity(Gravity.CENTER_VERTICAL);link.setPadding(dp(6),dp(8),dp(14),dp(8));link.setFocusable(true);link.setClickable(true);link.setContentDescription(title);parent.addView(link);
+        LinearLayout link=new LinearLayout(this);link.setGravity(Gravity.CENTER_VERTICAL);link.setPadding(dp(6),dp(8),dp(14),dp(8));link.setFocusable(true);link.setClickable(true);link.setTag(MOTION_CONTROL);link.setContentDescription(title);parent.addView(link);
         TvIcon glyph=new TvIcon(this,icon);glyph.setSelected(true);link.addView(glyph,new LinearLayout.LayoutParams(dp(19),dp(19)));TextView label=text("  "+title,16,0xff68a4ff);link.addView(label);
         link.setOnFocusChangeListener((v,focused) -> link.setBackground(focused?surface(0xff25354f,18,0xff4b93ff):null));link.setOnClickListener(v -> action.run());
     }
@@ -674,7 +725,7 @@ public final class MainActivity extends Activity {
         showChrome(); startTour(layout, token);
     }
     private LinearLayout dockButton(LinearLayout dock, String icon, String title, Runnable action) {
-        LinearLayout item = new LinearLayout(this); item.setOrientation(LinearLayout.VERTICAL); item.setGravity(Gravity.CENTER); item.setFocusable(true); item.setClickable(true); item.setContentDescription(title);
+        LinearLayout item = new LinearLayout(this); item.setOrientation(LinearLayout.VERTICAL); item.setGravity(Gravity.CENTER); item.setFocusable(true); item.setClickable(true); item.setTag(MOTION_CONTROL); item.setContentDescription(title);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(108),dp(68)); p.setMargins(dp(2),0,dp(2),0); dock.addView(item,p);
         TvIcon glyph = new TvIcon(this, icon); item.addView(glyph,new LinearLayout.LayoutParams(dp(25),dp(25)));
         TextView label = text(title,14,Color.WHITE); label.setGravity(Gravity.CENTER); item.addView(label);
@@ -811,7 +862,7 @@ public final class MainActivity extends Activity {
     private void objectRow(LinearLayout panel, String label, String subtitle, String kind, boolean online, Runnable action) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(22),0,dp(22),0);
-        row.setClickable(true); row.setFocusable(true); row.setContentDescription(label);
+        row.setClickable(true); row.setFocusable(true); row.setTag(MOTION_CONTROL); row.setContentDescription(label);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(78));
         lp.setMargins(dp(5), dp(5), dp(5), dp(5)); panel.addView(row, lp);
         TvIcon icon = new TvIcon(this, kind); row.addView(icon, new LinearLayout.LayoutParams(dp(29),dp(29)));

@@ -138,22 +138,28 @@ def run(browser, hub, width, name, sid, cid):
         page.locator('.hub-camera').filter(has_text='Ресепшен').wait_for()
         assert page.locator('.hub-camera').count() == 1 and not page.locator('.hub-site video').count()
         if width < 600:
-            # Switch using the object header without interfering with the player/timeline.
-            def swipe(dx):
-                page.locator('.hub-switch-button').evaluate('''(el, dx) => {
+            # Exercise both the live board and the header, never the player/timeline.
+            def swipe(dx, board=False):
+                el = page.locator('.hub-camera').first if board else page.locator('.hub-switch-button')
+                moved = el.evaluate('''(el, dx) => {
                     const send = (name, points, change) => {
                       const ev = new Event(name, {bubbles:true});
                       Object.assign(ev, {touches: points, changedTouches: change});
                       el.dispatchEvent(ev);
                     };
                     send('touchstart', [{clientX:150,clientY:100}], []);
+                    send('touchmove', [{clientX:150+dx*.6,clientY:101}], []);
+                    const part = el.closest('.hub-site') || el.querySelector('span');
+                    const motion = part.style.transform;
                     send('touchend', [], [{clientX:150+dx,clientY:102}]);
+                    return motion;
                 }''', dx)
+                assert 'translateX(' in moved
             names = [s['name'] for s in check(hub, 'state')['hub']['sites']]
             dx = 95 if names.index(SECOND) > names.index(FIRST) else -95
             swipe(dx)
             page.locator('.hub-camera').filter(has_text=CAMERAS[0]).wait_for()
-            swipe(-dx)
+            swipe(-dx, board=True)
             page.locator('.hub-camera').filter(has_text='Ресепшен').wait_for()
         page.locator('.hub-switch-button').click()
         selected = False

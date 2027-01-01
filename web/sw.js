@@ -1,5 +1,5 @@
 /* Viora: keep one complete version of the app shell, never live or private data. */
-const VERSION = '0.61.0';
+const VERSION = '0.62.0';
 const CACHE = 'rackrec-' + VERSION;
 const STATIC = [
   '/index.html', '/icon.svg', '/manifest.json?v=3', '/icon.svg?v=3', '/icon-192.png?v=3',
